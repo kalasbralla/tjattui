@@ -1,0 +1,50 @@
+# tjattui
+
+A ratatui terminal client for the WeeChat relay protocol. It is one binary for one user. It is
+not a service.
+
+## Commands
+
+- `nix develop -c cargo test` runs the unit tests. cargo is only in the dev shell.
+- `nix develop -c cargo fmt` formats the Rust code.
+- `nix build` builds `package.nix`. `buildRustPackage` runs `cargo test` in the build.
+- `nix run` starts the client with `~/.config/tjattui/config.toml`.
+- `nix flake check` builds the package. There is no module to check.
+- `nix fmt` formats the Nix files with nixfmt.
+
+## Shape
+
+- `src/main.rs` has the event loop: terminal keys, relay events and a 1 s tick.
+- `src/relay.rs` connects over `tcp://`, `ws://` or `wss://`, does the handshake and the sync. It
+  connects again 5 s after a disconnect.
+- `src/proto.rs` decodes the WeeChat binary messages. `src/model.rs` holds the buffers, lines
+  and nicks.
+- `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
+  colors.
+- `src/config.rs` reads the config and writes the `[ui]` table back.
+
+## Decisions
+
+- The config is `$XDG_CONFIG_HOME/tjattui/config.toml`. `TJATTUI_URL` and `TJATTUI_PASSWORD`
+  override it. The password comes from `password_command`, never from the file.
+- Only plain password auth (`password_hash_algo=plain`). wss and the tailnet give the encryption.
+- The `[theme]` keys are the `local.theme.color` tokens of the NixOS repo, so Nix can pass that
+  attrset directly.
+- The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
+  file is read-only (from the Nix store), a change lasts until exit.
+
+## Where it runs
+
+- Only on `elf`. The NixOS repo installs it in `modules/elf/tjattui.nix`, as a niri scratchpad
+  on Mod+I in a kitty window with the class `tjattui`.
+- The relay is WeeChat on `fraktal`, behind Caddy at `wss://weechat.ganska.lat/weechat`
+  (`modules/server/weechat-relay.nix` in the NixOS repo).
+- `~/.config/tjattui/config.toml` on `elf` is written by hand. Nix does not make it.
+- The repo is the private `kalasbralla/tjattui`. To update `elf`, push, then run
+  `sudo nix flake update tjattui` in the NixOS repo.
+
+## Test live
+
+Run the client in tmux on its own socket (`tmux -L tjt`) and read the screen with
+`capture-pane`. Set `XDG_CONFIG_HOME` to a copy of the config, because the settings page writes to
+the file.

@@ -1,31 +1,38 @@
 {
   description = "tjattui: a ratatui client for the WeeChat relay";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-    flake-utils.url = "github:numtide/flake-utils";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
+    { self, nixpkgs }:
+    let
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+    in
     {
-      self,
-      nixpkgs,
-      flake-utils,
-    }:
-    flake-utils.lib.eachDefaultSystem (
-      system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-        tjattui = pkgs.rustPlatform.buildRustPackage {
-          pname = "tjattui";
-          version = "0.1.0";
-          src = ./.;
-          cargoLock.lockFile = ./Cargo.lock;
-        };
-      in
-      {
-        packages.default = tjattui;
-        devShells.default = pkgs.mkShell {
+      packages = forAllSystems (pkgs: {
+        default = pkgs.callPackage ./package.nix { };
+      });
+
+      checks = forAllSystems (pkgs: {
+        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      });
+
+      # nix fmt gives a directory, but nixfmt takes only files.
+      formatter = forAllSystems (
+        pkgs:
+        pkgs.writeShellApplication {
+          name = "fmt";
+          runtimeInputs = [ pkgs.nixfmt ];
+          text = ''find "''${1:-.}" -name '*.nix' -exec nixfmt {} +'';
+        }
+      );
+
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
           packages = with pkgs; [
             cargo
             rustc
@@ -34,6 +41,6 @@
             rust-analyzer
           ];
         };
-      }
-    );
+      });
+    };
 }
