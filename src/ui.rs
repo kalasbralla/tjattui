@@ -9,60 +9,54 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Padding, Paragraph, Sparkline};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Conn};
+use crate::app::{App, Conn, TOGGLES};
+use crate::config::UiConfig;
 use crate::model::{self, Buffer, Kind};
-
-// Grafana dark theme tokens, see grafana/packages/grafana-data/src/themes/createColors.ts
-const CANVAS: Color = Color::Rgb(0x11, 0x12, 0x17);
-const PANEL: Color = Color::Rgb(0x18, 0x1b, 0x1f);
-const TEXT: Color = Color::Rgb(0xcc, 0xcc, 0xdc);
-const DIM: Color = Color::Rgb(0x8d, 0x8d, 0x9a);
-const FAINT: Color = Color::Rgb(0x5c, 0x5f, 0x68);
-const BLUE: Color = Color::Rgb(0x6e, 0x9f, 0xff);
-const GREEN: Color = Color::Rgb(0x73, 0xbf, 0x69);
-const YELLOW: Color = Color::Rgb(0xf2, 0xcc, 0x0c);
-const ORANGE: Color = Color::Rgb(0xff, 0x98, 0x30);
-const RED: Color = Color::Rgb(0xf2, 0x49, 0x5c);
-const PURPLE: Color = Color::Rgb(0xb8, 0x77, 0xd9);
-
-// Same nick palette as the mombot word cloud (mombot grafana/common.py).
-const NICK_COLORS: [Color; 10] = [
-    Color::Rgb(0x73, 0xbf, 0x69),
-    Color::Rgb(0xf2, 0xcc, 0x0c),
-    Color::Rgb(0x8a, 0xb8, 0xff),
-    Color::Rgb(0xff, 0x78, 0x0a),
-    Color::Rgb(0xf2, 0x49, 0x5c),
-    Color::Rgb(0x57, 0x94, 0xf2),
-    Color::Rgb(0xb8, 0x77, 0xd9),
-    Color::Rgb(0xfa, 0xde, 0x2a),
-    Color::Rgb(0x56, 0xa6, 0x4b),
-    Color::Rgb(0xff, 0x98, 0x30),
-];
+use crate::theme::{self, Theme};
 
 const NICK_W: usize = 12;
 const GUTTER: usize = 5 + 1 + NICK_W + 1;
 
-pub fn nick_color(nick: &str) -> Color {
-    let h = nick.to_lowercase().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-    NICK_COLORS[h as usize % NICK_COLORS.len()]
+fn t() -> &'static Theme {
+    theme::get()
+}
+
+fn nick_color(nick: &str) -> Color {
+    t().nick(nick)
 }
 
 fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
     Block::new()
         .title(title)
         .padding(Padding::horizontal(1))
-        .style(Style::new().bg(PANEL).fg(TEXT))
+        .style(Style::new().bg(t().bg).fg(t().fg))
 }
 
 fn title(s: &str) -> Span<'static> {
-    Span::styled(format!(" {s}"), Style::new().fg(TEXT).bold())
+    Span::styled(format!(" {s}"), Style::new().fg(t().fg).bold())
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
-    f.render_widget(Block::new().style(Style::new().bg(CANVAS)), area);
-    let area = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
-    let stats_h = if area.height >= 24 { 3 } else { 0 };
+    if app.ui.minimal && app.settings.is_none() {
+        f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
+        let [chat, input] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+        draw_chat(f, app, chat);
+        draw_input(f, app, input);
+        return;
+    }
+    f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
+    let area = Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    let stats_h = if app.ui.stats && app.settings.is_none() && area.height >= 24 {
+        3
+    } else {
+        0
+    };
     let [header, _, stats, _, body, _, input, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -76,19 +70,36 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     .areas(area);
 
     draw_header(f, app, header);
-    if stats_h > 0 && let Some(b) = app.buffer() {
+    if stats_h > 0
+        && let Some(b) = app.buffer()
+    {
         draw_stats(f, b, stats);
     }
 
-    let side = app.show_side && body.width >= 110;
+    if app.settings.is_some() {
+        draw_settings(
+            f,
+            app,
+            Rect {
+                height: body.height + 2,
+                ..body
+            },
+        );
+        draw_footer(f, app, footer);
+        return;
+    }
+
+    let side = app.ui.side_panels && body.width >= 110;
     let [list, chat, right] = Layout::horizontal([
-        Constraint::Length(24),
+        Constraint::Length(if app.ui.buffer_list { 24 } else { 0 }),
         Constraint::Fill(1),
         Constraint::Length(if side { 34 } else { 0 }),
     ])
     .spacing(1)
     .areas(body);
-    draw_buffers(f, app, list);
+    if app.ui.buffer_list {
+        draw_buffers(f, app, list);
+    }
     draw_chat(f, app, chat);
     if side && let Some(b) = app.buffer() {
         let [nicks, links] = Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)])
@@ -104,24 +115,30 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let name = app.buffer().map_or("", |b| b.full_name.as_str());
     let left = Line::from(vec![
-        Span::styled("tjattui", Style::new().fg(BLUE).bold()),
-        Span::styled("  /  ", Style::new().fg(FAINT)),
-        Span::styled(name.to_string(), Style::new().fg(TEXT)),
+        Span::styled("tjattui", Style::new().fg(t().accent).bold()),
+        Span::styled("  /  ", Style::new().fg(t().subtle)),
+        Span::styled(name.to_string(), Style::new().fg(t().fg)),
     ]);
     let (dot, label) = match &app.conn {
-        Conn::Connecting => (YELLOW, "connecting".to_string()),
-        Conn::Up(_) => (GREEN, "connected".to_string()),
-        Conn::Down(r) => (RED, format!("down: {r}")),
+        Conn::Connecting => (t().warning, "connecting".to_string()),
+        Conn::Up(_) => (t().success, "connected".to_string()),
+        Conn::Down(r) => (t().error, format!("down: {r}")),
     };
     let right = Line::from(vec![
         Span::styled(" ", Style::new().bg(dot)),
-        Span::styled(format!(" {label}   "), Style::new().fg(DIM)),
-        Span::styled(Local::now().format("%H:%M").to_string(), Style::new().fg(TEXT).bold()),
+        Span::styled(format!(" {label}   "), Style::new().fg(t().muted)),
+        Span::styled(
+            Local::now().format("%H:%M").to_string(),
+            Style::new().fg(t().fg).bold(),
+        ),
     ])
     .right_aligned();
     let right_w = right.width() as u16;
-    let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_w.min(area.width / 2 + 20))])
-        .areas(area);
+    let [l, r] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(right_w.min(area.width / 2 + 20)),
+    ])
+    .areas(area);
     f.render_widget(Paragraph::new(left), l);
     f.render_widget(Paragraph::new(right), r);
 }
@@ -138,7 +155,12 @@ const BUCKETS: usize = 36;
 
 pub fn stats(b: &Buffer, now: i64) -> Stats {
     let talk = |l: &&model::Line| matches!(l.kind, Kind::Msg | Kind::Action);
-    let hour: Vec<&model::Line> = b.lines.iter().filter(talk).filter(|l| l.time >= now - 3600).collect();
+    let hour: Vec<&model::Line> = b
+        .lines
+        .iter()
+        .filter(talk)
+        .filter(|l| l.time >= now - 3600)
+        .collect();
     let active: HashSet<&str> = hour.iter().filter_map(|l| l.nick.as_deref()).collect();
     let mut rate = vec![0u64; BUCKETS];
     for l in b.lines.iter().filter(talk) {
@@ -158,10 +180,10 @@ pub fn stats(b: &Buffer, now: i64) -> Stats {
 fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     let s = stats(b, Local::now().timestamp());
     let tiles = [
-        ("nicks", b.nicks.len(), BLUE),
-        ("msgs 1h", s.msgs, GREEN),
-        ("active 1h", s.active, YELLOW),
-        ("links", s.links, PURPLE),
+        ("nicks", b.nicks.len(), t().accent),
+        ("msgs 1h", s.msgs, t().success),
+        ("active 1h", s.active, t().warning),
+        ("links", s.links, t().accent2),
     ];
     let areas = Layout::horizontal([
         Constraint::Length(16),
@@ -173,8 +195,11 @@ fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     .spacing(1)
     .split(area);
     for (i, (name, value, color)) in tiles.into_iter().enumerate() {
-        let p = Paragraph::new(Span::styled(value.to_string(), Style::new().fg(color).bold()))
-            .block(panel(title(name)));
+        let p = Paragraph::new(Span::styled(
+            value.to_string(),
+            Style::new().fg(color).bold(),
+        ))
+        .block(panel(title(name)));
         f.render_widget(p, areas[i]);
     }
     let block = panel(title("messages / 5m, last 3h"));
@@ -182,7 +207,12 @@ fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     f.render_widget(block, areas[4]);
     let width = inner.width as usize;
     let data: Vec<u64> = s.rate[s.rate.len().saturating_sub(width)..].to_vec();
-    f.render_widget(Sparkline::default().data(data).style(Style::new().fg(GREEN)), inner);
+    f.render_widget(
+        Sparkline::default()
+            .data(data)
+            .style(Style::new().fg(t().success)),
+        inner,
+    );
 }
 
 fn draw_buffers(f: &mut Frame, app: &App, area: Rect) {
@@ -190,29 +220,38 @@ fn draw_buffers(f: &mut Frame, app: &App, area: Rect) {
     let width = block.inner(area).width as usize;
     let mut selected = None;
     let items: Vec<ListItem> = app
-        .state
-        .visible()
+        .shown()
         .enumerate()
         .map(|(i, b)| {
             if Some(b.full_name.as_str()) == app.current.as_deref() {
                 selected = Some(i);
             }
-            let indent = if matches!(b.kind.as_str(), "channel" | "private") { " " } else { "" };
-            let (style, count) = if b.highlights > 0 {
-                (Style::new().fg(ORANGE).bold(), Span::styled(b.highlights.to_string(), Style::new().fg(ORANGE)))
-            } else if b.unread > 0 {
-                (Style::new().fg(TEXT).bold(), Span::styled(b.unread.to_string(), Style::new().fg(DIM)))
-            } else if b.kind == "server" || b.kind.is_empty() {
-                (Style::new().fg(FAINT), Span::raw(""))
+            let indent = if matches!(b.kind.as_str(), "channel" | "private") {
+                " "
             } else {
-                (Style::new().fg(DIM), Span::raw(""))
+                ""
+            };
+            let (style, count) = if b.highlights > 0 {
+                (
+                    Style::new().fg(t().warning).bold(),
+                    Span::styled(b.highlights.to_string(), Style::new().fg(t().warning)),
+                )
+            } else if b.unread > 0 {
+                (
+                    Style::new().fg(t().bright).bold(),
+                    Span::styled(b.unread.to_string(), Style::new().fg(t().muted)),
+                )
+            } else if b.kind == "server" || b.kind.is_empty() {
+                (Style::new().fg(t().subtle), Span::raw(""))
+            } else {
+                (Style::new().fg(t().muted), Span::raw(""))
             };
             let num = format!("{:>2} ", b.number);
             let room = width.saturating_sub(num.len() + indent.len() + count.width() + 1);
             let name = fit_left(b.name(), room);
             let pad = room.saturating_sub(name.width()) + 1;
             ListItem::new(Line::from(vec![
-                Span::styled(num, Style::new().fg(FAINT)),
+                Span::styled(num, Style::new().fg(t().subtle)),
                 Span::raw(indent),
                 Span::styled(name, style),
                 Span::raw(" ".repeat(pad)),
@@ -220,9 +259,12 @@ fn draw_buffers(f: &mut Frame, app: &App, area: Rect) {
             ]))
         })
         .collect();
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(Style::new().bg(BLUE).fg(CANVAS).add_modifier(Modifier::BOLD));
+    let list = List::new(items).block(block).highlight_style(
+        Style::new()
+            .bg(t().accent)
+            .fg(t().bg)
+            .add_modifier(Modifier::BOLD),
+    );
     let mut state = ListState::default().with_selected(selected);
     f.render_stateful_widget(list, area, &mut state);
 }
@@ -232,26 +274,52 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(panel(title("chat")), area);
         return;
     };
-    let mut block = panel(Line::from(vec![
-        title(b.name()),
-        Span::styled(format!("  {}", b.title), Style::new().fg(FAINT)),
-    ]));
+    let block = if app.ui.minimal {
+        Block::new()
+            .padding(Padding::horizontal(1))
+            .style(Style::new().bg(t().bg).fg(t().fg))
+    } else {
+        panel(Line::from(vec![
+            title(b.name()),
+            Span::styled(format!("  {}", b.title), Style::new().fg(t().subtle)),
+        ]))
+    };
     let inner = block.inner(area);
-    let (rows, scroll) = chat_rows(b, inner.width as usize, inner.height as usize, app.scroll);
-    if scroll > 0 {
-        block = block.title_top(
-            Line::from(Span::styled(format!(" +{scroll} rows "), Style::new().fg(CANVAS).bg(ORANGE))).right_aligned(),
-        );
-    }
+    let (rows, scroll) = chat_rows(
+        b,
+        inner.width as usize,
+        inner.height as usize,
+        app.scroll,
+        &app.ui,
+    );
     f.render_widget(Paragraph::new(rows).block(block), area);
+    if scroll > 0 {
+        let mark = Line::from(Span::styled(
+            format!(" +{scroll} rows "),
+            Style::new().fg(t().warning).bg(t().overlay),
+        ))
+        .right_aligned();
+        f.render_widget(mark, Rect { height: 1, ..area });
+    }
     app.scroll = scroll;
     app.chat_height = inner.height as usize;
 }
 
-pub fn chat_rows(b: &Buffer, width: usize, height: usize, scroll: usize) -> (Vec<Line<'static>>, usize) {
+pub fn chat_rows(
+    b: &Buffer,
+    width: usize,
+    height: usize,
+    scroll: usize,
+    ui: &UiConfig,
+) -> (Vec<Line<'static>>, usize) {
     let mut rows: Vec<Line> = Vec::new();
-    for l in b.lines.iter().rev() {
-        rows.extend(line_rows(l, width).into_iter().rev());
+    let lines = b
+        .lines
+        .iter()
+        .rev()
+        .filter(|l| ui.joins_parts || l.kind != Kind::Event);
+    for l in lines {
+        rows.extend(line_rows(l, width, ui.timestamps).into_iter().rev());
         if rows.len() >= height + scroll {
             break;
         }
@@ -264,28 +332,53 @@ pub fn chat_rows(b: &Buffer, width: usize, height: usize, scroll: usize) -> (Vec
     (pad, scroll)
 }
 
-fn line_rows(l: &model::Line, width: usize) -> Vec<Line<'static>> {
+fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'static>> {
     let time = Local
         .timestamp_opt(l.time, 0)
         .single()
         .map_or_else(|| "--:--".to_string(), |t| t.format("%H:%M").to_string());
-    let nick = l.nick.clone().unwrap_or_else(|| l.prefix.trim_start_matches(['~', '&', '@', '%', '+']).to_string());
+    let nick = l.nick.clone().unwrap_or_else(|| {
+        l.prefix
+            .trim_start_matches(['~', '&', '@', '%', '+'])
+            .to_string()
+    });
     let color = nick_color(&nick);
     let (cell, cell_style, text_style) = match l.kind {
-        Kind::Msg if l.highlight => (l.prefix.as_str(), Style::new().fg(CANVAS).bg(ORANGE).bold(), Style::new().fg(ORANGE)),
-        Kind::Msg => (l.prefix.as_str(), Style::new().fg(color), Style::new().fg(TEXT)),
-        Kind::Action => ("*", Style::new().fg(color).bold(), Style::new().fg(color).italic()),
+        Kind::Msg if l.highlight => (
+            l.prefix.as_str(),
+            Style::new().fg(t().bg).bg(t().warning).bold(),
+            Style::new().fg(t().warning),
+        ),
+        Kind::Msg => (
+            l.prefix.as_str(),
+            Style::new().fg(color),
+            Style::new().fg(t().fg),
+        ),
+        Kind::Action => (
+            "*",
+            Style::new().fg(color).bold(),
+            Style::new().fg(color).italic(),
+        ),
         Kind::Event => {
             let c = match l.prefix.trim() {
-                "-->" => GREEN,
-                "<--" => RED,
-                _ => FAINT,
+                "-->" => t().success,
+                "<--" => t().error,
+                _ => t().subtle,
             };
-            (l.prefix.as_str(), Style::new().fg(c), Style::new().fg(FAINT))
+            (
+                l.prefix.as_str(),
+                Style::new().fg(c),
+                Style::new().fg(t().subtle),
+            )
         }
-        Kind::Other => (l.prefix.as_str(), Style::new().fg(DIM), Style::new().fg(DIM)),
+        Kind::Other => (
+            l.prefix.as_str(),
+            Style::new().fg(t().muted),
+            Style::new().fg(t().muted),
+        ),
     };
-    let text_w = width.saturating_sub(GUTTER).max(10);
+    let gutter = if timestamps { GUTTER } else { NICK_W + 1 };
+    let text_w = width.saturating_sub(gutter).max(10);
     let cell = fit_left(cell, NICK_W);
     let pad = " ".repeat(NICK_W - cell.width());
     wrap(&l.message, text_w)
@@ -293,14 +386,21 @@ fn line_rows(l: &model::Line, width: usize) -> Vec<Line<'static>> {
         .enumerate()
         .map(|(i, r)| {
             let mut spans = if i == 0 {
-                vec![
-                    Span::styled(format!("{time} "), Style::new().fg(FAINT)),
+                let mut v = Vec::new();
+                if timestamps {
+                    v.push(Span::styled(
+                        format!("{time} "),
+                        Style::new().fg(t().subtle),
+                    ));
+                }
+                v.extend([
                     Span::raw(pad.clone()),
                     Span::styled(cell.clone(), cell_style),
                     Span::raw(" "),
-                ]
+                ]);
+                v
             } else {
-                vec![Span::raw(" ".repeat(GUTTER))]
+                vec![Span::raw(" ".repeat(gutter))]
             };
             spans.extend(styled_range(&l.message, r, &l.urls, text_style));
             Line::from(spans)
@@ -308,8 +408,15 @@ fn line_rows(l: &model::Line, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-fn styled_range(s: &str, row: Range<usize>, urls: &[Range<usize>], base: Style) -> Vec<Span<'static>> {
-    let link = Style::new().fg(BLUE).add_modifier(Modifier::UNDERLINED);
+fn styled_range(
+    s: &str,
+    row: Range<usize>,
+    urls: &[Range<usize>],
+    base: Style,
+) -> Vec<Span<'static>> {
+    let link = Style::new()
+        .fg(t().accent)
+        .add_modifier(Modifier::UNDERLINED);
     let mut out = Vec::new();
     let mut at = row.start;
     for u in urls {
@@ -387,7 +494,7 @@ fn fit_left(s: &str, w: usize) -> String {
 fn draw_nicks(f: &mut Frame, b: &Buffer, area: Rect) {
     let block = panel(Line::from(vec![
         title("nicks"),
-        Span::styled(format!(" {}", b.nicks.len()), Style::new().fg(FAINT)),
+        Span::styled(format!(" {}", b.nicks.len()), Style::new().fg(t().subtle)),
     ]));
     let width = block.inner(area).width as usize;
     let rows: Vec<Line> = b
@@ -395,15 +502,18 @@ fn draw_nicks(f: &mut Frame, b: &Buffer, area: Rect) {
         .iter()
         .map(|n| {
             let pc = match n.prefix.as_str() {
-                "~" | "&" => RED,
-                "@" => GREEN,
-                "%" => BLUE,
-                "+" => YELLOW,
-                _ => FAINT,
+                "~" | "&" => t().error,
+                "@" => t().success,
+                "%" => t().accent,
+                "+" => t().warning,
+                _ => t().subtle,
             };
             Line::from(vec![
                 Span::styled(format!("{:1}", n.prefix), Style::new().fg(pc).bold()),
-                Span::styled(fit_left(&n.name, width.saturating_sub(1)), Style::new().fg(nick_color(&n.name))),
+                Span::styled(
+                    fit_left(&n.name, width.saturating_sub(1)),
+                    Style::new().fg(nick_color(&n.name)),
+                ),
             ])
         })
         .collect();
@@ -423,11 +533,17 @@ fn draw_links(f: &mut Frame, b: &Buffer, area: Rect) {
             }
             let url = &l.message[r.clone()];
             let shown = url.split_once("://").map_or(url, |(_, rest)| rest);
-            rows.push(Line::from(Span::styled(fit_left(shown, width), Style::new().fg(BLUE))));
+            rows.push(Line::from(Span::styled(
+                fit_left(shown, width),
+                Style::new().fg(t().accent),
+            )));
             let who = l.nick.clone().unwrap_or_default();
             rows.push(Line::from(vec![
                 Span::styled(who.clone(), Style::new().fg(nick_color(&who))),
-                Span::styled(format!("  {}", age(now - l.time)), Style::new().fg(FAINT)),
+                Span::styled(
+                    format!("  {}", age(now - l.time)),
+                    Style::new().fg(t().subtle),
+                ),
             ]));
         }
     }
@@ -444,45 +560,138 @@ pub fn age(secs: i64) -> String {
 }
 
 fn draw_input(f: &mut Frame, app: &App, area: Rect) {
-    let prompt = "> ";
-    let avail = (area.width as usize).saturating_sub(prompt.len() + 2);
+    let prompt = match app.buffer() {
+        Some(b) if app.ui.minimal => format!("{} > ", b.name()),
+        _ => "> ".to_string(),
+    };
+    let prompt_color = match app.conn {
+        Conn::Up(_) => t().accent,
+        Conn::Connecting => t().warning,
+        Conn::Down(_) => t().error,
+    };
+    let avail = (area.width as usize).saturating_sub(prompt.width() + 2);
     let before: Vec<char> = app.input.chars().take(app.cursor).collect();
     let mut skip = 0;
-    while before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum::<usize>() > avail {
+    while before[skip..]
+        .iter()
+        .map(|c| c.width().unwrap_or(0))
+        .sum::<usize>()
+        > avail
+    {
         skip += 1;
     }
     let shown: String = app.input.chars().skip(skip).collect();
-    let body = if app.input.is_empty() {
+    let body = if app.input.is_empty() && !app.ui.minimal {
         let target = app.buffer().map_or("", |b| b.name());
-        Span::styled(format!("message {target}"), Style::new().fg(FAINT))
+        Span::styled(format!("message {target}"), Style::new().fg(t().subtle))
     } else {
-        Span::styled(shown, Style::new().fg(TEXT))
+        Span::styled(shown, Style::new().fg(t().fg))
     };
-    let line = Line::from(vec![Span::styled(prompt, Style::new().fg(BLUE).bold()), body]);
-    f.render_widget(Paragraph::new(line).style(Style::new().bg(PANEL)).block(Block::new().padding(Padding::horizontal(1))), area);
+    let line = Line::from(vec![
+        Span::styled(prompt.clone(), Style::new().fg(prompt_color).bold()),
+        body,
+    ]);
+    f.render_widget(
+        Paragraph::new(line)
+            .style(Style::new().bg(t().overlay))
+            .block(Block::new().padding(Padding::horizontal(1))),
+        area,
+    );
     let cx: usize = before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum();
-    f.set_cursor_position((area.x + 1 + prompt.len() as u16 + cx as u16, area.y));
+    f.set_cursor_position((area.x + 1 + prompt.width() as u16 + cx as u16, area.y));
+}
+
+fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
+    let section = |s: &str| {
+        ListItem::new(Line::from(Span::styled(
+            s.to_string(),
+            Style::new().fg(t().accent).bold(),
+        )))
+    };
+    let check = |on: bool| {
+        if on {
+            Span::styled("[x] ", Style::new().fg(t().success).bold())
+        } else {
+            Span::styled("[ ] ", Style::new().fg(t().subtle))
+        }
+    };
+    let mut items = vec![section("display")];
+    for (i, (label, key)) in TOGGLES.iter().enumerate() {
+        items.push(ListItem::new(Line::from(vec![
+            Span::raw(" "),
+            check(app.toggle_value(i)),
+            Span::styled(format!("{label:<32}"), Style::new().fg(t().fg)),
+            Span::styled(*key, Style::new().fg(t().subtle)),
+        ])));
+    }
+    items.push(ListItem::new(""));
+    items.push(section("buffers"));
+    for b in app.settings_buffers() {
+        let shown = !app.ui.hidden_buffers.contains(&b.full_name);
+        items.push(ListItem::new(Line::from(vec![
+            Span::raw(" "),
+            check(shown),
+            Span::styled(format!("{:>2} ", b.number), Style::new().fg(t().subtle)),
+            Span::styled(format!("{:<25}", b.name()), Style::new().fg(t().fg)),
+            Span::styled(b.full_name.clone(), Style::new().fg(t().subtle)),
+        ])));
+    }
+    let cursor = app.settings.unwrap_or(0);
+    let selected = if cursor < TOGGLES.len() {
+        cursor + 1
+    } else {
+        cursor + 3
+    };
+    let mut block = panel(title("settings"));
+    if let Some(n) = &app.notice {
+        block = block.title_bottom(Line::from(Span::styled(
+            format!(" {n} "),
+            Style::new().fg(t().subtle),
+        )));
+    }
+    let list = List::new(items)
+        .block(block)
+        .highlight_style(Style::new().bg(t().overlay).add_modifier(Modifier::BOLD));
+    let mut state = ListState::default().with_selected(Some(selected));
+    f.render_stateful_widget(list, area, &mut state);
 }
 
 fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
-    let keys = [
-        ("C-n/C-p", "buffer"),
-        ("M-1..0", "jump"),
-        ("M-a", "activity"),
-        ("PgUp/PgDn", "scroll"),
-        ("Tab", "nick"),
-        ("C-o", "open link"),
-        ("F2", "panels"),
-        ("C-c", "quit"),
-    ];
+    let keys: &[(&str, &str)] = if app.settings.is_some() {
+        &[
+            ("Up/Down", "move"),
+            ("Space", "toggle"),
+            ("Esc", "close"),
+            ("C-c", "quit"),
+        ]
+    } else {
+        &[
+            ("C-n/C-p", "buffer"),
+            ("M-1..0", "jump"),
+            ("M-a", "activity"),
+            ("M-h", "hide buffer"),
+            ("PgUp/PgDn", "scroll"),
+            ("Tab", "nick"),
+            ("C-o", "open link"),
+            ("F1", "settings"),
+            ("C-c", "quit"),
+        ]
+    };
     let mut spans = Vec::new();
     for (k, label) in keys {
-        spans.push(Span::styled(k, Style::new().fg(BLUE).bold()));
-        spans.push(Span::styled(format!(" {label}   "), Style::new().fg(FAINT)));
+        spans.push(Span::styled(*k, Style::new().fg(t().accent).bold()));
+        spans.push(Span::styled(
+            format!(" {label}   "),
+            Style::new().fg(t().subtle),
+        ));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     if let Conn::Up(v) = &app.conn {
-        let v = Line::from(Span::styled(format!("weechat {v}"), Style::new().fg(FAINT))).right_aligned();
+        let v = Line::from(Span::styled(
+            format!("weechat {v}"),
+            Style::new().fg(t().subtle),
+        ))
+        .right_aligned();
         f.render_widget(Paragraph::new(v), area);
     }
 }

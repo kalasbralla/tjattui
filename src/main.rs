@@ -3,6 +3,7 @@ mod config;
 mod model;
 mod proto;
 mod relay;
+mod theme;
 mod ui;
 
 use std::time::Duration;
@@ -16,10 +17,11 @@ use crate::app::App;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let (url, password) = config::load()?;
+    let cfg = config::load()?;
+    theme::set(cfg.theme);
     let (tx, mut rx) = unbounded_channel();
-    let cmd = relay::spawn(url, password, tx);
-    let mut app = App::new(cmd);
+    let cmd = relay::spawn(cfg.url, cfg.password, tx);
+    let mut app = App::new(cmd, cfg.ui, cfg.path);
 
     let mut terminal = ratatui::init();
     let mut events = EventStream::new();

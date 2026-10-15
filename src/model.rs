@@ -47,7 +47,11 @@ pub struct Buffer {
 
 impl Buffer {
     pub fn name(&self) -> &str {
-        if self.short_name.is_empty() { &self.full_name } else { &self.short_name }
+        if self.short_name.is_empty() {
+            &self.full_name
+        } else {
+            &self.short_name
+        }
     }
 
     fn push(&mut self, line: Line) {
@@ -59,7 +63,8 @@ impl Buffer {
 
     fn sort_nicks(&mut self) {
         let rank = |p: &str| p.chars().next().and_then(|c| "~&@%+".find(c)).unwrap_or(5);
-        self.nicks.sort_by_key(|n| (rank(&n.prefix), n.name.to_lowercase()));
+        self.nicks
+            .sort_by_key(|n| (rank(&n.prefix), n.name.to_lowercase()));
     }
 }
 
@@ -91,13 +96,24 @@ impl State {
         let id = msg.id.as_str();
         match id {
             "_upgrade_ended" => return Effect::Resync,
-            "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => return Effect::RefetchBuffers,
+            "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => {
+                return Effect::RefetchBuffers;
+            }
             _ => {}
         }
-        let Some(h) = msg.hdata() else { return Effect::None };
+        let Some(h) = msg.hdata() else {
+            return Effect::None;
+        };
         match id {
-            "buffers" | "_buffer_opened" | "_buffer_renamed" | "_buffer_title_changed" | "_buffer_type_changed"
-            | "_buffer_hidden" | "_buffer_unhidden" | "_buffer_localvar_added" | "_buffer_localvar_changed"
+            "buffers"
+            | "_buffer_opened"
+            | "_buffer_renamed"
+            | "_buffer_title_changed"
+            | "_buffer_type_changed"
+            | "_buffer_hidden"
+            | "_buffer_unhidden"
+            | "_buffer_localvar_added"
+            | "_buffer_localvar_changed"
             | "_buffer_localvar_removed" => {
                 for item in &h.items {
                     self.upsert(item, id);
@@ -106,7 +122,8 @@ impl State {
             }
             "_buffer_closing" => {
                 for item in &h.items {
-                    self.buffers.retain(|b| Some(&b.ptr) != item.pointers.first());
+                    self.buffers
+                        .retain(|b| Some(&b.ptr) != item.pointers.first());
                 }
             }
             "_buffer_cleared" => {
@@ -127,9 +144,13 @@ impl State {
             }
             "_buffer_line_added" => {
                 for item in &h.items {
-                    let Some((ptr, line)) = parse_line(item) else { continue };
+                    let Some((ptr, line)) = parse_line(item) else {
+                        continue;
+                    };
                     let level = item.int("notify_level").unwrap_or(0);
-                    let Some(b) = self.get_mut(&ptr) else { continue };
+                    let Some(b) = self.get_mut(&ptr) else {
+                        continue;
+                    };
                     if current != Some(b.full_name.as_str()) && !line.own {
                         if line.highlight || level >= 2 {
                             b.highlights += 1;
@@ -143,7 +164,9 @@ impl State {
             "nicklist" | "_nicklist" => {
                 let mut seen: Vec<String> = Vec::new();
                 for item in &h.items {
-                    let Some(ptr) = item.pointers.first() else { continue };
+                    let Some(ptr) = item.pointers.first() else {
+                        continue;
+                    };
                     let Some(b) = self.get_mut(ptr) else { continue };
                     if !seen.contains(ptr) {
                         seen.push(ptr.clone());
@@ -161,7 +184,9 @@ impl State {
             }
             "_nicklist_diff" => {
                 for item in &h.items {
-                    let Some(b) = item.pointers.first().and_then(|p| self.get_mut(p)) else { continue };
+                    let Some(b) = item.pointers.first().and_then(|p| self.get_mut(p)) else {
+                        continue;
+                    };
                     let Some(n) = parse_nick(item) else { continue };
                     match item.int("_diff").map(|d| d as u8 as char) {
                         Some('+') => b.nicks.push(n),
@@ -182,9 +207,14 @@ impl State {
     }
 
     fn upsert(&mut self, item: &Item, id: &str) {
-        let Some(ptr) = item.pointers.first().cloned() else { return };
+        let Some(ptr) = item.pointers.first().cloned() else {
+            return;
+        };
         if self.get(&ptr).is_none() {
-            self.buffers.push(Buffer { ptr: ptr.clone(), ..Default::default() });
+            self.buffers.push(Buffer {
+                ptr: ptr.clone(),
+                ..Default::default()
+            });
         }
         let b = self.get_mut(&ptr).unwrap();
         if let Some(v) = item.int("number") {
@@ -225,7 +255,16 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
     } else if has("irc_privmsg") {
         Kind::Msg
     } else if tags.iter().any(|t| {
-        matches!(*t, "irc_join" | "irc_part" | "irc_quit" | "irc_nick" | "irc_mode" | "irc_topic" | "irc_kick")
+        matches!(
+            *t,
+            "irc_join"
+                | "irc_part"
+                | "irc_quit"
+                | "irc_nick"
+                | "irc_mode"
+                | "irc_topic"
+                | "irc_kick"
+        )
     }) {
         Kind::Event
     } else {
@@ -235,7 +274,10 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
     let line = Line {
         time: item.int("date").unwrap_or(0),
         prefix: proto::strip_colors(item.str("prefix").unwrap_or("")),
-        nick: tags.iter().find_map(|t| t.strip_prefix("nick_")).map(String::from),
+        nick: tags
+            .iter()
+            .find_map(|t| t.strip_prefix("nick_"))
+            .map(String::from),
         urls: proto::find_urls(&message),
         message,
         kind,

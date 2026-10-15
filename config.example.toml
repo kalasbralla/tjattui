@@ -10,3 +10,34 @@ url = "wss://weechat.ganska.lat/weechat"
 # On fraktal the agenix env file has it:
 # password_command = "sed -n 's/^WEECHAT_RELAY_PASSWORD=//p' /run/agenix/weechat-env"
 password_command = "pass show weechat-relay"
+
+# Colors. The keys are the local.theme.color tokens of the nixos repo, 6 hex digits.
+# Leave out [theme] for the Grafana dark default. Without `nicks`, nick colors are
+# accent, accent2, success and bright. Get the values with
+# nix eval --json ~/misc/dev/nixos#nixosConfigurations.elf.config.home-manager.users.tugg.local.theme.color
+# [theme]
+# bg = "24273a"
+# surface = "1e2030"
+# overlay = "363a4f"
+# subtle = "494d64"
+# muted = "5b6078"
+# fg = "cad3f5"
+# bright = "f4dbd6"
+# error = "ed8796"
+# warning = "eed49f"
+# success = "a6da95"
+# accent = "8aadf4"
+# accent2 = "c6a0f6"
+# nicks = ["8aadf4", "c6a0f6", "a6da95", "f4dbd6"]
+
+# Layout and buffer filter. The F1 settings page writes this table, and keeps
+# the comments and the other tables of this file. If the file is read-only
+# (for example made by Nix), changes from the settings page last until exit.
+# [ui]
+# minimal = false        # F4, show only the chat and the input line
+# buffer_list = true     # F3
+# side_panels = true     # F2, nicks and links
+# stats = true
+# timestamps = true
+# joins_parts = true
+# hidden_buffers = ["core.weechat", "irc.server.libera"]   # full buffer names, Alt-H adds the current buffer

@@ -27,8 +27,7 @@ pub fn sync_commands() -> Vec<String> {
     ]
 }
 
-pub const BUFFERS: &str =
-    "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
+pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
 
 pub enum Event {
     Connected(String),
@@ -61,7 +60,11 @@ impl Rx {
                 Ok(b)
             }
             Rx::Ws(r) => loop {
-                match r.next().await.ok_or_else(|| anyhow!("connection closed"))?? {
+                match r
+                    .next()
+                    .await
+                    .ok_or_else(|| anyhow!("connection closed"))??
+                {
                     WsMessage::Binary(b) => return Ok(b.to_vec()),
                     WsMessage::Close(_) => bail!("connection closed"),
                     _ => {}
@@ -103,7 +106,11 @@ async fn read_message(rx: &mut Rx, acc: &mut Vec<u8>) -> Result<Message> {
     }
 }
 
-pub fn spawn(url: String, password: String, events: UnboundedSender<Event>) -> UnboundedSender<String> {
+pub fn spawn(
+    url: String,
+    password: String,
+    events: UnboundedSender<Event>,
+) -> UnboundedSender<String> {
     let (tx, mut cmds) = unbounded_channel();
     tokio::spawn(async move {
         loop {
@@ -133,7 +140,8 @@ async fn session(
         .with_context(|| format!("connect to {url}"))?;
     let mut acc = Vec::new();
 
-    tx.send("(handshake) handshake password_hash_algo=plain,compression=off").await?;
+    tx.send("(handshake) handshake password_hash_algo=plain,compression=off")
+        .await?;
     let hs = read_message(&mut rx, &mut acc).await?;
     let algo = match hs.objects.first() {
         Some(Obj::Htb(pairs)) => pairs
@@ -148,7 +156,8 @@ async fn session(
         bail!("relay does not accept plain password auth (got {algo:?})");
     }
 
-    tx.send(&format!("init password={}", password.replace(',', "\\,"))).await?;
+    tx.send(&format!("init password={}", password.replace(',', "\\,")))
+        .await?;
     tx.send("(version) info version").await?;
     let version = match read_message(&mut rx, &mut acc).await {
         Ok(m) => match m.objects.first() {

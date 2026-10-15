@@ -130,7 +130,9 @@ impl<'a> Reader<'a> {
     }
 
     fn str(&mut self) -> Result<Option<String>> {
-        Ok(self.bytes()?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        Ok(self
+            .bytes()?
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
     }
 
     fn short(&mut self) -> Result<String> {
@@ -223,7 +225,10 @@ pub fn decode(frame: &[u8]) -> Result<Message> {
     let mut r = Reader { b: frame, pos: 0 };
     let len = r.i32()? as usize;
     if len != frame.len() {
-        bail!("length field {len} does not match frame size {}", frame.len());
+        bail!(
+            "length field {len} does not match frame size {}",
+            frame.len()
+        );
     }
     let compression = r.u8()?;
     if compression != 0 {
@@ -416,7 +421,9 @@ mod tests {
         s(&mut b, "irc_privmsg");
         s(&mut b, "nick_tugg");
         let m = decode(&frame(b)).unwrap();
-        let Obj::Htb(pairs) = &m.objects[0] else { panic!() };
+        let Obj::Htb(pairs) = &m.objects[0] else {
+            panic!()
+        };
         assert_eq!(pairs[0].1.as_str(), Some("plain"));
         let Obj::Hda(h) = &m.objects[1] else { panic!() };
         assert_eq!(h.path, vec!["buffer"]);
@@ -469,7 +476,10 @@ mod tests {
         let u: Vec<&str> = find_urls(t).into_iter().map(|r| &t[r]).collect();
         assert_eq!(u, vec!["https://x.se/a.png", "http://y.com/b"]);
         let w = "https://en.wikipedia.org/wiki/Rust_(language).";
-        assert_eq!(&w[find_urls(w)[0].clone()], "https://en.wikipedia.org/wiki/Rust_(language)");
+        assert_eq!(
+            &w[find_urls(w)[0].clone()],
+            "https://en.wikipedia.org/wiki/Rust_(language)"
+        );
         assert!(find_urls("https:// nope").is_empty());
     }
 }
