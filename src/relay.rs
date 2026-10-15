@@ -1,0 +1,182 @@
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::{sleep, timeout};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+use crate::proto::{self, Message, Obj};
+
+pub const LINES: usize = 200;
+
+pub fn sync_commands() -> Vec<String> {
+    vec![
+        BUFFERS.to_string(),
+        format!(
+            "(lines) hdata buffer:gui_buffers(*)/own_lines/last_line(-{LINES})/data \
+             buffer,date,displayed,prefix,message,highlight,notify_level,tags_array"
+        ),
+        "(nicklist) nicklist".to_string(),
+        "sync".to_string(),
+    ]
+}
+
+pub const BUFFERS: &str =
+    "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
+
+pub enum Event {
+    Connected(String),
+    Message(Message),
+    Down(String),
+}
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+enum Rx {
+    Tcp(OwnedReadHalf),
+    Ws(SplitStream<Ws>),
+}
+
+enum Tx {
+    Tcp(OwnedWriteHalf),
+    Ws(SplitSink<Ws, WsMessage>),
+}
+
+impl Rx {
+    async fn chunk(&mut self) -> Result<Vec<u8>> {
+        match self {
+            Rx::Tcp(r) => {
+                let mut b = vec![0; 64 * 1024];
+                let n = r.read(&mut b).await?;
+                if n == 0 {
+                    bail!("connection closed");
+                }
+                b.truncate(n);
+                Ok(b)
+            }
+            Rx::Ws(r) => loop {
+                match r.next().await.ok_or_else(|| anyhow!("connection closed"))?? {
+                    WsMessage::Binary(b) => return Ok(b.to_vec()),
+                    WsMessage::Close(_) => bail!("connection closed"),
+                    _ => {}
+                }
+            },
+        }
+    }
+}
+
+impl Tx {
+    async fn send(&mut self, cmd: &str) -> Result<()> {
+        let line = format!("{cmd}\n");
+        match self {
+            Tx::Tcp(w) => w.write_all(line.as_bytes()).await?,
+            Tx::Ws(w) => w.send(WsMessage::text(line)).await?,
+        }
+        Ok(())
+    }
+}
+
+async fn connect(url: &str) -> Result<(Rx, Tx)> {
+    if let Some(addr) = url.strip_prefix("tcp://") {
+        let s = TcpStream::connect(addr).await?;
+        s.set_nodelay(true)?;
+        let (r, w) = s.into_split();
+        return Ok((Rx::Tcp(r), Tx::Tcp(w)));
+    }
+    let (ws, _) = tokio_tungstenite::connect_async(url).await?;
+    let (w, r) = ws.split();
+    Ok((Rx::Ws(r), Tx::Ws(w)))
+}
+
+async fn read_message(rx: &mut Rx, acc: &mut Vec<u8>) -> Result<Message> {
+    loop {
+        if let Some(f) = proto::next_frame(acc)? {
+            return proto::decode(&f);
+        }
+        acc.extend(rx.chunk().await?);
+    }
+}
+
+pub fn spawn(url: String, password: String, events: UnboundedSender<Event>) -> UnboundedSender<String> {
+    let (tx, mut cmds) = unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            while cmds.try_recv().is_ok() {}
+            let reason = match session(&url, &password, &events, &mut cmds).await {
+                Ok(()) => return,
+                Err(e) => format!("{e:#}"),
+            };
+            if events.send(Event::Down(reason)).is_err() {
+                return;
+            }
+            sleep(Duration::from_secs(5)).await;
+        }
+    });
+    tx
+}
+
+async fn session(
+    url: &str,
+    password: &str,
+    events: &UnboundedSender<Event>,
+    cmds: &mut UnboundedReceiver<String>,
+) -> Result<()> {
+    let (mut rx, mut tx) = timeout(Duration::from_secs(10), connect(url))
+        .await
+        .context("connect timed out")?
+        .with_context(|| format!("connect to {url}"))?;
+    let mut acc = Vec::new();
+
+    tx.send("(handshake) handshake password_hash_algo=plain,compression=off").await?;
+    let hs = read_message(&mut rx, &mut acc).await?;
+    let algo = match hs.objects.first() {
+        Some(Obj::Htb(pairs)) => pairs
+            .iter()
+            .find(|(k, _)| k.as_str() == Some("password_hash_algo"))
+            .and_then(|(_, v)| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    };
+    if algo != "plain" {
+        bail!("relay does not accept plain password auth (got {algo:?})");
+    }
+
+    tx.send(&format!("init password={}", password.replace(',', "\\,"))).await?;
+    tx.send("(version) info version").await?;
+    let version = match read_message(&mut rx, &mut acc).await {
+        Ok(m) => match m.objects.first() {
+            Some(Obj::Inf(_, v)) => v.clone().unwrap_or_default(),
+            _ => String::new(),
+        },
+        Err(_) => bail!("relay closed the connection after init (wrong password?)"),
+    };
+
+    for c in sync_commands() {
+        tx.send(&c).await?;
+    }
+    let _ = events.send(Event::Connected(version));
+
+    loop {
+        tokio::select! {
+            chunk = rx.chunk() => {
+                acc.extend(chunk?);
+                while let Some(f) = proto::next_frame(&mut acc)? {
+                    if events.send(Event::Message(proto::decode(&f)?)).is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+            cmd = cmds.recv() => match cmd {
+                Some(c) => tx.send(&c).await?,
+                None => return Ok(()),
+            },
+        }
+    }
+}

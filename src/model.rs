@@ -1,0 +1,256 @@
+use std::ops::Range;
+
+use crate::proto::{self, Item, Message};
+
+const MAX_LINES: usize = 2000;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Msg,
+    Action,
+    Event,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub time: i64,
+    pub prefix: String,
+    pub nick: Option<String>,
+    pub message: String,
+    pub urls: Vec<Range<usize>>,
+    pub kind: Kind,
+    pub highlight: bool,
+    pub own: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Nick {
+    pub prefix: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Buffer {
+    pub ptr: String,
+    pub number: i64,
+    pub full_name: String,
+    pub short_name: String,
+    pub title: String,
+    pub hidden: bool,
+    pub kind: String,
+    pub lines: Vec<Line>,
+    pub nicks: Vec<Nick>,
+    pub unread: usize,
+    pub highlights: usize,
+}
+
+impl Buffer {
+    pub fn name(&self) -> &str {
+        if self.short_name.is_empty() { &self.full_name } else { &self.short_name }
+    }
+
+    fn push(&mut self, line: Line) {
+        self.lines.push(line);
+        if self.lines.len() > MAX_LINES {
+            self.lines.drain(..self.lines.len() - MAX_LINES);
+        }
+    }
+
+    fn sort_nicks(&mut self) {
+        let rank = |p: &str| p.chars().next().and_then(|c| "~&@%+".find(c)).unwrap_or(5);
+        self.nicks.sort_by_key(|n| (rank(&n.prefix), n.name.to_lowercase()));
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct State {
+    pub buffers: Vec<Buffer>,
+}
+
+pub enum Effect {
+    None,
+    RefetchBuffers,
+    Resync,
+}
+
+impl State {
+    pub fn get(&self, ptr: &str) -> Option<&Buffer> {
+        self.buffers.iter().find(|b| b.ptr == ptr)
+    }
+
+    fn get_mut(&mut self, ptr: &str) -> Option<&mut Buffer> {
+        self.buffers.iter_mut().find(|b| b.ptr == ptr)
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = &Buffer> {
+        self.buffers.iter().filter(|b| !b.hidden)
+    }
+
+    pub fn apply(&mut self, msg: &Message, current: Option<&str>) -> Effect {
+        let id = msg.id.as_str();
+        match id {
+            "_upgrade_ended" => return Effect::Resync,
+            "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => return Effect::RefetchBuffers,
+            _ => {}
+        }
+        let Some(h) = msg.hdata() else { return Effect::None };
+        match id {
+            "buffers" | "_buffer_opened" | "_buffer_renamed" | "_buffer_title_changed" | "_buffer_type_changed"
+            | "_buffer_hidden" | "_buffer_unhidden" | "_buffer_localvar_added" | "_buffer_localvar_changed"
+            | "_buffer_localvar_removed" => {
+                for item in &h.items {
+                    self.upsert(item, id);
+                }
+                self.buffers.sort_by_key(|b| b.number);
+            }
+            "_buffer_closing" => {
+                for item in &h.items {
+                    self.buffers.retain(|b| Some(&b.ptr) != item.pointers.first());
+                }
+            }
+            "_buffer_cleared" => {
+                for item in &h.items {
+                    if let Some(b) = item.pointers.first().and_then(|p| self.get_mut(p)) {
+                        b.lines.clear();
+                    }
+                }
+            }
+            "lines" => {
+                for item in h.items.iter().rev() {
+                    if let Some((ptr, line)) = parse_line(item)
+                        && let Some(b) = self.get_mut(&ptr)
+                    {
+                        b.push(line);
+                    }
+                }
+            }
+            "_buffer_line_added" => {
+                for item in &h.items {
+                    let Some((ptr, line)) = parse_line(item) else { continue };
+                    let level = item.int("notify_level").unwrap_or(0);
+                    let Some(b) = self.get_mut(&ptr) else { continue };
+                    if current != Some(b.full_name.as_str()) && !line.own {
+                        if line.highlight || level >= 2 {
+                            b.highlights += 1;
+                        } else if level >= 1 {
+                            b.unread += 1;
+                        }
+                    }
+                    b.push(line);
+                }
+            }
+            "nicklist" | "_nicklist" => {
+                let mut seen: Vec<String> = Vec::new();
+                for item in &h.items {
+                    let Some(ptr) = item.pointers.first() else { continue };
+                    let Some(b) = self.get_mut(ptr) else { continue };
+                    if !seen.contains(ptr) {
+                        seen.push(ptr.clone());
+                        b.nicks.clear();
+                    }
+                    if let Some(n) = parse_nick(item) {
+                        b.nicks.push(n);
+                    }
+                }
+                for ptr in seen {
+                    if let Some(b) = self.get_mut(&ptr) {
+                        b.sort_nicks();
+                    }
+                }
+            }
+            "_nicklist_diff" => {
+                for item in &h.items {
+                    let Some(b) = item.pointers.first().and_then(|p| self.get_mut(p)) else { continue };
+                    let Some(n) = parse_nick(item) else { continue };
+                    match item.int("_diff").map(|d| d as u8 as char) {
+                        Some('+') => b.nicks.push(n),
+                        Some('-') => b.nicks.retain(|x| x.name != n.name),
+                        Some('*') => {
+                            if let Some(x) = b.nicks.iter_mut().find(|x| x.name == n.name) {
+                                *x = n;
+                            }
+                        }
+                        _ => {}
+                    }
+                    b.sort_nicks();
+                }
+            }
+            _ => {}
+        }
+        Effect::None
+    }
+
+    fn upsert(&mut self, item: &Item, id: &str) {
+        let Some(ptr) = item.pointers.first().cloned() else { return };
+        if self.get(&ptr).is_none() {
+            self.buffers.push(Buffer { ptr: ptr.clone(), ..Default::default() });
+        }
+        let b = self.get_mut(&ptr).unwrap();
+        if let Some(v) = item.int("number") {
+            b.number = v;
+        }
+        if let Some(v) = item.str("full_name") {
+            b.full_name = proto::strip_colors(v);
+        }
+        if let Some(v) = item.str("short_name") {
+            b.short_name = proto::strip_colors(v);
+        }
+        if let Some(v) = item.str("title") {
+            b.title = proto::strip_colors(v);
+        }
+        if let Some(v) = item.int("hidden") {
+            b.hidden = v != 0;
+        }
+        match id {
+            "_buffer_hidden" => b.hidden = true,
+            "_buffer_unhidden" => b.hidden = false,
+            _ => {}
+        }
+        if let Some(vars) = item.map("local_variables") {
+            b.kind = vars.get("type").cloned().unwrap_or_default();
+        }
+    }
+}
+
+fn parse_line(item: &Item) -> Option<(String, Line)> {
+    let ptr = item.str("buffer")?.to_string();
+    if item.int("displayed") == Some(0) {
+        return None;
+    }
+    let tags = item.strs("tags_array");
+    let has = |t: &str| tags.contains(&t);
+    let kind = if has("irc_action") {
+        Kind::Action
+    } else if has("irc_privmsg") {
+        Kind::Msg
+    } else if tags.iter().any(|t| {
+        matches!(*t, "irc_join" | "irc_part" | "irc_quit" | "irc_nick" | "irc_mode" | "irc_topic" | "irc_kick")
+    }) {
+        Kind::Event
+    } else {
+        Kind::Other
+    };
+    let message = proto::strip_colors(item.str("message").unwrap_or(""));
+    let line = Line {
+        time: item.int("date").unwrap_or(0),
+        prefix: proto::strip_colors(item.str("prefix").unwrap_or("")),
+        nick: tags.iter().find_map(|t| t.strip_prefix("nick_")).map(String::from),
+        urls: proto::find_urls(&message),
+        message,
+        kind,
+        highlight: item.int("highlight").unwrap_or(0) != 0,
+        own: has("self_msg"),
+    };
+    Some((ptr, line))
+}
+
+fn parse_nick(item: &Item) -> Option<Nick> {
+    if item.int("group").unwrap_or(0) != 0 || item.int("visible") == Some(0) {
+        return None;
+    }
+    Some(Nick {
+        prefix: item.str("prefix").unwrap_or("").trim().to_string(),
+        name: item.str("name")?.to_string(),
+    })
+}

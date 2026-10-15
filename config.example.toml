@@ -1,0 +1,12 @@
+# Copy to ~/.config/tjattui/config.toml.
+# TJATTUI_URL and TJATTUI_PASSWORD override these values.
+
+# elf, over the tailnet (Caddy front door, modules/server/weechat-relay.nix)
+url = "wss://weechat.ganska.lat/weechat"
+# fraktal, direct to the relay
+# url = "tcp://127.0.0.1:9000"
+
+# Command that prints the relay password on stdout.
+# On fraktal the agenix env file has it:
+# password_command = "sed -n 's/^WEECHAT_RELAY_PASSWORD=//p' /run/agenix/weechat-env"
+password_command = "pass show weechat-relay"
