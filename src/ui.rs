@@ -7,11 +7,13 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Padding, Paragraph, Sparkline};
+use ratatui_image::StatefulImage;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Conn, TOGGLES};
 use crate::config::UiConfig;
 use crate::model::{self, Buffer, Kind};
+use crate::preview::{self, Preview};
 use crate::theme::{self, Theme};
 
 const NICK_W: usize = 12;
@@ -102,11 +104,26 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_chat(f, app, chat);
     if side && let Some(b) = app.buffer() {
-        let [nicks, links] = Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)])
+        let image = preview::newest_ready(b, &app.previews).map(String::from);
+        if let Some(url) = image {
+            let [nicks, links, area] = Layout::vertical([
+                Constraint::Percentage(35),
+                Constraint::Fill(1),
+                Constraint::Length(16),
+            ])
             .spacing(1)
             .areas(right);
-        draw_nicks(f, b, nicks);
-        draw_links(f, b, links);
+            draw_nicks(f, b, nicks);
+            draw_links(f, b, links);
+            draw_preview(f, app, &url, area);
+        } else {
+            let [nicks, links] =
+                Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)])
+                    .spacing(1)
+                    .areas(right);
+            draw_nicks(f, b, nicks);
+            draw_links(f, b, links);
+        }
     }
     draw_input(f, app, input);
     draw_footer(f, app, footer);
@@ -548,6 +565,15 @@ fn draw_links(f: &mut Frame, b: &Buffer, area: Rect) {
         }
     }
     f.render_widget(Paragraph::new(rows).block(block), area);
+}
+
+fn draw_preview(f: &mut Frame, app: &mut App, url: &str, area: Rect) {
+    let block = panel(title("preview"));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if let Some(Preview::Ready(p)) = app.previews.get_mut(url) {
+        f.render_stateful_widget(StatefulImage::default(), inner, p.as_mut());
+    }
 }
 
 pub fn age(secs: i64) -> String {

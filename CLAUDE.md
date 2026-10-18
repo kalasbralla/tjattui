@@ -22,6 +22,7 @@ not a service.
 - `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
+- `src/preview.rs` downloads image links and holds the image cache for the preview panel.
 
 ## Decisions
 
@@ -32,6 +33,11 @@ not a service.
   attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
+- Image preview: of the 10 newest links in the open buffer, each `image/*` link is downloaded
+  automatically and shown in the right column. kitty shows the true image through
+  `ratatui-image`, other terminals show halfblocks. Spec in `docs/superpowers/specs/`.
+- `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
+  aws-lc-rs and its C build out of the package.
 
 ## Where it runs
 
