@@ -288,7 +288,13 @@ fn draw_buffers(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(b) = app.buffer() else {
-        f.render_widget(panel(title("chat")), area);
+        let hint = if !app.state.buffers.is_empty() && app.shown().next().is_none() {
+            "All buffers are hidden. Press F1 to show them."
+        } else {
+            ""
+        };
+        let p = Paragraph::new(Span::styled(hint, Style::new().fg(t().warning)));
+        f.render_widget(p.block(panel(title("chat"))), area);
         return;
     };
     let block = if app.ui.minimal {
