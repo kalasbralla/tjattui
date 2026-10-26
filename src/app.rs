@@ -143,7 +143,10 @@ impl App {
 
     pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Fetch::Image(img)) => Preview::Image(Box::new(self.picker.new_resize_protocol(img))),
+            Ok(Fetch::Image(img)) => {
+                let rows = preview::image_rows(img.width(), img.height(), self.picker.font_size());
+                Preview::Image(Box::new(self.picker.new_resize_protocol(img)), rows)
+            }
             Ok(Fetch::Card(c)) => Preview::Card(c),
             Ok(Fetch::Other) => Preview::Skip,
             Err(_) => Preview::Failed,

@@ -13,13 +13,11 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{App, Conn, TOGGLES};
 use crate::config::UiConfig;
 use crate::model::{self, Buffer, Kind};
-use crate::preview::{Cache, Preview};
+use crate::preview::{Cache, IMAGE_COLS, Preview};
 use crate::theme::{self, Theme};
 
 const NICK_W: usize = 12;
 const GUTTER: usize = 5 + 1 + NICK_W + 1;
-const IMAGE_ROWS: usize = 6;
-const IMAGE_W: u16 = 24;
 
 fn t() -> &'static Theme {
     theme::get()
@@ -310,12 +308,12 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         NICK_W + 1
     } + 2) as u16;
     for (row, url) in chat.slots {
-        if let Some(Preview::Image(p)) = app.previews.get_mut(&url) {
+        if let Some(Preview::Image(p, n)) = app.previews.get_mut(&url) {
             let slot = Rect {
                 x: inner.x + x,
                 y: inner.y + row as u16,
-                width: inner.width.saturating_sub(x).min(IMAGE_W),
-                height: IMAGE_ROWS as u16,
+                width: inner.width.saturating_sub(x).min(IMAGE_COLS),
+                height: *n as u16,
             };
             f.render_stateful_widget(StatefulImage::default(), slot, p.as_mut());
         }
@@ -350,7 +348,7 @@ pub fn chat_rows(
     ui: &UiConfig,
     previews: &Cache,
 ) -> Chat {
-    let mut rows: Vec<(Line, Option<String>)> = Vec::new();
+    let mut rows: Vec<(Line, Option<(String, usize)>)> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let lines = b
         .lines
@@ -381,15 +379,16 @@ pub fn chat_rows(
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
         .flat_map(|(_, _, l)| l.urls.iter().map(|r| l.message[r.clone()].to_string()))
         .collect();
-    let mut out: Vec<(Line, Option<String>)> = rows.into_iter().skip(scroll).take(height).collect();
+    let mut out: Vec<(Line, Option<(String, usize)>)> =
+        rows.into_iter().skip(scroll).take(height).collect();
     out.reverse();
     let mut pad = vec![(Line::default(), None); height.saturating_sub(out.len())];
     pad.append(&mut out);
     let mut slots = Vec::new();
     let mut lines = Vec::new();
-    for (i, (line, url)) in pad.into_iter().enumerate() {
-        if let Some(url) = url
-            && i + IMAGE_ROWS <= height
+    for (i, (line, image)) in pad.into_iter().enumerate() {
+        if let Some((url, n)) = image
+            && i + n <= height
         {
             slots.push((i, url));
         }
@@ -409,7 +408,7 @@ fn preview_rows(
     width: usize,
     timestamps: bool,
     previews: &Cache,
-) -> Vec<(Line<'static>, Option<String>)> {
+) -> Vec<(Line<'static>, Option<(String, usize)>)> {
     let gutter = if timestamps { GUTTER } else { NICK_W + 1 };
     let w = width.saturating_sub(gutter + 2).max(8);
     let row = |s: Span<'static>| {
@@ -433,9 +432,9 @@ fn preview_rows(
                     out.push((row(text), None));
                 }
             }
-            Some(Preview::Image(_)) => {
-                out.push((row(Span::raw("")), Some(url.to_string())));
-                out.extend((1..IMAGE_ROWS).map(|_| (row(Span::raw("")), None)));
+            Some(Preview::Image(_, n)) => {
+                out.push((row(Span::raw("")), Some((url.to_string(), *n))));
+                out.extend((1..*n).map(|_| (row(Span::raw("")), None)));
             }
             _ => {}
         }

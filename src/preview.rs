@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 
 use anyhow::{Result, bail};
 use image::DynamicImage;
+use ratatui_image::FontSize;
 use ratatui_image::protocol::StatefulProtocol;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
@@ -14,6 +15,8 @@ const MAX_HTML: usize = 512 * 1024;
 const MAX_SIDE: u32 = 160;
 const MAX_READY: usize = 32;
 const PER_BUFFER: usize = 30;
+pub const IMAGE_ROWS: usize = 6;
+pub const IMAGE_COLS: u16 = 24;
 
 pub enum Fetch {
     Image(DynamicImage),
@@ -35,7 +38,8 @@ pub enum Preview {
     Failed,
     Skip,
     Card(Card),
-    Image(Box<StatefulProtocol>),
+    // The protocol and the number of rows that the image fills.
+    Image(Box<StatefulProtocol>, usize),
 }
 
 #[derive(Default)]
@@ -59,7 +63,7 @@ impl Cache {
 
     // An image pushed out of the cache becomes Failed, so it is not downloaded again.
     pub fn insert(&mut self, url: String, p: Preview) {
-        if matches!(p, Preview::Image(_)) {
+        if matches!(p, Preview::Image(..)) {
             if self.ready.len() == MAX_READY
                 && let Some(old) = self.ready.pop_front()
             {
@@ -69,6 +73,14 @@ impl Cache {
         }
         self.map.insert(url, p);
     }
+}
+
+// The rows that the image fills when Resize::Fit puts it into IMAGE_COLS x IMAGE_ROWS cells.
+pub fn image_rows(w: u32, h: u32, font: FontSize) -> usize {
+    let (cw, ch) = (font.width.max(1) as u32, font.height.max(1) as u32);
+    let max_w = IMAGE_COLS as u32 * cw;
+    let h = if w > max_w { h * max_w / w } else { h };
+    (h.div_ceil(ch) as usize).clamp(1, IMAGE_ROWS)
 }
 
 pub fn mime(content_type: &str) -> String {
@@ -334,9 +346,10 @@ pub mod tests {
     }
 
     pub fn image() -> Preview {
-        Preview::Image(Box::new(
-            Picker::halfblocks().new_resize_protocol(DynamicImage::new_rgba8(1, 1)),
-        ))
+        Preview::Image(
+            Box::new(Picker::halfblocks().new_resize_protocol(DynamicImage::new_rgba8(1, 1))),
+            IMAGE_ROWS,
+        )
     }
 
     #[test]
@@ -370,8 +383,8 @@ pub mod tests {
             cache.insert(format!("u{i}"), image());
         }
         assert!(matches!(cache.get("u0"), Some(Preview::Failed)));
-        assert!(matches!(cache.get("u1"), Some(Preview::Image(_))));
-        assert!(matches!(cache.get("u32"), Some(Preview::Image(_))));
+        assert!(matches!(cache.get("u1"), Some(Preview::Image(..))));
+        assert!(matches!(cache.get("u32"), Some(Preview::Image(..))));
         assert_eq!(cache.ready.len(), MAX_READY);
     }
 
@@ -423,6 +436,18 @@ pub mod tests {
         assert_eq!(c.title, "Twelve - Orca");
         assert_eq!(c.text, "Daniel L.");
         assert!(oembed_card(b"Not Found").is_err());
+    }
+
+    #[test]
+    fn counts_image_rows() {
+        let font = FontSize {
+            width: 10,
+            height: 20,
+        };
+        assert_eq!(image_rows(160, 90, font), 5);
+        assert_eq!(image_rows(160, 160, font), IMAGE_ROWS);
+        assert_eq!(image_rows(400, 100, font), 3);
+        assert_eq!(image_rows(1, 1, font), 1);
     }
 
     #[test]
