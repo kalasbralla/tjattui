@@ -4,7 +4,9 @@ use std::process::{Command, Stdio};
 
 use anyhow::Result;
 use image::DynamicImage;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
+};
 use ratatui_image::picker::Picker;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -101,7 +103,10 @@ impl App {
             }
             Event::Down(reason) => self.conn = Conn::Down(reason),
             Event::Message(m) => {
-                match self.state.apply(&m, self.current.as_deref()) {
+                match self
+                    .state
+                    .apply(&m, self.current.as_deref(), &self.ui.ignored_nicks)
+                {
                     Effect::None => {}
                     Effect::RefetchBuffers => self.send(relay::BUFFERS.to_string()),
                     Effect::Resync => {
@@ -346,6 +351,17 @@ impl App {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn();
+        }
+    }
+
+    pub fn on_mouse(&mut self, m: MouseEvent) {
+        if self.settings.is_some() {
+            return;
+        }
+        match m.kind {
+            MouseEventKind::ScrollUp => self.scroll += 3,
+            MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
+            _ => {}
         }
     }
 

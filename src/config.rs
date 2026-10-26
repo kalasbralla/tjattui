@@ -28,6 +28,7 @@ pub struct UiConfig {
     pub timestamps: bool,
     pub joins_parts: bool,
     pub hidden_buffers: Vec<String>,
+    pub ignored_nicks: Vec<String>,
 }
 
 impl Default for UiConfig {
@@ -40,6 +41,7 @@ impl Default for UiConfig {
             timestamps: true,
             joins_parts: true,
             hidden_buffers: Vec::new(),
+            ignored_nicks: Vec::new(),
         }
     }
 }

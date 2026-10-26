@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::StreamExt;
-use ratatui::crossterm::event::{Event as TermEvent, EventStream};
+use ratatui::crossterm::event::{
+    DisableMouseCapture, EnableMouseCapture, Event as TermEvent, EventStream,
+};
+use ratatui::crossterm::execute;
 use ratatui_image::picker::Picker;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -33,6 +36,7 @@ async fn main() -> Result<()> {
     let mut terminal = ratatui::init();
     // ratatui-image docs: query after the alternate screen and before the event stream starts.
     let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    execute!(std::io::stdout(), EnableMouseCapture)?;
     let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -41,8 +45,10 @@ async fn main() -> Result<()> {
             terminal.draw(|f| ui::draw(f, &mut app))?;
             tokio::select! {
                 Some(Ok(ev)) = events.next() => {
-                    if let TermEvent::Key(k) = ev {
-                        app.on_key(k);
+                    match ev {
+                        TermEvent::Key(k) => app.on_key(k),
+                        TermEvent::Mouse(m) => app.on_mouse(m),
+                        _ => {}
                     }
                 }
                 Some(ev) = rx.recv() => {
@@ -60,6 +66,7 @@ async fn main() -> Result<()> {
         }
     }
     .await;
+    let _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }

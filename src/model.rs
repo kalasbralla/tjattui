@@ -92,7 +92,7 @@ impl State {
         self.buffers.iter().filter(|b| !b.hidden)
     }
 
-    pub fn apply(&mut self, msg: &Message, current: Option<&str>) -> Effect {
+    pub fn apply(&mut self, msg: &Message, current: Option<&str>, ignored: &[String]) -> Effect {
         let id = msg.id.as_str();
         match id {
             "_upgrade_ended" => return Effect::Resync,
@@ -136,6 +136,7 @@ impl State {
             "lines" => {
                 for item in h.items.iter().rev() {
                     if let Some((ptr, line)) = parse_line(item)
+                        && !is_ignored(&line, ignored)
                         && let Some(b) = self.get_mut(&ptr)
                     {
                         b.push(line);
@@ -147,6 +148,9 @@ impl State {
                     let Some((ptr, line)) = parse_line(item) else {
                         continue;
                     };
+                    if is_ignored(&line, ignored) {
+                        continue;
+                    }
                     let level = item.int("notify_level").unwrap_or(0);
                     let Some(b) = self.get_mut(&ptr) else {
                         continue;
@@ -243,6 +247,12 @@ impl State {
     }
 }
 
+fn is_ignored(line: &Line, ignored: &[String]) -> bool {
+    line.nick
+        .as_deref()
+        .is_some_and(|n| ignored.iter().any(|i| i.eq_ignore_ascii_case(n)))
+}
+
 fn parse_line(item: &Item) -> Option<(String, Line)> {
     let ptr = item.str("buffer")?.to_string();
     if item.int("displayed") == Some(0) {
@@ -295,4 +305,27 @@ fn parse_nick(item: &Item) -> Option<Nick> {
         prefix: item.str("prefix").unwrap_or("").trim().to_string(),
         name: item.str("name")?.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_nicks() {
+        let line = |nick: Option<&str>| Line {
+            time: 0,
+            prefix: String::new(),
+            nick: nick.map(String::from),
+            message: String::new(),
+            urls: Vec::new(),
+            kind: Kind::Msg,
+            highlight: false,
+            own: false,
+        };
+        let ignored = vec!["dubotnik".to_string()];
+        assert!(is_ignored(&line(Some("DuBotnik")), &ignored));
+        assert!(!is_ignored(&line(Some("tugg")), &ignored));
+        assert!(!is_ignored(&line(None), &ignored));
+    }
 }
