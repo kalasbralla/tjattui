@@ -18,6 +18,8 @@ use crate::theme::{self, Theme};
 
 const NICK_W: usize = 12;
 const GUTTER: usize = 5 + 1 + NICK_W + 1;
+const RAIL_W: usize = 11;
+const RAIL: &str = "▏";
 
 fn t() -> &'static Theme {
     theme::get()
@@ -302,7 +304,9 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         &app.previews,
     );
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
-    let x = (if app.ui.timestamps {
+    let x = (if app.ui.minimal {
+        RAIL_W + 1
+    } else if app.ui.timestamps {
         GUTTER
     } else {
         NICK_W + 1
@@ -350,24 +354,27 @@ pub fn chat_rows(
 ) -> Chat {
     let mut rows: Vec<(Line, Option<(String, usize)>)> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
-    let lines = b
+    let mut iter = b
         .lines
         .iter()
         .rev()
-        .filter(|l| ui.joins_parts || l.kind != Kind::Event);
-    for l in lines {
+        .filter(|l| ui.joins_parts || l.kind != Kind::Event)
+        .peekable();
+    while let Some(l) = iter.next() {
         let start = rows.len();
-        rows.extend(
-            preview_rows(l, width, ui.timestamps, previews)
-                .into_iter()
-                .rev(),
-        );
-        rows.extend(
-            line_rows(l, width, ui.timestamps)
-                .into_iter()
-                .map(|r| (r, None))
-                .rev(),
-        );
+        let (body, extra) = if ui.minimal {
+            (
+                rail_rows(l, iter.peek().copied(), width, ui.timestamps),
+                rail_preview_rows(l, width, ui.timestamps, previews),
+            )
+        } else {
+            (
+                line_rows(l, width, ui.timestamps),
+                preview_rows(l, width, ui.timestamps, previews),
+            )
+        };
+        rows.extend(extra.into_iter().rev());
+        rows.extend(body.into_iter().map(|r| (r, None)).rev());
         spans.push((start, rows.len(), l));
         if rows.len() >= height + scroll {
             break;
@@ -442,30 +449,30 @@ fn preview_rows(
     out
 }
 
-fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'static>> {
-    let time = Local
-        .timestamp_opt(l.time, 0)
+fn clock(time: i64) -> String {
+    Local
+        .timestamp_opt(time, 0)
         .single()
-        .map_or_else(|| "--:--".to_string(), |t| t.format("%H:%M").to_string());
-    let nick = l.nick.clone().unwrap_or_else(|| {
+        .map_or_else(|| "--:--".to_string(), |t| t.format("%H:%M").to_string())
+}
+
+fn nick_of(l: &model::Line) -> String {
+    l.nick.clone().unwrap_or_else(|| {
         l.prefix
             .trim_start_matches(['~', '&', '@', '%', '+'])
             .to_string()
-    });
-    let color = nick_color(&nick);
-    let (cell, cell_style, text_style) = match l.kind {
+    })
+}
+
+// The styles of the nick cell and of the text.
+fn styles(l: &model::Line, color: Color) -> (Style, Style) {
+    match l.kind {
         Kind::Msg if l.highlight => (
-            l.prefix.as_str(),
             Style::new().fg(t().bg).bg(t().warning).bold(),
             Style::new().fg(t().warning),
         ),
-        Kind::Msg => (
-            l.prefix.as_str(),
-            Style::new().fg(color),
-            Style::new().fg(t().fg),
-        ),
+        Kind::Msg => (Style::new().fg(color), Style::new().fg(t().fg)),
         Kind::Action => (
-            "*",
             Style::new().fg(color).bold(),
             Style::new().fg(color).italic(),
         ),
@@ -475,17 +482,19 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'stati
                 "<--" => t().error,
                 _ => t().subtle,
             };
-            (
-                l.prefix.as_str(),
-                Style::new().fg(c),
-                Style::new().fg(t().subtle),
-            )
+            (Style::new().fg(c), Style::new().fg(t().subtle))
         }
-        Kind::Other => (
-            l.prefix.as_str(),
-            Style::new().fg(t().muted),
-            Style::new().fg(t().muted),
-        ),
+        Kind::Other => (Style::new().fg(t().muted), Style::new().fg(t().muted)),
+    }
+}
+
+fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'static>> {
+    let time = clock(l.time);
+    let (cell_style, text_style) = styles(l, nick_color(&nick_of(l)));
+    let cell = if l.kind == Kind::Action {
+        "*"
+    } else {
+        l.prefix.as_str()
     };
     let gutter = if timestamps { GUTTER } else { NICK_W + 1 };
     let text_w = width.saturating_sub(gutter).max(10);
@@ -516,6 +525,110 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'stati
             Line::from(spans)
         })
         .collect()
+}
+
+// Minimal mode: the nick once per run, a rail in its color, the time at the right edge.
+fn rail_rows(
+    l: &model::Line,
+    older: Option<&model::Line>,
+    width: usize,
+    timestamps: bool,
+) -> Vec<Line<'static>> {
+    let nick = nick_of(l);
+    let (cell_style, text_style) = styles(l, nick_color(&nick));
+    let cont = l.kind == Kind::Msg
+        && !l.highlight
+        && l.nick.is_some()
+        && older.is_some_and(|o| o.kind == Kind::Msg && o.nick == l.nick);
+    let mark = if l.highlight {
+        t().warning
+    } else {
+        cell_style.fg.unwrap_or(t().subtle)
+    };
+    let cell = match l.kind {
+        Kind::Msg | Kind::Action => nick.as_str(),
+        _ => l.prefix.as_str(),
+    };
+    let cell = fit_left(cell, RAIL_W);
+    let text_w = width
+        .saturating_sub(RAIL_W + 1 + time_w(timestamps))
+        .max(10);
+    wrap(&l.message, text_w)
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut spans = if i == 0 && !cont {
+                vec![
+                    Span::styled(cell.clone(), cell_style.bold()),
+                    Span::raw(" ".repeat(RAIL_W - cell.width())),
+                    Span::styled(RAIL, Style::new().fg(mark)),
+                ]
+            } else {
+                vec![
+                    Span::raw(" ".repeat(RAIL_W)),
+                    Span::styled(RAIL, Style::new().fg(t().overlay)),
+                ]
+            };
+            spans.extend(styled_range(&l.message, r, &l.urls, text_style));
+            if i == 0 && timestamps {
+                let used: usize = spans.iter().map(|s| s.width()).sum();
+                spans.push(Span::raw(" ".repeat(width.saturating_sub(used + 5))));
+                spans.push(Span::styled(clock(l.time), Style::new().fg(t().subtle)));
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
+fn rail_preview_rows(
+    l: &model::Line,
+    width: usize,
+    timestamps: bool,
+    previews: &Cache,
+) -> Vec<(Line<'static>, Option<(String, usize)>)> {
+    let w = width.saturating_sub(RAIL_W + 3 + time_w(timestamps)).max(8);
+    let row = |spans: Vec<Span<'static>>| {
+        let mut v = vec![
+            Span::raw(" ".repeat(RAIL_W)),
+            Span::styled(RAIL, Style::new().fg(t().overlay)),
+            Span::raw("  "),
+        ];
+        v.extend(spans);
+        Line::from(v)
+    };
+    let mut out = Vec::new();
+    for r in &l.urls {
+        let url = &l.message[r.clone()];
+        match previews.get(url) {
+            Some(Preview::Card(c)) => {
+                let site = fit_left(&c.site, w);
+                let title = fit_left(&c.title, w.saturating_sub(site.width() + 2));
+                out.push((
+                    row(vec![
+                        Span::styled(site, Style::new().fg(t().accent2)),
+                        Span::raw("  "),
+                        Span::styled(title, Style::new().fg(t().fg).bold()),
+                    ]),
+                    None,
+                ));
+                if !c.text.is_empty() {
+                    let text = Span::styled(fit_left(&c.text, w), Style::new().fg(t().muted));
+                    out.push((row(vec![text]), None));
+                }
+            }
+            Some(Preview::Image(_, n)) => {
+                out.push((row(vec![]), Some((url.to_string(), *n))));
+                out.extend((1..*n).map(|_| (row(vec![]), None)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+// The time is 5 cells with at least 3 cells of space before it.
+fn time_w(timestamps: bool) -> usize {
+    if timestamps { 8 } else { 0 }
 }
 
 fn styled_range(
@@ -670,16 +783,17 @@ pub fn age(secs: i64) -> String {
 }
 
 fn draw_input(f: &mut Frame, app: &App, area: Rect) {
-    let prompt = match app.buffer() {
-        Some(b) if app.ui.minimal => format!("{} > ", b.name()),
-        _ => "> ".to_string(),
+    let (prompt, sep) = match app.buffer() {
+        Some(b) if app.ui.minimal => (format!("{} ", b.name()), RAIL),
+        _ => ("> ".to_string(), ""),
     };
     let prompt_color = match app.conn {
         Conn::Up(_) => t().accent,
         Conn::Connecting => t().warning,
         Conn::Down(_) => t().error,
     };
-    let avail = (area.width as usize).saturating_sub(prompt.width() + 2);
+    let prompt_w = prompt.width() + sep.width();
+    let avail = (area.width as usize).saturating_sub(prompt_w + 2);
     let before: Vec<char> = app.input.chars().take(app.cursor).collect();
     let mut skip = 0;
     while before[skip..]
@@ -698,7 +812,8 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(shown, Style::new().fg(t().fg))
     };
     let line = Line::from(vec![
-        Span::styled(prompt.clone(), Style::new().fg(prompt_color).bold()),
+        Span::styled(prompt, Style::new().fg(prompt_color).bold()),
+        Span::styled(sep, Style::new().fg(t().subtle)),
         body,
     ]);
     f.render_widget(
@@ -708,7 +823,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         area,
     );
     let cx: usize = before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum();
-    f.set_cursor_position((area.x + 1 + prompt.width() as u16 + cx as u16, area.y));
+    f.set_cursor_position((area.x + 1 + prompt_w as u16 + cx as u16, area.y));
 }
 
 fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
@@ -868,6 +983,51 @@ mod tests {
         assert!(chat.slots.is_empty());
         let chat = chat_rows(&b, 80, 3, 0, &UiConfig::default(), &cache);
         assert_eq!(chat.urls, vec!["http://h/i.png"]);
+    }
+
+    #[test]
+    fn draws_nick_rail() {
+        use crate::preview::{Card, tests};
+        let mut b = tests::buffer(&["hi", "see http://h/a", "yo"]);
+        for (l, n) in b.lines.iter_mut().zip(["ann", "ann", "bob"]) {
+            l.nick = Some(n.into());
+        }
+        let mut cache = Cache::default();
+        let card = Card {
+            site: "h".into(),
+            title: "A page".into(),
+            text: "About it".into(),
+        };
+        cache.insert("http://h/a".into(), Preview::Card(card));
+        let text = |l: &Line| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        let ui = UiConfig {
+            minimal: true,
+            ..UiConfig::default()
+        };
+        let rows: Vec<String> = chat_rows(&b, 60, 5, 0, &ui, &cache)
+            .rows
+            .iter()
+            .map(text)
+            .collect();
+        assert!(rows[0].starts_with("ann        ▏hi "));
+        assert!(rows[1].starts_with("           ▏see http://h/a "));
+        assert_eq!(rows[2], "           ▏  h  A page");
+        assert_eq!(rows[3], "           ▏  About it");
+        assert!(rows[4].starts_with("bob        ▏yo "));
+        for r in [&rows[0], &rows[1], &rows[4]] {
+            assert_eq!(r.width(), 60);
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..ui
+        };
+        let chat = chat_rows(&b, 60, 5, 0, &ui, &cache);
+        assert_eq!(text(&chat.rows[4]), "bob        ▏yo");
     }
 
     #[test]

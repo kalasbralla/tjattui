@@ -37,6 +37,9 @@ not a service.
   downloaded automatically. YouTube uses oEmbed, because it sends no og tags without a consent cookie. `text/html` gives a 3-row card under the message (og tags, read by a small
   scanner, no HTML crate). `image/*` gives a 160 px thumbnail, at most 6 rows high. kitty shows the true
   image through `ratatui-image`, other terminals show halfblocks. Specs in `docs/superpowers/specs/`.
+- Minimal mode (F4) draws design 2d of the Claude Design project "Tjattui UI Design Request": the nick
+  once per run of the same nick, a `▏` rail in the nick color and the time at the right edge. The
+  full layout keeps the time and prefix gutter.
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
   On `elf` it holds `dubotnik`, the channel bot that posted link titles.
 - Mouse capture is on for wheel scroll, so text selection needs Shift.
