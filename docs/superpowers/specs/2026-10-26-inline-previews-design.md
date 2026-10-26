@@ -12,10 +12,16 @@ bot `dubotnik`, which is now in `ignored_nicks`. The previews work in minimal mo
 
 - Inline in the chat only. The sidebar preview panel is removed. The sidebar links panel stays.
 - A card has 3 rows: site, title and one row of text.
-- A thumbnail is at most 160 px and 6 rows high. kitty shows the real image. Other terminals show
+- A thumbnail is at most 160 px. It gets the rows that it fills in a 24 x 6 cell area, from
+  `Picker::font_size()`. kitty shows the real image. Other terminals show
   halfblocks.
 - The HTML is read by a small scanner in `preview.rs`. No HTML crate is added.
-- Of the open buffer, only the 30 newest URLs are downloaded. Older links show no preview.
+- Of the open buffer, the 30 newest URLs and the URLs on the screen are downloaded. The main loop
+  requests them after each draw.
+- YouTube links use the oEmbed API (`https://www.youtube.com/oembed`). The page has no og tags for
+  a client with no consent cookie. The card is `YouTube`, the title and the channel.
+- The client sends `User-Agent: tjattui/<version>`. Wikimedia sites answer 403 without one.
+- A card drops the text when it is the same as the title.
 
 ## Components
 

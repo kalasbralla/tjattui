@@ -33,9 +33,9 @@ not a service.
   attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
-- Inline previews: of the 30 newest links in the open buffer, each one is downloaded
-  automatically. `text/html` gives a 3-row card under the message (og tags, read by a small
-  scanner, no HTML crate). `image/*` gives a 160 px thumbnail, 6 rows high. kitty shows the true
+- Inline previews: the 30 newest links of the open buffer and the links on the screen are
+  downloaded automatically. YouTube uses oEmbed, because it sends no og tags without a consent cookie. `text/html` gives a 3-row card under the message (og tags, read by a small
+  scanner, no HTML crate). `image/*` gives a 160 px thumbnail, at most 6 rows high. kitty shows the true
   image through `ratatui-image`, other terminals show halfblocks. Specs in `docs/superpowers/specs/`.
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
   On `elf` it holds `dubotnik`, the channel bot that posted link titles.
