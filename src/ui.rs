@@ -295,7 +295,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         ]))
     };
     let inner = block.inner(area);
-    let (rows, scroll, slots) = chat_rows(
+    let chat = chat_rows(
         b,
         inner.width as usize,
         inner.height as usize,
@@ -303,13 +303,13 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         &app.ui,
         &app.previews,
     );
-    f.render_widget(Paragraph::new(rows).block(block), area);
+    f.render_widget(Paragraph::new(chat.rows).block(block), area);
     let x = (if app.ui.timestamps {
         GUTTER
     } else {
         NICK_W + 1
     } + 2) as u16;
-    for (row, url) in slots {
+    for (row, url) in chat.slots {
         if let Some(Preview::Image(p)) = app.previews.get_mut(&url) {
             let slot = Rect {
                 x: inner.x + x,
@@ -320,16 +320,26 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             f.render_stateful_widget(StatefulImage::default(), slot, p.as_mut());
         }
     }
-    if scroll > 0 {
+    if chat.scroll > 0 {
         let mark = Line::from(Span::styled(
-            format!(" +{scroll} rows "),
+            format!(" +{} rows ", chat.scroll),
             Style::new().fg(t().warning).bg(t().overlay),
         ))
         .right_aligned();
         f.render_widget(mark, Rect { height: 1, ..area });
     }
-    app.scroll = scroll;
+    app.scroll = chat.scroll;
     app.chat_height = inner.height as usize;
+    app.visible_urls = chat.urls;
+}
+
+pub struct Chat {
+    pub rows: Vec<Line<'static>>,
+    pub scroll: usize,
+    // The first screen row and the URL of each image that is fully on the screen.
+    pub slots: Vec<(usize, String)>,
+    // The URLs of the lines that are on the screen.
+    pub urls: Vec<String>,
 }
 
 pub fn chat_rows(
@@ -339,14 +349,16 @@ pub fn chat_rows(
     scroll: usize,
     ui: &UiConfig,
     previews: &Cache,
-) -> (Vec<Line<'static>>, usize, Vec<(usize, String)>) {
+) -> Chat {
     let mut rows: Vec<(Line, Option<String>)> = Vec::new();
+    let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let lines = b
         .lines
         .iter()
         .rev()
         .filter(|l| ui.joins_parts || l.kind != Kind::Event);
     for l in lines {
+        let start = rows.len();
         rows.extend(
             preview_rows(l, width, ui.timestamps, previews)
                 .into_iter()
@@ -358,11 +370,17 @@ pub fn chat_rows(
                 .map(|r| (r, None))
                 .rev(),
         );
+        spans.push((start, rows.len(), l));
         if rows.len() >= height + scroll {
             break;
         }
     }
     let scroll = scroll.min(rows.len().saturating_sub(height));
+    let urls = spans
+        .into_iter()
+        .filter(|&(start, end, _)| start < scroll + height && end > scroll)
+        .flat_map(|(_, _, l)| l.urls.iter().map(|r| l.message[r.clone()].to_string()))
+        .collect();
     let mut out: Vec<(Line, Option<String>)> = rows.into_iter().skip(scroll).take(height).collect();
     out.reverse();
     let mut pad = vec![(Line::default(), None); height.saturating_sub(out.len())];
@@ -377,7 +395,12 @@ pub fn chat_rows(
         }
         lines.push(line);
     }
-    (lines, scroll, slots)
+    Chat {
+        rows: lines,
+        scroll,
+        slots,
+        urls,
+    }
 }
 
 // The image slot is marked on its first row.
@@ -831,17 +854,21 @@ mod tests {
                 .map(|s| s.content.as_ref())
                 .collect::<String>()
         };
-        let (rows, _, slots) = chat_rows(&b, 80, 20, 0, &UiConfig::default(), &cache);
+        let chat = chat_rows(&b, 80, 20, 0, &UiConfig::default(), &cache);
+        let rows = chat.rows;
         assert_eq!(rows.len(), 20);
         assert!(text(&rows[10]).ends_with("| h"));
         assert!(text(&rows[11]).ends_with("| A page"));
         assert!(text(&rows[12]).ends_with("| About it"));
         assert!(text(&rows[13]).contains("http://h/i.png"));
-        assert_eq!(slots, vec![(14, "http://h/i.png".to_string())]);
-        let (_, _, slots) = chat_rows(&b, 80, 8, 0, &UiConfig::default(), &cache);
-        assert_eq!(slots, vec![(2, "http://h/i.png".to_string())]);
-        let (_, _, slots) = chat_rows(&b, 80, 8, 1, &UiConfig::default(), &cache);
-        assert!(slots.is_empty());
+        assert_eq!(chat.slots, vec![(14, "http://h/i.png".to_string())]);
+        assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
+        let chat = chat_rows(&b, 80, 8, 0, &UiConfig::default(), &cache);
+        assert_eq!(chat.slots, vec![(2, "http://h/i.png".to_string())]);
+        let chat = chat_rows(&b, 80, 8, 1, &UiConfig::default(), &cache);
+        assert!(chat.slots.is_empty());
+        let chat = chat_rows(&b, 80, 3, 0, &UiConfig::default(), &cache);
+        assert_eq!(chat.urls, vec!["http://h/i.png"]);
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub struct App {
     pub notice: Option<String>,
     pub quit: bool,
     pub previews: Cache,
+    pub visible_urls: Vec<String>,
     config_path: PathBuf,
     cmd: UnboundedSender<String>,
     picker: Picker,
@@ -71,6 +72,7 @@ impl App {
             notice: None,
             quit: false,
             previews: Cache::default(),
+            visible_urls: Vec::new(),
             config_path,
             cmd,
             picker,
@@ -125,16 +127,15 @@ impl App {
                         self.select(name);
                     }
                 }
-                self.request_previews();
             }
         }
     }
 
-    fn request_previews(&mut self) {
+    pub fn request_previews(&mut self) {
         let Some(b) = self.buffer() else {
             return;
         };
-        for url in preview::wanted(b, &self.previews) {
+        for url in preview::wanted(b, &self.visible_urls, &self.previews) {
             self.previews.insert(url.clone(), Preview::Loading);
             preview::spawn(self.http.clone(), url, self.images.clone());
         }
@@ -162,7 +163,6 @@ impl App {
         }
         self.current = Some(full_name);
         self.scroll = 0;
-        self.request_previews();
     }
 
     fn select_index(&mut self, i: usize) {

@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
     let result: Result<()> = async {
         loop {
             terminal.draw(|f| ui::draw(f, &mut app))?;
+            app.request_previews();
             tokio::select! {
                 Some(Ok(ev)) = events.next() => {
                     match ev {

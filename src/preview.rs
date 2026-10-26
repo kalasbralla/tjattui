@@ -87,13 +87,19 @@ fn newest_urls(b: &Buffer) -> impl Iterator<Item = &str> {
         .flat_map(|l| l.urls.iter().rev().map(move |r| &l.message[r.clone()]))
 }
 
-pub fn wanted(b: &Buffer, cache: &Cache) -> Vec<String> {
+// The newest URLs of the buffer, then the URLs on the screen.
+pub fn wanted(b: &Buffer, visible: &[String], cache: &Cache) -> Vec<String> {
     let mut urls: Vec<&str> = Vec::new();
     for u in newest_urls(b) {
         if urls.len() == PER_BUFFER {
             break;
         }
         if !urls.contains(&u) {
+            urls.push(u);
+        }
+    }
+    for u in visible {
+        if !urls.contains(&u.as_str()) {
             urls.push(u);
         }
     }
@@ -204,10 +210,13 @@ pub fn parse_card(html: &str, url: &str) -> Option<Card> {
     let title = get(&["og:title"])
         .or_else(|| title_tag(html).map(decode).filter(|t| !t.is_empty()))
         .or_else(|| get(&["twitter:title"]))?;
+    let text = get(&["og:description", "description", "twitter:description"])
+        .filter(|t| *t != title)
+        .unwrap_or_default();
     Some(Card {
         site: get(&["og:site_name"]).unwrap_or_else(|| host(url)),
         title,
-        text: get(&["og:description", "description", "twitter:description"]).unwrap_or_default(),
+        text,
     })
 }
 
@@ -344,9 +353,11 @@ pub mod tests {
         let b = buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
         let mut cache = Cache::default();
         cache.insert("http://h/10.png".to_string(), Preview::Loading);
-        let want = wanted(&b, &cache);
+        let visible = vec!["http://h/1.png".to_string(), "http://h/a.png".to_string()];
+        let want = wanted(&b, &visible, &cache);
         let expect: Vec<String> = std::iter::once("a".to_string())
             .chain((3..=31).rev().filter(|&i| i != 10).map(|i| i.to_string()))
+            .chain(std::iter::once("1".to_string()))
             .map(|n| format!("http://h/{n}.png"))
             .collect();
         assert_eq!(want, expect);
@@ -385,6 +396,13 @@ pub mod tests {
         assert_eq!(c.site, "example.org");
         assert_eq!(c.title, "Page <one>");
         assert_eq!(c.text, "short");
+    }
+
+    #[test]
+    fn drops_text_equal_to_title() {
+        let html =
+            r#"<meta property="og:title" content="Same"><meta name="description" content="Same">"#;
+        assert_eq!(parse_card(html, "http://h/").unwrap().text, "");
     }
 
     #[test]
