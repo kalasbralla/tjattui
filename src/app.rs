@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use anyhow::Result;
-use image::DynamicImage;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
 };
@@ -12,7 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, UiConfig};
 use crate::model::{Buffer, Effect, State};
-use crate::preview::{self, Cache, Fetched, Preview};
+use crate::preview::{self, Cache, Fetch, Fetched, Preview};
 use crate::relay::{self, Event};
 
 pub const TOGGLES: [(&str, &str); 6] = [
@@ -141,10 +140,11 @@ impl App {
         }
     }
 
-    pub fn on_image(&mut self, url: String, res: Result<Option<DynamicImage>>) {
+    pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Some(img)) => Preview::Ready(Box::new(self.picker.new_resize_protocol(img))),
-            Ok(None) => Preview::NotImage,
+            Ok(Fetch::Image(img)) => Preview::Image(Box::new(self.picker.new_resize_protocol(img))),
+            Ok(Fetch::Card(c)) => Preview::Card(c),
+            Ok(Fetch::Other) => Preview::Skip,
             Err(_) => Preview::Failed,
         };
         self.previews.insert(url, p);

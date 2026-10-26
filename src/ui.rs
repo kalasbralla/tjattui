@@ -13,11 +13,13 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::{App, Conn, TOGGLES};
 use crate::config::UiConfig;
 use crate::model::{self, Buffer, Kind};
-use crate::preview::{self, Preview};
+use crate::preview::{Cache, Preview};
 use crate::theme::{self, Theme};
 
 const NICK_W: usize = 12;
 const GUTTER: usize = 5 + 1 + NICK_W + 1;
+const IMAGE_ROWS: usize = 6;
+const IMAGE_W: u16 = 24;
 
 fn t() -> &'static Theme {
     theme::get()
@@ -104,26 +106,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     draw_chat(f, app, chat);
     if side && let Some(b) = app.buffer() {
-        let image = preview::newest_ready(b, &app.previews).map(String::from);
-        if let Some(url) = image {
-            let [nicks, links, area] = Layout::vertical([
-                Constraint::Percentage(35),
-                Constraint::Fill(1),
-                Constraint::Length(16),
-            ])
+        let [nicks, links] = Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)])
             .spacing(1)
             .areas(right);
-            draw_nicks(f, b, nicks);
-            draw_links(f, b, links);
-            draw_preview(f, app, &url, area);
-        } else {
-            let [nicks, links] =
-                Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)])
-                    .spacing(1)
-                    .areas(right);
-            draw_nicks(f, b, nicks);
-            draw_links(f, b, links);
-        }
+        draw_nicks(f, b, nicks);
+        draw_links(f, b, links);
     }
     draw_input(f, app, input);
     draw_footer(f, app, footer);
@@ -308,14 +295,31 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         ]))
     };
     let inner = block.inner(area);
-    let (rows, scroll) = chat_rows(
+    let (rows, scroll, slots) = chat_rows(
         b,
         inner.width as usize,
         inner.height as usize,
         app.scroll,
         &app.ui,
+        &app.previews,
     );
     f.render_widget(Paragraph::new(rows).block(block), area);
+    let x = (if app.ui.timestamps {
+        GUTTER
+    } else {
+        NICK_W + 1
+    } + 2) as u16;
+    for (row, url) in slots {
+        if let Some(Preview::Image(p)) = app.previews.get_mut(&url) {
+            let slot = Rect {
+                x: inner.x + x,
+                y: inner.y + row as u16,
+                width: inner.width.saturating_sub(x).min(IMAGE_W),
+                height: IMAGE_ROWS as u16,
+            };
+            f.render_stateful_widget(StatefulImage::default(), slot, p.as_mut());
+        }
+    }
     if scroll > 0 {
         let mark = Line::from(Span::styled(
             format!(" +{scroll} rows "),
@@ -334,25 +338,86 @@ pub fn chat_rows(
     height: usize,
     scroll: usize,
     ui: &UiConfig,
-) -> (Vec<Line<'static>>, usize) {
-    let mut rows: Vec<Line> = Vec::new();
+    previews: &Cache,
+) -> (Vec<Line<'static>>, usize, Vec<(usize, String)>) {
+    let mut rows: Vec<(Line, Option<String>)> = Vec::new();
     let lines = b
         .lines
         .iter()
         .rev()
         .filter(|l| ui.joins_parts || l.kind != Kind::Event);
     for l in lines {
-        rows.extend(line_rows(l, width, ui.timestamps).into_iter().rev());
+        rows.extend(
+            preview_rows(l, width, ui.timestamps, previews)
+                .into_iter()
+                .rev(),
+        );
+        rows.extend(
+            line_rows(l, width, ui.timestamps)
+                .into_iter()
+                .map(|r| (r, None))
+                .rev(),
+        );
         if rows.len() >= height + scroll {
             break;
         }
     }
     let scroll = scroll.min(rows.len().saturating_sub(height));
-    let mut out: Vec<Line> = rows.into_iter().skip(scroll).take(height).collect();
+    let mut out: Vec<(Line, Option<String>)> = rows.into_iter().skip(scroll).take(height).collect();
     out.reverse();
-    let mut pad = vec![Line::default(); height.saturating_sub(out.len())];
+    let mut pad = vec![(Line::default(), None); height.saturating_sub(out.len())];
     pad.append(&mut out);
-    (pad, scroll)
+    let mut slots = Vec::new();
+    let mut lines = Vec::new();
+    for (i, (line, url)) in pad.into_iter().enumerate() {
+        if let Some(url) = url
+            && i + IMAGE_ROWS <= height
+        {
+            slots.push((i, url));
+        }
+        lines.push(line);
+    }
+    (lines, scroll, slots)
+}
+
+// The image slot is marked on its first row.
+fn preview_rows(
+    l: &model::Line,
+    width: usize,
+    timestamps: bool,
+    previews: &Cache,
+) -> Vec<(Line<'static>, Option<String>)> {
+    let gutter = if timestamps { GUTTER } else { NICK_W + 1 };
+    let w = width.saturating_sub(gutter + 2).max(8);
+    let row = |s: Span<'static>| {
+        Line::from(vec![
+            Span::raw(" ".repeat(gutter)),
+            Span::styled("| ", Style::new().fg(t().subtle)),
+            s,
+        ])
+    };
+    let mut out = Vec::new();
+    for r in &l.urls {
+        let url = &l.message[r.clone()];
+        match previews.get(url) {
+            Some(Preview::Card(c)) => {
+                let site = Span::styled(fit_left(&c.site, w), Style::new().fg(t().muted));
+                out.push((row(site), None));
+                let title = Span::styled(fit_left(&c.title, w), Style::new().fg(t().fg).bold());
+                out.push((row(title), None));
+                if !c.text.is_empty() {
+                    let text = Span::styled(fit_left(&c.text, w), Style::new().fg(t().subtle));
+                    out.push((row(text), None));
+                }
+            }
+            Some(Preview::Image(_)) => {
+                out.push((row(Span::raw("")), Some(url.to_string())));
+                out.extend((1..IMAGE_ROWS).map(|_| (row(Span::raw("")), None)));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Line<'static>> {
@@ -573,15 +638,6 @@ fn draw_links(f: &mut Frame, b: &Buffer, area: Rect) {
     f.render_widget(Paragraph::new(rows).block(block), area);
 }
 
-fn draw_preview(f: &mut Frame, app: &mut App, url: &str, area: Rect) {
-    let block = panel(title("preview"));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    if let Some(Preview::Ready(p)) = app.previews.get_mut(url) {
-        f.render_stateful_widget(StatefulImage::default(), inner, p.as_mut());
-    }
-}
-
 pub fn age(secs: i64) -> String {
     match secs.max(0) {
         s if s < 60 => format!("{s}s"),
@@ -755,6 +811,37 @@ mod tests {
     fn fits_names() {
         assert_eq!(fit_left("styrelserummet", 8), "styrels+");
         assert_eq!(fit_left("tugg", 8), "tugg");
+    }
+
+    #[test]
+    fn adds_preview_rows() {
+        use crate::preview::{Card, tests};
+        let b = tests::buffer(&["see http://h/a", "http://h/i.png"]);
+        let mut cache = Cache::default();
+        let card = Card {
+            site: "h".into(),
+            title: "A page".into(),
+            text: "About it".into(),
+        };
+        cache.insert("http://h/a".into(), Preview::Card(card));
+        cache.insert("http://h/i.png".into(), tests::image());
+        let text = |l: &Line| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        let (rows, _, slots) = chat_rows(&b, 80, 20, 0, &UiConfig::default(), &cache);
+        assert_eq!(rows.len(), 20);
+        assert!(text(&rows[10]).ends_with("| h"));
+        assert!(text(&rows[11]).ends_with("| A page"));
+        assert!(text(&rows[12]).ends_with("| About it"));
+        assert!(text(&rows[13]).contains("http://h/i.png"));
+        assert_eq!(slots, vec![(14, "http://h/i.png".to_string())]);
+        let (_, _, slots) = chat_rows(&b, 80, 8, 0, &UiConfig::default(), &cache);
+        assert_eq!(slots, vec![(2, "http://h/i.png".to_string())]);
+        let (_, _, slots) = chat_rows(&b, 80, 8, 1, &UiConfig::default(), &cache);
+        assert!(slots.is_empty());
     }
 
     #[test]

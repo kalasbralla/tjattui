@@ -41,3 +41,4 @@ password_command = "pass show weechat-relay"
 # timestamps = true
 # joins_parts = true
 # hidden_buffers = ["core.weechat", "irc.server.libera"]   # full buffer names, Alt-H adds the current buffer
+# ignored_nicks = ["dubotnik"]   # lines from these nicks are not shown

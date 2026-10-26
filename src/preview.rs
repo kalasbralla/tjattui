@@ -9,17 +9,32 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::model::Buffer;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SIDE: u32 = 512;
+const MAX_HTML: usize = 512 * 1024;
+const MAX_SIDE: u32 = 160;
 const MAX_READY: usize = 32;
-const PER_BUFFER: usize = 10;
+const PER_BUFFER: usize = 30;
 
-pub type Fetched = (String, Result<Option<DynamicImage>>);
+pub enum Fetch {
+    Image(DynamicImage),
+    Card(Card),
+    Other,
+}
+
+pub type Fetched = (String, Result<Fetch>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub site: String,
+    pub title: String,
+    pub text: String,
+}
 
 pub enum Preview {
     Loading,
-    NotImage,
     Failed,
-    Ready(Box<StatefulProtocol>),
+    Skip,
+    Card(Card),
+    Image(Box<StatefulProtocol>),
 }
 
 #[derive(Default)]
@@ -43,7 +58,7 @@ impl Cache {
 
     // An image pushed out of the cache becomes Failed, so it is not downloaded again.
     pub fn insert(&mut self, url: String, p: Preview) {
-        if matches!(p, Preview::Ready(_)) {
+        if matches!(p, Preview::Image(_)) {
             if self.ready.len() == MAX_READY
                 && let Some(old) = self.ready.pop_front()
             {
@@ -55,14 +70,13 @@ impl Cache {
     }
 }
 
-pub fn is_image(content_type: &str) -> bool {
+pub fn mime(content_type: &str) -> String {
     content_type
         .split(';')
         .next()
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase()
-        .starts_with("image/")
 }
 
 fn newest_urls(b: &Buffer) -> impl Iterator<Item = &str> {
@@ -88,29 +102,149 @@ pub fn wanted(b: &Buffer, cache: &Cache) -> Vec<String> {
         .collect()
 }
 
-pub fn newest_ready<'a>(b: &'a Buffer, cache: &Cache) -> Option<&'a str> {
-    newest_urls(b).find(|u| matches!(cache.get(u), Some(Preview::Ready(_))))
+fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let end = rest.find(['/', ':', '?', '#']).unwrap_or(rest.len());
+    rest[..end].trim_start_matches("www.").to_string()
 }
 
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<Option<DynamicImage>> {
+fn decode(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let ent = rest.find(';').filter(|&j| j <= 10).map(|j| &rest[1..j]);
+        let c = ent.and_then(|e| match e {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            _ => match e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")) {
+                Some(h) => u32::from_str_radix(h, 16).ok(),
+                None => e.strip_prefix('#').and_then(|n| n.parse().ok()),
+            }
+            .and_then(char::from_u32),
+        });
+        match (c, ent) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e.len() + 2..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find(name) {
+        let start = at + i;
+        at = start + name.len();
+        if !lower[..start].ends_with(|c: char| c.is_ascii_whitespace()) {
+            continue;
+        }
+        let Some(rest) = lower[at..].trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let v = lower.len() - rest.trim_start().len();
+        return match tag[v..].chars().next()? {
+            q @ ('"' | '\'') => tag[v + 1..].find(q).map(|n| &tag[v + 1..v + 1 + n]),
+            _ => Some(tag[v..].split_ascii_whitespace().next()?),
+        };
+    }
+    None
+}
+
+fn meta_tags(html: &str) -> Vec<(String, &str)> {
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("<meta") {
+        let start = at + i + 5;
+        let end = lower[start..].find('>').map_or(html.len(), |n| start + n);
+        let tag = &html[start..end];
+        if let (Some(k), Some(v)) = (
+            attr(tag, "property").or_else(|| attr(tag, "name")),
+            attr(tag, "content"),
+        ) {
+            out.push((k.to_ascii_lowercase(), v));
+        }
+        at = end;
+    }
+    out
+}
+
+fn title_tag(html: &str) -> Option<&str> {
+    let lower = html.to_ascii_lowercase();
+    let s = lower.find("<title")?;
+    let s = s + lower[s..].find('>')? + 1;
+    let e = s + lower[s..].find("</title")?;
+    Some(&html[s..e])
+}
+
+pub fn parse_card(html: &str, url: &str) -> Option<Card> {
+    let meta = meta_tags(html);
+    let get = |keys: &[&str]| {
+        keys.iter().find_map(|k| {
+            meta.iter()
+                .find(|(m, v)| m == k && !v.trim().is_empty())
+                .map(|(_, v)| decode(v))
+        })
+    };
+    let title = get(&["og:title"])
+        .or_else(|| title_tag(html).map(decode).filter(|t| !t.is_empty()))
+        .or_else(|| get(&["twitter:title"]))?;
+    Some(Card {
+        site: get(&["og:site_name"]).unwrap_or_else(|| host(url)),
+        title,
+        text: get(&["og:description", "description", "twitter:description"]).unwrap_or_default(),
+    })
+}
+
+// Returns the body and true, or the first `max` bytes and false.
+async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool)> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        body.extend_from_slice(&chunk);
+        if body.len() > max {
+            body.truncate(max);
+            return Ok((body, false));
+        }
+    }
+    Ok((body, true))
+}
+
+async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
     let mut resp = client.get(url).send().await?.error_for_status()?;
-    let ct = resp
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !is_image(ct) {
-        return Ok(None);
+    let ct = mime(
+        resp.headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    );
+    if ct == "text/html" {
+        let (body, _) = read(&mut resp, MAX_HTML).await?;
+        let html = String::from_utf8_lossy(&body);
+        return Ok(parse_card(&html, url).map_or(Fetch::Other, Fetch::Card));
+    }
+    if !ct.starts_with("image/") {
+        return Ok(Fetch::Other);
     }
     if resp.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
         bail!("image is larger than {MAX_BYTES} bytes");
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_BYTES {
-            bail!("image is larger than {MAX_BYTES} bytes");
-        }
+    let (body, complete) = read(&mut resp, MAX_BYTES).await?;
+    if !complete {
+        bail!("image is larger than {MAX_BYTES} bytes");
     }
     let img = tokio::task::spawn_blocking(move || -> Result<DynamicImage> {
         let img = image::load_from_memory(&body)?;
@@ -121,7 +255,7 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Option<DynamicImag
         })
     })
     .await??;
-    Ok(Some(img))
+    Ok(Fetch::Image(img))
 }
 
 pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>) {
@@ -132,7 +266,7 @@ pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>)
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::model::{Kind, Line};
     use ratatui_image::picker::Picker;
@@ -150,62 +284,84 @@ mod tests {
         }
     }
 
-    fn buffer(messages: &[&str]) -> Buffer {
+    pub fn buffer(messages: &[&str]) -> Buffer {
         Buffer {
             lines: messages.iter().map(|m| line(m)).collect(),
             ..Buffer::default()
         }
     }
 
-    fn ready() -> Preview {
-        Preview::Ready(Box::new(
+    pub fn image() -> Preview {
+        Preview::Image(Box::new(
             Picker::halfblocks().new_resize_protocol(DynamicImage::new_rgba8(1, 1)),
         ))
     }
 
     #[test]
-    fn detects_images() {
-        assert!(is_image("image/png"));
-        assert!(is_image("IMAGE/JPEG; charset=x"));
-        assert!(!is_image("text/html"));
-        assert!(!is_image(""));
+    fn reads_mime() {
+        assert_eq!(mime("IMAGE/JPEG; charset=x"), "image/jpeg");
+        assert_eq!(mime("text/html"), "text/html");
+        assert_eq!(mime(""), "");
     }
 
     #[test]
     fn wants_newest_uncached() {
-        let mut msgs: Vec<String> = (0..12).map(|i| format!("http://h/{i}.png")).collect();
-        msgs.push("again http://h/11.png and http://h/a.png".to_string());
+        let mut msgs: Vec<String> = (0..32).map(|i| format!("http://h/{i}.png")).collect();
+        msgs.push("again http://h/31.png and http://h/a.png".to_string());
         let b = buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
         let mut cache = Cache::default();
         cache.insert("http://h/10.png".to_string(), Preview::Loading);
         let want = wanted(&b, &cache);
-        let expect: Vec<String> = ["a", "11", "9", "8", "7", "6", "5", "4", "3"]
-            .iter()
+        let expect: Vec<String> = std::iter::once("a".to_string())
+            .chain((3..=31).rev().filter(|&i| i != 10).map(|i| i.to_string()))
             .map(|n| format!("http://h/{n}.png"))
             .collect();
         assert_eq!(want, expect);
     }
 
     #[test]
-    fn picks_newest_ready() {
-        let b = buffer(&["http://h/1.png", "http://h/2.png http://h/3.png"]);
-        let mut cache = Cache::default();
-        assert_eq!(newest_ready(&b, &cache), None);
-        cache.insert("http://h/1.png".to_string(), ready());
-        cache.insert("http://h/2.png".to_string(), ready());
-        cache.insert("http://h/3.png".to_string(), Preview::NotImage);
-        assert_eq!(newest_ready(&b, &cache), Some("http://h/2.png"));
-    }
-
-    #[test]
     fn keeps_32_images() {
         let mut cache = Cache::default();
         for i in 0..=MAX_READY {
-            cache.insert(format!("u{i}"), ready());
+            cache.insert(format!("u{i}"), image());
         }
         assert!(matches!(cache.get("u0"), Some(Preview::Failed)));
-        assert!(matches!(cache.get("u1"), Some(Preview::Ready(_))));
-        assert!(matches!(cache.get("u32"), Some(Preview::Ready(_))));
+        assert!(matches!(cache.get("u1"), Some(Preview::Image(_))));
+        assert!(matches!(cache.get("u32"), Some(Preview::Image(_))));
         assert_eq!(cache.ready.len(), MAX_READY);
+    }
+
+    #[test]
+    fn parses_og_tags() {
+        let html = r#"<html><head><title>Fallback</title>
+            <META property="og:site_name" content="BBC News">
+            <meta property='og:title' content='Lula wins &amp; &quot;more&quot;'>
+            <meta name="description" content="Plain">
+            <meta content="The   president&#39;s &#x263A; text" property="og:description" />
+            </head>"#;
+        let c = parse_card(html, "https://www.bbc.com/news/1").unwrap();
+        assert_eq!(c.site, "BBC News");
+        assert_eq!(c.title, "Lula wins & \"more\"");
+        assert_eq!(c.text, "The president's \u{263A} text");
+    }
+
+    #[test]
+    fn falls_back_to_title_and_host() {
+        let html = "<head><title>\n  Page &lt;one&gt; </title><meta name=description content=short></head>";
+        let c = parse_card(html, "https://www.example.org:8080/x?y").unwrap();
+        assert_eq!(c.site, "example.org");
+        assert_eq!(c.title, "Page <one>");
+        assert_eq!(c.text, "short");
+    }
+
+    #[test]
+    fn no_title_no_card() {
+        assert_eq!(parse_card("<p>hi</p>", "http://h/"), None);
+        assert_eq!(parse_card("<title> </title>", "http://h/"), None);
+    }
+
+    #[test]
+    fn keeps_unknown_entities() {
+        assert_eq!(decode("a & b &copy; c&d;"), "a & b &copy; c&d;");
     }
 }

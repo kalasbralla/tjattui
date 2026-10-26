@@ -22,7 +22,7 @@ not a service.
 - `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
-- `src/preview.rs` downloads image links and holds the image cache for the preview panel.
+- `src/preview.rs` downloads links, reads the og tags of web pages and holds the preview cache.
 
 ## Decisions
 
@@ -33,9 +33,13 @@ not a service.
   attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
-- Image preview: of the 10 newest links in the open buffer, each `image/*` link is downloaded
-  automatically and shown in the right column. kitty shows the true image through
-  `ratatui-image`, other terminals show halfblocks. Spec in `docs/superpowers/specs/`.
+- Inline previews: of the 30 newest links in the open buffer, each one is downloaded
+  automatically. `text/html` gives a 3-row card under the message (og tags, read by a small
+  scanner, no HTML crate). `image/*` gives a 160 px thumbnail, 6 rows high. kitty shows the true
+  image through `ratatui-image`, other terminals show halfblocks. Specs in `docs/superpowers/specs/`.
+- `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
+  On `elf` it holds `dubotnik`, the channel bot that posted link titles.
+- Mouse capture is on for wheel scroll, so text selection needs Shift.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package.
 

@@ -24,7 +24,7 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default
 | `url` | Relay address. `TJATTUI_URL` overrides it. |
 | `password_command` | Shell command that prints the relay password. `TJATTUI_PASSWORD` overrides it. |
 | `[theme]` | Colors as 6 hex digits. The keys are the `local.theme.color` tokens of the nixos repo. Without it, the Grafana dark palette. |
-| `[ui]` | Layout toggles and `hidden_buffers`. The F1 settings page writes this table. |
+| `[ui]` | Layout toggles, `hidden_buffers` and `ignored_nicks`. The F1 settings page writes this table. |
 
 ## Keys
 
@@ -36,10 +36,16 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default
 | `Alt-1..0` | Go to buffer 1 to 10 |
 | `Alt-A` | Go to the next buffer with activity |
 | `Alt-H` | Hide the current buffer |
-| `PgUp` / `PgDn` | Scroll |
+| `PgUp` / `PgDn`, mouse wheel | Scroll |
 | `Tab` | Complete a nick |
 | `Ctrl-O` | Open the newest link with `xdg-open` |
 | `Ctrl-C` or `/quit` | Exit |
+
+Under each message with a link, tjattui shows a preview. A web page gets a
+card with the site, the title and one row of text. An image gets a small
+thumbnail. kitty shows the real image, other terminals show halfblocks.
+
+Mouse capture is on for the wheel. Use `Shift` and drag to select text.
 
 On the settings page: `Up`/`Down` or `j`/`k` to move, `Space` or `Enter` to
 toggle, `Esc` to close.

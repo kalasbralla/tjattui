@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
                         app.on_relay(ev);
                     }
                 }
-                Some((url, res)) = img_rx.recv() => app.on_image(url, res),
+                Some((url, res)) = img_rx.recv() => app.on_preview(url, res),
                 _ = tick.tick() => {}
             }
             if app.quit {
