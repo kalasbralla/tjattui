@@ -28,7 +28,9 @@ async fn main() -> Result<()> {
     theme::set(cfg.theme);
     let (tx, mut rx) = unbounded_channel();
     let cmd = relay::spawn(cfg.url, cfg.password, tx);
+    // Wikimedia sites answer 403 without a User-Agent, https://meta.wikimedia.org/wiki/User-Agent_policy
     let http = reqwest::Client::builder()
+        .user_agent(concat!("tjattui/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build()?;
     let (img_tx, mut img_rx) = unbounded_channel();

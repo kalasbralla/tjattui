@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use image::DynamicImage;
 use ratatui_image::protocol::StatefulProtocol;
 use reqwest::header::CONTENT_TYPE;
+use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::model::Buffer;
@@ -210,6 +211,30 @@ pub fn parse_card(html: &str, url: &str) -> Option<Card> {
     })
 }
 
+// YouTube sends no og tags to a client without a consent cookie, so its oEmbed API gives the card.
+fn is_youtube(url: &str) -> bool {
+    matches!(
+        host(url).as_str(),
+        "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be"
+    )
+}
+
+#[derive(Deserialize)]
+struct Oembed {
+    title: String,
+    #[serde(default)]
+    author_name: String,
+}
+
+fn oembed_card(json: &[u8]) -> Result<Card> {
+    let o: Oembed = serde_json::from_slice(json)?;
+    Ok(Card {
+        site: "YouTube".to_string(),
+        title: o.title,
+        text: o.author_name,
+    })
+}
+
 // Returns the body and true, or the first `max` bytes and false.
 async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool)> {
     let mut body = Vec::new();
@@ -224,6 +249,14 @@ async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool
 }
 
 async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
+    if is_youtube(url) {
+        let api = reqwest::Url::parse_with_params(
+            "https://www.youtube.com/oembed",
+            [("url", url), ("format", "json")],
+        )?;
+        let resp = client.get(api).send().await?.error_for_status()?;
+        return Ok(Fetch::Card(oembed_card(&resp.bytes().await?)?));
+    }
     let mut resp = client.get(url).send().await?.error_for_status()?;
     let ct = mime(
         resp.headers()
@@ -358,6 +391,20 @@ pub mod tests {
     fn no_title_no_card() {
         assert_eq!(parse_card("<p>hi</p>", "http://h/"), None);
         assert_eq!(parse_card("<title> </title>", "http://h/"), None);
+    }
+
+    #[test]
+    fn reads_youtube_oembed() {
+        assert!(is_youtube("https://www.youtube.com/watch?v=x"));
+        assert!(is_youtube("https://youtu.be/x?si=y"));
+        assert!(!is_youtube("https://notyoutube.com/x"));
+        let c =
+            oembed_card(br#"{"title":"Twelve - Orca","author_name":"Daniel L.","type":"video"}"#)
+                .unwrap();
+        assert_eq!(c.site, "YouTube");
+        assert_eq!(c.title, "Twelve - Orca");
+        assert_eq!(c.text, "Daniel L.");
+        assert!(oembed_card(b"Not Found").is_err());
     }
 
     #[test]
