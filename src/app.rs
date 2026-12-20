@@ -111,6 +111,22 @@ pub enum XAct {
     Dismiss,
 }
 
+// C-f: a text in the lines of this buffer, or of all buffers.
+#[derive(Default)]
+pub struct Search {
+    pub query: String,
+    pub all: bool,
+    pub sel: usize,
+}
+
+pub struct SearchHit {
+    pub full: String,
+    pub name: String,
+    pub time: i64,
+    pub nick: String,
+    pub message: String,
+}
+
 #[derive(Default)]
 pub struct Switcher {
     pub query: String,
@@ -192,6 +208,10 @@ pub struct App {
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
     pub profile: Option<Profile>,
+    pub search: Option<Search>,
+    // The line that the next draw puts in the middle, and the one that it lights up.
+    pub jump: Option<(i64, String)>,
+    pub flash: Option<(i64, String, std::time::Instant)>,
     // File transfers between tjattis users, oldest first, and the clicks of the strip.
     pub transfers: Vec<Transfer>,
     pub xfer_hits: Vec<(Rect, (u64, XAct))>,
@@ -272,6 +292,9 @@ impl App {
             nick_filter: None,
             nick_hits: Vec::new(),
             profile: None,
+            search: None,
+            jump: None,
+            flash: None,
             transfers: Vec::new(),
             xfer_hits: Vec::new(),
             xfers,
@@ -1177,6 +1200,80 @@ impl App {
         self.cursor = self.input.chars().count();
     }
 
+    // The newest 40 lines with the text of the search, without case.
+    pub fn search_hits(&self) -> Vec<SearchHit> {
+        let Some(s) = &self.search else {
+            return Vec::new();
+        };
+        let q = s.query.to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<SearchHit> = Vec::new();
+        for b in self.shown() {
+            if !s.all && Some(b.full_name.as_str()) != self.current.as_deref() {
+                continue;
+            }
+            for l in &b.lines {
+                if l.message.to_lowercase().contains(&q) {
+                    hits.push(SearchHit {
+                        full: b.full_name.clone(),
+                        name: b.name().to_string(),
+                        time: l.time,
+                        nick: l.nick.clone().unwrap_or_default(),
+                        message: l.message.clone(),
+                    });
+                }
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.time));
+        hits.truncate(40);
+        hits
+    }
+
+    fn go_hit(&mut self, i: usize) {
+        let Some(h) = self.search_hits().into_iter().nth(i) else {
+            return;
+        };
+        self.search = None;
+        if self.current.as_deref() != Some(h.full.as_str()) {
+            self.select(h.full);
+        }
+        self.jump = Some((h.time, h.message.clone()));
+        self.flash = Some((h.time, h.message, std::time::Instant::now()));
+    }
+
+    fn on_search_key(&mut self, k: KeyEvent) {
+        let n = self.search_hits().len().max(1);
+        let Some(s) = self.search.as_mut() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+            KeyCode::Esc => self.search = None,
+            KeyCode::Char('f') if ctrl_of(&k) => self.search = None,
+            KeyCode::Tab => {
+                s.all = !s.all;
+                s.sel = 0;
+            }
+            KeyCode::Up => s.sel = (s.sel + n - 1) % n,
+            KeyCode::Down => s.sel = (s.sel + 1) % n,
+            KeyCode::Backspace => {
+                s.query.pop();
+                s.sel = 0;
+            }
+            KeyCode::Char(c) => {
+                s.query.push(c);
+                s.sel = 0;
+            }
+            KeyCode::Enter => {
+                let sel = s.sel;
+                self.go_hit(sel);
+            }
+            _ => {}
+        }
+    }
+
     // The buffers that match the query of the switcher. With no query, the active ones first.
     pub fn switcher_hits(&self) -> Vec<&Buffer> {
         let q = self.switcher.as_ref().map_or("", |s| s.query.as_str());
@@ -1262,6 +1359,7 @@ impl App {
             && !self.menu
             && self.switcher.is_none()
             && self.theme_picker.is_none()
+            && self.search.is_none()
         {
             if let Some(name) = find(&self.closers, pos) {
                 self.close_panel(&name);
@@ -1295,6 +1393,13 @@ impl App {
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.hint = None;
+                if self.search.is_some() {
+                    match self.menu_rect {
+                        Some(r) if r.contains(pos) => self.go_hit(((m.row - r.y) / 2) as usize),
+                        _ => self.search = None,
+                    }
+                    return;
+                }
                 if self.switcher.is_some() {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => {
@@ -1494,6 +1599,10 @@ impl App {
             self.on_switcher_key(k);
             return;
         }
+        if self.search.is_some() {
+            self.on_search_key(k);
+            return;
+        }
         if let Some(original) = self.theme_picker {
             self.on_picker_key(k, original);
             return;
@@ -1539,6 +1648,7 @@ impl App {
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::F(10) => self.menu = true,
             KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),
+            KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
             KeyCode::Up if !alt => self.recall(true),
             KeyCode::Down if !alt => self.recall(false),
             KeyCode::F(6) => self.theme_picker = Some(theme::index()),

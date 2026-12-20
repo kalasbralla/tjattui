@@ -64,6 +64,10 @@ not a service.
   to `~/Downloads/tjattis`. The code is a random nameplate and 80 random bits; the IRC server sees
   it, so a quick third party could take the file. Without wormhole-rs on the PATH the client runs
   it with `nix run nixpkgs#magic-wormhole-rs`.
+- C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
+  the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
+- Minimal mode has a thin gap under the header and around the input: those rows are filled three
+  quarters with `🮅` and `▆` in the colors of the bars. foot draws these glyphs itself.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last
   visit of a buffer (the marks live in memory only), three or more events in a row fold into

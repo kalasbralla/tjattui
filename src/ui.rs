@@ -20,8 +20,9 @@ use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 35] = [
+pub const KEYS: [(&str, &str); 36] = [
     ("C-k", "jump to a buffer, fuzzy"),
+    ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
     ("M-1 .. M-0", "buffer 1 to 10"),
@@ -140,6 +141,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_menu(f, app);
     draw_picker(f, app);
     draw_switcher(f, app);
+    draw_search(f, app);
     draw_viewer(f, app);
 }
 
@@ -919,6 +921,119 @@ fn draw_viewer(f: &mut Frame, app: &mut App) {
     );
 }
 
+// The text with the query marked, when lowercase keeps the byte positions.
+fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
+    let text = fit_left(text, w);
+    let lower = text.to_lowercase();
+    let at = (lower.len() == text.len() && !q.is_empty())
+        .then(|| lower.find(&q.to_lowercase()))
+        .flatten();
+    match at {
+        Some(i) => vec![
+            Span::styled(text[..i].to_string(), Style::new().fg(t().fg)),
+            Span::styled(
+                text[i..i + q.len()].to_string(),
+                Style::new().fg(t().bg).bg(t().warning).bold(),
+            ),
+            Span::styled(text[i + q.len()..].to_string(), Style::new().fg(t().fg)),
+        ],
+        None => vec![Span::styled(text, Style::new().fg(t().fg))],
+    }
+}
+
+// C-f: the hits, newest first, two rows each. Enter or a click jumps to the line.
+fn draw_search(f: &mut Frame, app: &mut App) {
+    let Some(s) = &app.search else { return };
+    let (query, all, sel) = (s.query.clone(), s.all, s.sel);
+    let hits = app.search_hits();
+    let area = f.area();
+    let h = (hits.len() as u16 * 2 + 6).clamp(8, area.height.saturating_sub(4));
+    let rect = centered(area, 96, h);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t().accent2))
+        .title(Line::from(vec![Span::raw(" "), title("search")]))
+        .title_bottom(Line::from(vec![
+            Span::raw(" "),
+            chip("Tab", t().accent, t().overlay),
+            Span::styled(
+                if all {
+                    " all buffers  "
+                } else {
+                    " this buffer  "
+                },
+                Style::new().fg(t().dim),
+            ),
+            chip("Enter", t().accent, t().overlay),
+            Span::styled(" jump  ", Style::new().fg(t().dim)),
+            chip("Esc", t().accent, t().overlay),
+            Span::styled(" close ", Style::new().fg(t().dim)),
+        ]))
+        .padding(Padding::new(1, 1, 1, 0))
+        .style(Style::new().bg(t().surface).fg(t().fg));
+    let inner = block.inner(rect);
+    f.render_widget(Clear, rect);
+    f.render_widget(block, rect);
+    let input = Line::from(vec![
+        Span::styled("⌕ ", Style::new().fg(t().accent2).bold()),
+        if query.is_empty() {
+            Span::styled("type to search", Style::new().fg(t().dim).italic())
+        } else {
+            Span::styled(query.clone(), Style::new().fg(t().bright).bold())
+        },
+        Span::styled(format!("   {} hits", hits.len()), Style::new().fg(t().dim)),
+    ]);
+    f.render_widget(input, Rect { height: 1, ..inner });
+    let x = inner.x + 2 + query.width() as u16;
+    f.set_cursor_position((x.min(inner.right()), inner.y));
+    let list = Rect {
+        y: inner.y + 2,
+        height: inner.height.saturating_sub(2),
+        ..inner
+    };
+    let width = list.width as usize;
+    let now = Local::now().timestamp();
+    for (i, hit) in hits.iter().enumerate() {
+        let y = list.y + i as u16 * 2;
+        if y + 1 >= list.bottom() {
+            break;
+        }
+        let on = i == sel;
+        let head = Line::from(vec![
+            Span::styled(if on { "▶ " } else { "  " }, Style::new().fg(t().accent)),
+            Span::styled(
+                format!("{} ", hit.name),
+                Style::new().fg(t().accent2).bold(),
+            ),
+            Span::styled(hit.nick.clone(), Style::new().fg(nick_color(&hit.nick))),
+            Span::styled(
+                format!(" · {}", age(now - hit.time)),
+                Style::new().fg(t().dim),
+            ),
+        ]);
+        let mut text = vec![Span::raw("  ")];
+        text.extend(marked(&hit.message, &query, width.saturating_sub(2)));
+        let rows = Paragraph::new(vec![head, Line::from(text)]);
+        let rows = if on {
+            rows.style(Style::new().bg(t().overlay))
+        } else {
+            rows
+        };
+        f.render_widget(
+            rows,
+            Rect {
+                y,
+                height: 2,
+                ..list
+            },
+        );
+    }
+    app.menu_rect = Some(Rect {
+        height: (hits.len() as u16 * 2).min(list.height),
+        ..list
+    });
+}
+
 fn draw_switcher(f: &mut Frame, app: &mut App) {
     let Some(sw) = &app.switcher else { return };
     let hits = app.switcher_hits();
@@ -1031,8 +1146,8 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     let mut below_input = Rect::default();
     let (head, stats, body, footer) = if compact {
         f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
-        // Half a row of air under the header and around the input: the rows next to them get
-        // half blocks in their color.
+        // A thin gap under the header and around the input: the rows next to them are filled
+        // three quarters with block glyphs in their color, which foot draws itself.
         let head_h = u16::from(area.height >= 20);
         let [head, air, body, below] = Layout::vertical([
             Constraint::Length(head_h),
@@ -1041,7 +1156,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
             Constraint::Length(head_h),
         ])
         .areas(area);
-        half(f, air, "▀", t().surface);
+        half(f, air, "🮅", t().surface);
         below_input = below;
         (head, Rect::default(), body, Rect::default())
     } else {
@@ -1138,7 +1253,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     ])
     .areas(center);
     if compact && strip.height == 0 {
-        half(f, gap, "▄", t().overlay);
+        half(f, gap, "▆", t().overlay);
     }
     if below_input.height > 0 {
         let r = Rect {
@@ -1146,7 +1261,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
             width: input.width,
             ..below_input
         };
-        half(f, r, "▀", t().overlay);
+        half(f, r, "🮅", t().overlay);
     }
     draw_transfers(f, app, strip);
     let _ = gap;
@@ -1181,7 +1296,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     }
 }
 
-// A row of half blocks in color c on the chat background: half a row of padding.
+// A row of block glyphs in color c on the chat background: a thin padding.
 fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
     if area.height == 0 {
         return;
@@ -1691,6 +1806,11 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         .as_ref()
         .filter(|_| !app.video_full)
         .map(|p| (p.url.clone(), p.paused));
+    let flash = app
+        .flash
+        .as_ref()
+        .filter(|(_, _, at)| at.elapsed().as_secs() < 4)
+        .map(|(t, m, _)| (*t, m.as_str()));
     let chat = chat_rows(
         b,
         inner.width as usize,
@@ -1698,9 +1818,14 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         app.scroll,
         &app.ui,
         &app.previews,
-        playing.as_ref().map(|(u, p)| (u.as_str(), *p)),
-        app.marker,
+        ChatOpts {
+            playing: playing.as_ref().map(|(u, p)| (u.as_str(), *p)),
+            marker: app.marker,
+            jump: app.jump.as_ref().map(|(t, m)| (*t, m.as_str())),
+            flash,
+        },
     );
+    app.jump = None;
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
     let x = (lead_w(&app.ui) + 2) as u16;
     for (row, url, rows, cols, small) in chat.slots {
@@ -1822,9 +1947,18 @@ fn lead_w(ui: &UiConfig) -> usize {
     }
 }
 
-// playing is the URL of the video that plays in its slot, and true when it is paused. marker is
-// the time of the last line that was read: a "new messages" rule goes above the lines after it.
-#[allow(clippy::too_many_arguments)]
+#[derive(Default, Clone, Copy)]
+pub struct ChatOpts<'a> {
+    // The URL of the video that plays in its slot, and true when it is paused.
+    pub playing: Option<(&'a str, bool)>,
+    // The time of the last line that was read: a "new messages" rule goes above the lines after it.
+    pub marker: Option<i64>,
+    // A line, by its time and text, to put in the middle of the chat.
+    pub jump: Option<(i64, &'a str)>,
+    // A line to light up, a hit of the search.
+    pub flash: Option<(i64, &'a str)>,
+}
+
 pub fn chat_rows(
     b: &Buffer,
     width: usize,
@@ -1832,9 +1966,24 @@ pub fn chat_rows(
     scroll: usize,
     ui: &UiConfig,
     previews: &Cache,
-    playing: Option<(&str, bool)>,
-    marker: Option<i64>,
+    opts: ChatOpts,
 ) -> Chat {
+    let ChatOpts {
+        playing,
+        marker,
+        jump,
+        flash,
+    } = opts;
+    let is = |l: &model::Line, t: Option<(i64, &str)>| {
+        t.is_some_and(|(time, msg)| l.time == time && l.message == msg)
+    };
+    // The rows of the jump target, from the bottom, once the loop has passed it.
+    let mut target: Option<(usize, usize)> = None;
+    let enough = |n: usize, target: Option<(usize, usize)>| match (jump, target) {
+        (Some(_), None) => false,
+        (_, Some((s, e))) => n > (s + e) / 2 + height / 2,
+        _ => n >= height + scroll,
+    };
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let mut iter = b
@@ -1884,7 +2033,7 @@ pub fn chat_rows(
                 {
                     rows.push(day_rule(b, l.time, width));
                 }
-                if rows.len() >= height + scroll {
+                if enough(rows.len(), target) {
                     break;
                 }
                 continue;
@@ -1903,10 +2052,23 @@ pub fn chat_rows(
             MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps),
             MsgStyle::Classic => line_rows(v, width, ui.timestamps),
         };
+        let body = if is(l, flash) {
+            body.into_iter()
+                .map(|mut r| {
+                    r.line = std::mem::take(&mut r.line).style(Style::new().bg(t().mention));
+                    r
+                })
+                .collect()
+        } else {
+            body
+        };
         let extra = preview_rows(l, &lead, w, previews, playing);
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
         spans.push((start, rows.len(), l));
+        if is(l, jump) {
+            target = Some((start, rows.len()));
+        }
         if let Some(m) = marker
             && l.time > m
             && older.is_none_or(|o| o.time <= m)
@@ -1918,10 +2080,14 @@ pub fn chat_rows(
         {
             rows.push(day_rule(b, l.time, width));
         }
-        if rows.len() >= height + scroll {
+        if enough(rows.len(), target) {
             break;
         }
     }
+    let scroll = match target {
+        Some((s, e)) => ((s + e) / 2).saturating_sub(height / 2),
+        None => scroll,
+    };
     let scroll = scroll.min(rows.len().saturating_sub(height));
     let urls = spans
         .into_iter()
@@ -3312,7 +3478,7 @@ mod tests {
             hide_image_urls: false,
             ..style(MsgStyle::Classic)
         };
-        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, ChatOpts::default());
         let rows = chat.rows;
         assert_eq!(rows.len(), 20);
         assert!(text(&rows[9]).contains("see http://h/a"));
@@ -3331,11 +3497,11 @@ mod tests {
         };
         assert_eq!(chat.slots, vec![slot(14)]);
         assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
-        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.slots, vec![slot(2)]);
-        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, ChatOpts::default());
         assert!(chat.slots.is_empty());
-        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.urls, vec!["http://h/i.png"]);
     }
 
@@ -3349,7 +3515,7 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         let ui = style(MsgStyle::Rail);
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(rows[0].starts_with("       ann ▎hi "));
         assert_eq!(rows[1], "           ▎see http://h/a");
@@ -3368,7 +3534,7 @@ mod tests {
             timestamps: false,
             ..ui
         };
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(text(&chat.rows[5]), "       bob ▎yo");
     }
 
@@ -3387,7 +3553,7 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " A  ann");
         assert_eq!(rows[1], "    hi");
@@ -3418,8 +3584,7 @@ mod tests {
             0,
             &ui,
             &Cache::default(),
-            None,
-            None,
+            ChatOpts::default(),
         );
         let url = "http://h/abcdefgh".to_string();
         let link = |col, width, start| Link {
@@ -3450,7 +3615,7 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, None, None);
+        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " A  ann");
         assert_eq!(rows[1], "    look wow");
@@ -3485,7 +3650,11 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), None, Some(180));
+        let opts = ChatOpts {
+            marker: Some(180),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " D  dan");
         assert_eq!(rows[1], "    hi");
@@ -3493,6 +3662,31 @@ mod tests {
         assert!(rows[3].contains("new messages"));
         assert_eq!(rows[4], " D  dan");
         assert_eq!(rows[5], "    yo");
+    }
+
+    #[test]
+    fn jumps_to_a_line() {
+        use crate::preview::tests;
+        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64;
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let opts = ChatOpts {
+            jump: Some((5, "line 5")),
+            flash: Some((5, "line 5")),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 40, 10, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(chat.scroll > 0);
+        let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
+        assert!((4..=6).contains(&at), "line 5 is at row {at}");
+        assert_eq!(chat.rows[at].style.bg, Some(t().mention));
     }
 
     #[test]
