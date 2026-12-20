@@ -1,56 +1,134 @@
 use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use image::DynamicImage;
 use ratatui_image::FontSize;
+use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
+use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::time::timeout;
 
 use crate::model::Buffer;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HTML: usize = 512 * 1024;
 const MAX_SIDE: u32 = 160;
+// A video poster fills VIDEO_COLS cells, so it keeps more pixels than a thumbnail.
+const POSTER_SIDE: u32 = 480;
 const MAX_VIEW: u32 = 1024;
 const MAX_READY: usize = 32;
 const PER_BUFFER: usize = 30;
+const TOOL_TIMEOUT: Duration = Duration::from_secs(25);
 pub const IMAGE_ROWS: usize = 6;
 pub const IMAGE_COLS: u16 = 24;
+pub const VIDEO_ROWS: usize = 12;
+pub const VIDEO_COLS: u16 = 48;
+
+// A thumbnail and the image for the big view.
+pub struct Pics {
+    pub thumb: DynamicImage,
+    pub full: DynamicImage,
+}
 
 pub enum Fetch {
-    Image {
-        thumb: DynamicImage,
-        full: DynamicImage,
-    },
-    Card(Card),
+    Image(Pics),
+    Card(Card, Option<Pics>),
     Other,
 }
 
 pub type Fetched = (String, Result<Fetch>);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Card {
     pub site: String,
     pub title: String,
     pub text: String,
+    pub author: String,
+    // YYYY-MM-DD, or empty.
+    pub date: String,
+    // Seconds.
+    pub duration: Option<u64>,
+    pub views: Option<u64>,
+    // The og:image of the page, or the thumbnail of the video.
+    pub image: Option<String>,
+    pub video: bool,
 }
 
 pub struct Thumb {
     pub proto: StatefulProtocol,
-    // The rows that the thumbnail fills.
+    // The cells that the thumbnail fills.
     pub rows: usize,
+    pub cols: u16,
     // The image for the big view, at most MAX_VIEW px.
     pub full: DynamicImage,
+}
+
+pub struct CardView {
+    pub card: Card,
+    pub thumb: Option<Thumb>,
+    // The rows of the image slot under the card: the thumbnail, or the player of a video.
+    pub rows: usize,
 }
 
 pub enum Preview {
     Loading,
     Failed,
     Skip,
-    Card(Card),
+    Card(Box<CardView>),
     Image(Box<Thumb>),
+}
+
+impl Preview {
+    #[cfg(test)]
+    pub fn card(card: Card) -> Self {
+        Preview::Card(Box::new(CardView {
+            card,
+            thumb: None,
+            rows: 0,
+        }))
+    }
+
+    // The thumbnail of an image, or of a card.
+    pub fn thumb(&self) -> Option<&Thumb> {
+        match self {
+            Preview::Image(t) => Some(t),
+            Preview::Card(c) => c.thumb.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn thumb_mut(&mut self) -> Option<&mut Thumb> {
+        match self {
+            Preview::Image(t) => Some(t),
+            Preview::Card(c) => c.thumb.as_mut(),
+            _ => None,
+        }
+    }
+}
+
+pub fn make_thumb(picker: &Picker, p: Pics, video: bool) -> Thumb {
+    let (cols, max) = if video {
+        (VIDEO_COLS, VIDEO_ROWS)
+    } else {
+        (IMAGE_COLS, IMAGE_ROWS)
+    };
+    let rows = fit_rows(
+        p.thumb.width(),
+        p.thumb.height(),
+        picker.font_size(),
+        cols,
+        max,
+    );
+    Thumb {
+        proto: picker.new_resize_protocol(p.thumb),
+        rows,
+        cols,
+        full: p.full,
+    }
 }
 
 #[derive(Default)]
@@ -72,13 +150,19 @@ impl Cache {
         self.map.get_mut(url)
     }
 
-    // An image pushed out of the cache becomes Failed, so it is not downloaded again.
+    // Only MAX_READY previews keep an image. An image pushed out becomes Failed, so it is not
+    // downloaded again. A card pushed out keeps its text.
     pub fn insert(&mut self, url: String, p: Preview) {
-        if matches!(p, Preview::Image(..)) {
+        if p.thumb().is_some() {
             if self.ready.len() == MAX_READY
                 && let Some(old) = self.ready.pop_front()
             {
-                self.map.insert(old, Preview::Failed);
+                match self.map.get_mut(&old) {
+                    Some(Preview::Card(c)) => c.thumb = None,
+                    _ => {
+                        self.map.insert(old, Preview::Failed);
+                    }
+                }
             }
             self.ready.push_back(url.clone());
         }
@@ -86,12 +170,12 @@ impl Cache {
     }
 }
 
-// The rows that the image fills when Resize::Fit puts it into IMAGE_COLS x IMAGE_ROWS cells.
-pub fn image_rows(w: u32, h: u32, font: FontSize) -> usize {
+// The rows that the image fills when Resize::Fit puts it into cols x max cells.
+pub fn fit_rows(w: u32, h: u32, font: FontSize, cols: u16, max: usize) -> usize {
     let (cw, ch) = (font.width.max(1) as u32, font.height.max(1) as u32);
-    let max_w = IMAGE_COLS as u32 * cw;
+    let max_w = cols as u32 * cw;
     let h = if w > max_w { h * max_w / w } else { h };
-    (h.div_ceil(ch) as usize).clamp(1, IMAGE_ROWS)
+    (h.div_ceil(ch) as usize).clamp(1, max)
 }
 
 pub fn mime(content_type: &str) -> String {
@@ -236,14 +320,42 @@ pub fn parse_card(html: &str, url: &str) -> Option<Card> {
     let text = get(&["og:description", "description", "twitter:description"])
         .filter(|t| *t != title)
         .unwrap_or_default();
+    // An og:image can be relative to the page.
+    let image = get(&[
+        "og:image",
+        "og:image:url",
+        "og:image:secure_url",
+        "twitter:image",
+        "twitter:image:src",
+    ])
+    .and_then(|i| reqwest::Url::parse(url).ok()?.join(&i).ok())
+    .map(|u| u.to_string());
+    let video = get(&["og:type"]).is_some_and(|t| t.starts_with("video"))
+        || get(&[
+            "og:video",
+            "og:video:url",
+            "og:video:secure_url",
+            "twitter:player",
+        ])
+        .is_some();
     Some(Card {
         site: get(&["og:site_name"]).unwrap_or_else(|| host(url)),
         title,
         text,
+        author: get(&["article:author", "author", "twitter:creator"])
+            .filter(|a| !a.starts_with("http"))
+            .unwrap_or_default(),
+        date: get(&["article:published_time", "og:published_time", "date"])
+            .map(|d| d.chars().take(10).collect())
+            .unwrap_or_default(),
+        image,
+        video,
+        ..Card::default()
     })
 }
 
-// YouTube sends no og tags to a client without a consent cookie, so its oEmbed API gives the card.
+// YouTube sends no og tags to a client without a consent cookie, so its oEmbed API gives the card
+// when yt-dlp is missing.
 fn is_youtube(url: &str) -> bool {
     matches!(
         host(url).as_str(),
@@ -251,11 +363,29 @@ fn is_youtube(url: &str) -> bool {
     )
 }
 
+// yt-dlp gives the card and the stream of these sites.
+pub fn is_video_site(url: &str) -> bool {
+    is_youtube(url)
+        || matches!(
+            host(url).as_str(),
+            "vimeo.com"
+                | "player.vimeo.com"
+                | "twitch.tv"
+                | "clips.twitch.tv"
+                | "streamable.com"
+                | "dailymotion.com"
+                | "v.redd.it"
+                | "tiktok.com"
+        )
+}
+
 #[derive(Deserialize)]
 struct Oembed {
     title: String,
     #[serde(default)]
     author_name: String,
+    #[serde(default)]
+    thumbnail_url: Option<String>,
 }
 
 fn oembed_card(json: &[u8]) -> Result<Card> {
@@ -263,8 +393,157 @@ fn oembed_card(json: &[u8]) -> Result<Card> {
     Ok(Card {
         site: "YouTube".to_string(),
         title: o.title,
-        text: o.author_name,
+        author: o.author_name,
+        image: o.thumbnail_url,
+        video: true,
+        ..Card::default()
     })
+}
+
+// The output of yt-dlp -j: https://github.com/yt-dlp/yt-dlp#output-template
+pub fn ytdlp_card(json: &[u8]) -> Result<Card> {
+    let v: serde_json::Value = serde_json::from_slice(json)?;
+    let s = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
+    let date = s("upload_date");
+    let date = if date.len() == 8 {
+        format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..])
+    } else {
+        String::new()
+    };
+    let text: String = s("description")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(400)
+        .collect();
+    let site = match s("extractor_key").as_str() {
+        "Youtube" => "YouTube".to_string(),
+        k => k.to_string(),
+    };
+    let author = Some(s("channel"))
+        .filter(|a| !a.is_empty())
+        .unwrap_or_else(|| s("uploader"));
+    if s("title").is_empty() {
+        bail!("yt-dlp gave no title");
+    }
+    Ok(Card {
+        site,
+        title: s("title"),
+        text,
+        author,
+        date,
+        duration: v["duration"].as_f64().map(|d| d.round() as u64),
+        views: v["view_count"].as_u64(),
+        image: Some(s("thumbnail")).filter(|t| !t.is_empty()),
+        video: true,
+    })
+}
+
+async fn tool(cmd: &str, args: &[&str]) -> Result<Vec<u8>> {
+    let out = timeout(
+        TOOL_TIMEOUT,
+        Command::new(cmd)
+            .args(args)
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null())
+            .output(),
+    )
+    .await
+    .with_context(|| format!("{cmd} timed out"))?
+    .with_context(|| format!("run {cmd}"))?;
+    if !out.status.success() {
+        bail!(
+            "{cmd} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(out.stdout)
+}
+
+async fn site_card(client: &reqwest::Client, url: &str) -> Result<Card> {
+    match tool(
+        "yt-dlp",
+        &[
+            "-j",
+            "--no-playlist",
+            "--no-warnings",
+            "--skip-download",
+            url,
+        ],
+    )
+    .await
+    {
+        Ok(json) => ytdlp_card(&json),
+        Err(e) if is_youtube(url) => {
+            let api = reqwest::Url::parse_with_params(
+                "https://www.youtube.com/oembed",
+                [("url", url), ("format", "json")],
+            )?;
+            let resp = client.get(api).send().await?.error_for_status()?;
+            oembed_card(&resp.bytes().await?).context(e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// A direct video file: the file name, the duration from ffprobe and a frame from ffmpeg.
+async fn file_card(url: &str) -> (Card, Option<Pics>) {
+    let name = url
+        .split(['?', '#'])
+        .next()
+        .and_then(|p| p.rsplit('/').next())
+        .unwrap_or("video")
+        .to_string();
+    let duration = tool(
+        "ffprobe",
+        &[
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            url,
+        ],
+    )
+    .await
+    .ok()
+    .and_then(|o| String::from_utf8_lossy(&o).trim().parse::<f64>().ok())
+    .map(|d| d.round() as u64);
+    let frame = tool(
+        "ffmpeg",
+        &[
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-ss",
+            "1",
+            "-i",
+            url,
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ],
+    )
+    .await
+    .ok();
+    let pics = match frame {
+        Some(png) => decode_pics(png, true).await.ok(),
+        None => None,
+    };
+    let card = Card {
+        site: host(url),
+        title: name,
+        duration,
+        video: true,
+        ..Card::default()
+    };
+    (card, pics)
 }
 
 // Returns the body and true, or the first `max` bytes and false.
@@ -280,45 +559,75 @@ async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool
     Ok((body, true))
 }
 
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
-    if is_youtube(url) {
-        let api = reqwest::Url::parse_with_params(
-            "https://www.youtube.com/oembed",
-            [("url", url), ("format", "json")],
-        )?;
-        let resp = client.get(api).send().await?.error_for_status()?;
-        return Ok(Fetch::Card(oembed_card(&resp.bytes().await?)?));
-    }
-    let mut resp = client.get(url).send().await?.error_for_status()?;
-    let ct = mime(
-        resp.headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or(""),
-    );
-    if ct == "text/html" {
-        let (body, _) = read(&mut resp, MAX_HTML).await?;
-        let html = String::from_utf8_lossy(&body);
-        return Ok(parse_card(&html, url).map_or(Fetch::Other, Fetch::Card));
-    }
-    if !ct.starts_with("image/") {
-        return Ok(Fetch::Other);
-    }
-    if resp.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
-        bail!("image is larger than {MAX_BYTES} bytes");
-    }
-    let (body, complete) = read(&mut resp, MAX_BYTES).await?;
-    if !complete {
-        bail!("image is larger than {MAX_BYTES} bytes");
-    }
-    tokio::task::spawn_blocking(move || -> Result<Fetch> {
+async fn decode_pics(body: Vec<u8>, poster: bool) -> Result<Pics> {
+    tokio::task::spawn_blocking(move || -> Result<Pics> {
         let full = shrink(image::load_from_memory(&body)?, MAX_VIEW);
-        Ok(Fetch::Image {
-            thumb: shrink(full.clone(), MAX_SIDE),
+        let side = if poster { POSTER_SIDE } else { MAX_SIDE };
+        Ok(Pics {
+            thumb: shrink(full.clone(), side),
             full,
         })
     })
     .await?
+}
+
+async fn read_image(resp: &mut reqwest::Response, poster: bool) -> Result<Pics> {
+    if resp.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
+        bail!("image is larger than {MAX_BYTES} bytes");
+    }
+    let (body, complete) = read(resp, MAX_BYTES).await?;
+    if !complete {
+        bail!("image is larger than {MAX_BYTES} bytes");
+    }
+    decode_pics(body, poster).await
+}
+
+fn content_type(resp: &reqwest::Response) -> String {
+    mime(
+        resp.headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    )
+}
+
+// The og:image or the video thumbnail of a card. A card without it is still a card.
+async fn card_pics(client: &reqwest::Client, card: &Card) -> Option<Pics> {
+    let url = card.image.as_deref()?;
+    let mut resp = client.get(url).send().await.ok()?.error_for_status().ok()?;
+    if !content_type(&resp).starts_with("image/") {
+        return None;
+    }
+    read_image(&mut resp, card.video).await.ok()
+}
+
+async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
+    if is_video_site(url)
+        && let Ok(card) = site_card(client, url).await
+    {
+        let pics = card_pics(client, &card).await;
+        return Ok(Fetch::Card(card, pics));
+    }
+    let mut resp = client.get(url).send().await?.error_for_status()?;
+    let ct = content_type(&resp);
+    if ct == "text/html" {
+        let (body, _) = read(&mut resp, MAX_HTML).await?;
+        let html = String::from_utf8_lossy(&body);
+        let Some(card) = parse_card(&html, url) else {
+            return Ok(Fetch::Other);
+        };
+        let pics = card_pics(client, &card).await;
+        return Ok(Fetch::Card(card, pics));
+    }
+    if ct.starts_with("video/") {
+        drop(resp);
+        let (card, pics) = file_card(url).await;
+        return Ok(Fetch::Card(card, pics));
+    }
+    if !ct.starts_with("image/") {
+        return Ok(Fetch::Other);
+    }
+    Ok(Fetch::Image(read_image(&mut resp, false).await?))
 }
 
 fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
@@ -340,7 +649,6 @@ pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>)
 pub mod tests {
     use super::*;
     use crate::model::{Kind, Line};
-    use ratatui_image::picker::Picker;
 
     fn line(message: &str) -> Line {
         Line {
@@ -367,6 +675,7 @@ pub mod tests {
         Preview::Image(Box::new(Thumb {
             proto: Picker::halfblocks().new_resize_protocol(img.clone()),
             rows: IMAGE_ROWS,
+            cols: IMAGE_COLS,
             full: img,
         }))
     }
@@ -453,7 +762,8 @@ pub mod tests {
                 .unwrap();
         assert_eq!(c.site, "YouTube");
         assert_eq!(c.title, "Twelve - Orca");
-        assert_eq!(c.text, "Daniel L.");
+        assert_eq!(c.author, "Daniel L.");
+        assert!(c.video);
         assert!(oembed_card(b"Not Found").is_err());
     }
 
@@ -463,10 +773,61 @@ pub mod tests {
             width: 10,
             height: 20,
         };
-        assert_eq!(image_rows(160, 90, font), 5);
-        assert_eq!(image_rows(160, 160, font), IMAGE_ROWS);
-        assert_eq!(image_rows(400, 100, font), 3);
-        assert_eq!(image_rows(1, 1, font), 1);
+        assert_eq!(fit_rows(160, 90, font, IMAGE_COLS, IMAGE_ROWS), 5);
+        assert_eq!(fit_rows(160, 160, font, IMAGE_COLS, IMAGE_ROWS), IMAGE_ROWS);
+        assert_eq!(fit_rows(400, 100, font, IMAGE_COLS, IMAGE_ROWS), 3);
+        assert_eq!(fit_rows(1, 1, font, IMAGE_COLS, IMAGE_ROWS), 1);
+    }
+
+    #[test]
+    fn reads_deep_og_tags() {
+        let html = r#"<meta property="og:title" content="Clip">
+            <meta property="og:type" content="video.other">
+            <meta property="og:image" content="/img/p.jpg">
+            <meta name="author" content="Ann">
+            <meta property="article:published_time" content="2026-12-18T10:00:00Z">"#;
+        let c = parse_card(html, "https://ex.org/a/b").unwrap();
+        assert_eq!(c.image.as_deref(), Some("https://ex.org/img/p.jpg"));
+        assert!(c.video);
+        assert_eq!(c.author, "Ann");
+        assert_eq!(c.date, "2026-12-18");
+    }
+
+    #[test]
+    fn reads_ytdlp_json() {
+        let c = ytdlp_card(
+            br#"{"title":"Orca","channel":"Daniel","duration":222.4,"view_count":12000,
+                "upload_date":"20261218","description":"A  song\nabout whales",
+                "thumbnail":"https://i.ytimg.com/vi/x/hq.jpg","extractor_key":"Youtube"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.site, "YouTube");
+        assert_eq!(c.author, "Daniel");
+        assert_eq!(c.duration, Some(222));
+        assert_eq!(c.views, Some(12000));
+        assert_eq!(c.date, "2026-12-18");
+        assert_eq!(c.text, "A song about whales");
+        assert!(c.video && c.image.is_some());
+        assert!(ytdlp_card(b"{}").is_err());
+        assert!(is_video_site("https://vimeo.com/1") && !is_video_site("https://ex.org/"));
+    }
+
+    #[test]
+    fn evicts_card_thumbs() {
+        let mut cache = Cache::default();
+        let Preview::Image(th) = image() else {
+            unreachable!()
+        };
+        let card = Preview::Card(Box::new(CardView {
+            card: Card::default(),
+            thumb: Some(*th),
+            rows: IMAGE_ROWS,
+        }));
+        cache.insert("c".into(), card);
+        for i in 0..MAX_READY {
+            cache.insert(format!("u{i}"), image());
+        }
+        assert!(matches!(cache.get("c"), Some(Preview::Card(c)) if c.thumb.is_none()));
     }
 
     #[test]

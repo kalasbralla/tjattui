@@ -6,6 +6,7 @@ mod proto;
 mod relay;
 mod theme;
 mod ui;
+mod video;
 
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ async fn main() -> Result<()> {
     // reqwest is built with rustls-no-provider, so it needs a process default provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let cfg = config::load()?;
-    theme::set(cfg.theme);
+    theme::init(cfg.theme, cfg.ui.theme.as_deref());
     let (tx, mut rx) = unbounded_channel();
     let cmd = relay::spawn(cfg.url, cfg.password, tx);
     // Wikimedia sites answer 403 without a User-Agent, https://meta.wikimedia.org/wiki/User-Agent_policy
@@ -35,6 +36,7 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_secs(10))
         .build()?;
     let (img_tx, mut img_rx) = unbounded_channel();
+    let (vid_tx, mut vid_rx) = unbounded_channel();
 
     let mut terminal = ratatui::init();
     // ratatui-image docs: query after the alternate screen and before the event stream starts.
@@ -45,7 +47,7 @@ async fn main() -> Result<()> {
     })
     .unwrap_or_else(|_| Picker::halfblocks());
     execute!(std::io::stdout(), EnableMouseCapture)?;
-    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx);
+    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let result: Result<()> = async {
@@ -67,6 +69,24 @@ async fn main() -> Result<()> {
                     }
                 }
                 Some((url, res)) = img_rx.recv() => app.on_preview(url, res),
+                // Only the newest frame is drawn when the draws fall behind.
+                Some((id, ev)) = vid_rx.recv() => {
+                    let mut last = Some((id, ev));
+                    while let Ok((id, ev)) = vid_rx.try_recv() {
+                        match ev {
+                            video::VideoEvent::Frame(_) => last = Some((id, ev)),
+                            end => {
+                                if let Some((i, e)) = last.take() {
+                                    app.on_video(i, e);
+                                }
+                                app.on_video(id, end);
+                            }
+                        }
+                    }
+                    if let Some((id, ev)) = last {
+                        app.on_video(id, ev);
+                    }
+                }
                 _ = tick.tick() => {}
             }
             if app.quit {

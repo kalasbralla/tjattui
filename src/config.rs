@@ -18,6 +18,32 @@ pub struct Config {
     pub ui: UiConfig,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MsgStyle {
+    // A header row with an avatar, the nick and the time, then the text, as in Slack.
+    Slack,
+    // The nick at the left of a rail in its color.
+    Rail,
+    // The time and the prefix in a gutter, as in WeeChat.
+    Classic,
+}
+
+impl MsgStyle {
+    pub const ALL: [MsgStyle; 3] = [MsgStyle::Slack, MsgStyle::Rail, MsgStyle::Classic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MsgStyle::Slack => "slack",
+            MsgStyle::Rail => "rail",
+            MsgStyle::Classic => "classic",
+        }
+    }
+}
+
+// The panels of the right sidebar, in this order.
+pub const PANELS: [&str; 4] = ["images", "links", "nicks", "stats"];
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
@@ -27,6 +53,15 @@ pub struct UiConfig {
     pub stats: bool,
     pub timestamps: bool,
     pub joins_parts: bool,
+    pub style: MsgStyle,
+    // The panels of the sidebar, top to bottom.
+    pub panels: Vec<String>,
+    // The width of the channel list, and of the sidebar (0: 30 percent of the window).
+    pub list_width: u16,
+    pub side_width: u16,
+    // The height of each sidebar panel, as a share of the sidebar.
+    pub panel_sizes: std::collections::BTreeMap<String, u16>,
+    pub theme: Option<String>,
     pub hidden_buffers: Vec<String>,
     pub ignored_nicks: Vec<String>,
 }
@@ -40,6 +75,12 @@ impl Default for UiConfig {
             stats: true,
             timestamps: true,
             joins_parts: true,
+            style: MsgStyle::Slack,
+            panels: PANELS.iter().map(|p| p.to_string()).collect(),
+            list_width: 26,
+            side_width: 0,
+            panel_sizes: Default::default(),
+            theme: None,
             hidden_buffers: Vec::new(),
             ignored_nicks: Vec::new(),
         }
@@ -49,7 +90,7 @@ impl Default for UiConfig {
 pub struct Settings {
     pub url: String,
     pub password: String,
-    pub theme: Theme,
+    pub theme: Option<Theme>,
     pub ui: UiConfig,
     pub path: PathBuf,
 }
@@ -68,8 +109,11 @@ pub fn load() -> Result<Settings> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
         Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
     };
-    let theme =
-        Theme::from_config(cfg.theme).with_context(|| format!("[theme] in {}", path.display()))?;
+    let theme = cfg
+        .theme
+        .map(Theme::from_config)
+        .transpose()
+        .with_context(|| format!("[theme] in {}", path.display()))?;
     let url = env::var("TJATTUI_URL").ok().or(cfg.url);
     let Some(url) = url else {
         bail!(
@@ -136,6 +180,18 @@ pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
     t["stats"] = toml_edit::value(ui.stats);
     t["timestamps"] = toml_edit::value(ui.timestamps);
     t["joins_parts"] = toml_edit::value(ui.joins_parts);
+    t["style"] = toml_edit::value(ui.style.name());
+    t["panels"] = toml_edit::value(ui.panels.iter().collect::<toml_edit::Array>());
+    t["list_width"] = toml_edit::value(ui.list_width as i64);
+    t["side_width"] = toml_edit::value(ui.side_width as i64);
+    let mut sizes = toml_edit::InlineTable::new();
+    for (k, v) in &ui.panel_sizes {
+        sizes.insert(k, (*v as i64).into());
+    }
+    t["panel_sizes"] = toml_edit::value(sizes);
+    if let Some(name) = &ui.theme {
+        t["theme"] = toml_edit::value(name);
+    }
     t["hidden_buffers"] = toml_edit::value(ui.hidden_buffers.iter().collect::<toml_edit::Array>());
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -164,6 +220,22 @@ mod tests {
         let cfg: Config = toml::from_str(&text).unwrap();
         assert!(!cfg.ui.stats && cfg.ui.buffer_list);
         assert_eq!(cfg.ui.hidden_buffers, vec!["relay.list"]);
+        assert_eq!(cfg.ui.style, MsgStyle::Slack);
+        assert_eq!(cfg.ui.panels, PANELS);
+        let ui = UiConfig {
+            side_width: 40,
+            panel_sizes: [("links".to_string(), 12)].into(),
+            ..Default::default()
+        };
+        save_ui(&path, &ui).unwrap();
+        let cfg: Config = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(cfg.ui.side_width, 40);
+        assert_eq!(cfg.ui.panel_sizes.get("links"), Some(&12));
+        let ui: UiConfig = toml::from_str("style = \"rail\"\npanels = [\"links\"]").unwrap();
+        assert_eq!(
+            (ui.style, ui.panels),
+            (MsgStyle::Rail, vec!["links".to_string()])
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

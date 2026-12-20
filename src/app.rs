@@ -12,27 +12,30 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, UiConfig};
+use crate::config::{self, MsgStyle, PANELS, UiConfig};
 use crate::model::{Buffer, Effect, State};
-use crate::preview::{self, Cache, Fetch, Fetched, Preview, Thumb};
+use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
+use crate::theme;
+use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
 pub const TOGGLES: [(&str, &str); 6] = [
-    ("minimal always, small windows are", "F4"),
-    ("buffer list", "F3"),
-    ("sideboard: nicks and links", "F2"),
+    ("minimal: chat and input only", "F4"),
+    ("channel list", "F3"),
+    ("sidebar: the panels at the right", "F2"),
     ("dashboard: stat row", "F5"),
     ("timestamps", ""),
     ("joins, parts and quits", ""),
 ];
 
-pub const MENU: [(&str, &str); 7] = [
+pub const MENU: [(&str, &str); 8] = [
     ("settings and keys", "F1"),
-    ("sideboard", "F2"),
-    ("buffer list", "F3"),
+    ("sidebar", "F2"),
+    ("channel list", "F3"),
     ("minimal mode", "F4"),
     ("dashboard", "F5"),
     ("hints on links", "C-o"),
+    ("theme", "F6"),
     ("quit", "C-c"),
 ];
 
@@ -54,10 +57,58 @@ pub fn hint_label(i: usize, n: usize) -> String {
     }
 }
 
+// The image view. items are the images of the buffer, oldest first, as in a lightbox.
 pub struct Viewer {
     pub url: String,
     pub size: (u32, u32),
     pub proto: StatefulProtocol,
+    pub items: Vec<String>,
+    pub index: usize,
+}
+
+// What the left mouse button holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Drag {
+    // The edge between the channel list and the chat.
+    List,
+    // The edge between the chat and the sidebar.
+    Side,
+    // The gap under the sidebar panel with this index.
+    Panel(usize),
+    // A sidebar panel, by its title.
+    Move(String),
+}
+
+// The default share of the sidebar for each panel.
+pub fn panel_size(ui: &UiConfig, name: &str) -> u16 {
+    ui.panel_sizes.get(name).copied().unwrap_or(match name {
+        "stats" => 9,
+        "nicks" => 20,
+        _ => 30,
+    })
+}
+
+#[derive(Default)]
+pub struct Switcher {
+    pub query: String,
+    pub sel: usize,
+}
+
+// The rows of the settings page after the toggles: the message style, then one row per panel.
+pub const STYLE_ROW: usize = TOGGLES.len();
+pub const PANEL_ROW: usize = STYLE_ROW + 1;
+
+// A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
+pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
+    let name = name.to_lowercase();
+    let mut score = 0;
+    let mut at = 0;
+    for q in query.to_lowercase().chars() {
+        let i = name[at..].find(q)?;
+        score += 10 - (i as i32).min(9);
+        at += i + q.len_utf8();
+    }
+    Some(score - at as i32 / 4)
 }
 
 pub enum Conn {
@@ -91,8 +142,33 @@ pub struct App {
     pub viewer: Option<Viewer>,
     pub menu: bool,
     pub menu_rect: Option<Rect>,
+    pub buffer_hits: Vec<(Rect, String)>,
+    // From the last draw: the body, the edges that a drag moves, the sidebar panels, and the
+    // close buttons of the panels ("list" is the channel list).
+    pub body: Rect,
+    pub edges: Vec<(Rect, Drag)>,
+    pub panel_rects: Vec<(Rect, String)>,
+    pub closers: Vec<(Rect, String)>,
+    pub drag: Option<Drag>,
+    pub jump_rect: Option<Rect>,
+    pub switcher: Option<Switcher>,
+    pub player: Option<Player>,
+    // The playing video fills the screen.
+    pub video_full: bool,
+    next_video: u64,
+    videos: UnboundedSender<VideoMsg>,
+    // A short message in the footer, with the time it came.
+    pub toast: Option<(String, std::time::Instant)>,
+    // The sent lines, oldest first, and the place in them while Up and Down browse.
+    pub history: Vec<String>,
+    pub hist: Option<usize>,
     pub nick_filter: Option<String>,
-    pub nick_rect: Option<Rect>,
+    // The screen areas of the nicks in the chat and the nick list, from the last draw.
+    pub nick_hits: Vec<(Rect, String)>,
+    pub nick_card: Option<String>,
+    pub card_rect: Option<Rect>,
+    // The index of the theme before the picker opened.
+    pub theme_picker: Option<usize>,
     // Minimal mode is on, or the window is too small for the full layout. Set by each draw.
     pub compact: bool,
     config_path: PathBuf,
@@ -110,6 +186,7 @@ impl App {
         picker: Picker,
         http: reqwest::Client,
         images: UnboundedSender<Fetched>,
+        videos: UnboundedSender<VideoMsg>,
     ) -> Self {
         Self {
             state: State::default(),
@@ -132,8 +209,26 @@ impl App {
             viewer: None,
             menu: false,
             menu_rect: None,
+            buffer_hits: Vec::new(),
+            body: Rect::default(),
+            edges: Vec::new(),
+            panel_rects: Vec::new(),
+            closers: Vec::new(),
+            drag: None,
+            jump_rect: None,
+            switcher: None,
+            history: Vec::new(),
+            hist: None,
+            player: None,
+            video_full: false,
+            next_video: 0,
+            videos,
+            toast: None,
             nick_filter: None,
-            nick_rect: None,
+            nick_hits: Vec::new(),
+            nick_card: None,
+            card_rect: None,
+            theme_picker: None,
             compact: false,
             config_path,
             cmd,
@@ -205,16 +300,25 @@ impl App {
 
     pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Fetch::Image { thumb, full }) => {
-                let rows =
-                    preview::image_rows(thumb.width(), thumb.height(), self.picker.font_size());
-                Preview::Image(Box::new(Thumb {
-                    proto: self.picker.new_resize_protocol(thumb),
-                    rows,
-                    full,
-                }))
+            Ok(Fetch::Image(p)) => {
+                Preview::Image(Box::new(preview::make_thumb(&self.picker, p, false)))
             }
-            Ok(Fetch::Card(c)) => Preview::Card(c),
+            Ok(Fetch::Card(card, pics)) => {
+                let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, card.video));
+                // A video without a poster still gets a 16:9 slot for the player.
+                let rows = match &thumb {
+                    Some(t) => t.rows,
+                    None if card.video => preview::fit_rows(
+                        FRAME_W,
+                        FRAME_H,
+                        self.picker.font_size(),
+                        VIDEO_COLS,
+                        VIDEO_ROWS,
+                    ),
+                    None => 0,
+                };
+                Preview::Card(Box::new(CardView { card, thumb, rows }))
+            }
             Ok(Fetch::Other) => Preview::Skip,
             Err(_) => Preview::Failed,
         };
@@ -347,8 +451,26 @@ impl App {
         }
     }
 
+    fn toggle_panel(&mut self, name: &str) {
+        if self.ui.panels.iter().any(|p| p == name) {
+            self.ui.panels.retain(|p| p != name);
+        } else {
+            self.ui.panels.push(name.to_string());
+        }
+        self.save();
+    }
+
+    fn cycle_style(&mut self) {
+        let i = MsgStyle::ALL
+            .iter()
+            .position(|s| *s == self.ui.style)
+            .unwrap_or(0);
+        self.ui.style = MsgStyle::ALL[(i + 1) % MsgStyle::ALL.len()];
+        self.save();
+    }
+
     fn on_settings_key(&mut self, k: KeyEvent, cursor: usize) {
-        let rows = TOGGLES.len() + self.settings_buffers().len();
+        let rows = PANEL_ROW + PANELS.len() + self.settings_buffers().len();
         match k.code {
             KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('q') => self.settings = None,
             KeyCode::Up | KeyCode::Char('k') => self.settings = Some(cursor.saturating_sub(1)),
@@ -356,8 +478,12 @@ impl App {
                 self.settings = Some((cursor + 1).min(rows.saturating_sub(1)))
             }
             KeyCode::Enter | KeyCode::Char(' ') if cursor < TOGGLES.len() => self.toggle(cursor),
+            KeyCode::Enter | KeyCode::Char(' ') if cursor == STYLE_ROW => self.cycle_style(),
+            KeyCode::Enter | KeyCode::Char(' ') if cursor < PANEL_ROW + PANELS.len() => {
+                self.toggle_panel(PANELS[cursor - PANEL_ROW])
+            }
             KeyCode::Enter | KeyCode::Char(' ') => {
-                let b = self.settings_buffers()[cursor - TOGGLES.len()];
+                let b = self.settings_buffers()[cursor - PANEL_ROW - PANELS.len()];
                 let name = b.full_name.clone();
                 let hidden = !self.ui.hidden_buffers.contains(&name);
                 self.set_hidden(&name, hidden);
@@ -384,6 +510,10 @@ impl App {
             self.quit = true;
             return;
         }
+        if self.history.last() != Some(&text) {
+            self.history.push(text.clone());
+        }
+        self.hist = None;
         if let Some(b) = self.buffer() {
             self.send(format!("input {} {}", b.ptr, text));
         }
@@ -425,18 +555,141 @@ impl App {
         }
     }
 
-    // An image with a preview opens in the big view, each other link in the browser.
+    pub fn is_video(&self, url: &str) -> bool {
+        matches!(self.previews.get(url), Some(Preview::Card(c)) if c.card.video)
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), std::time::Instant::now()));
+    }
+
+    // A video plays in its slot. The second time it fills the screen.
+    fn play(&mut self, url: &str) {
+        if self.player.as_ref().is_some_and(|p| p.url == url) {
+            self.video_full = true;
+            return;
+        }
+        self.next_video += 1;
+        self.video_full = false;
+        self.player = Some(Player::start(
+            url.to_string(),
+            self.next_video,
+            self.videos.clone(),
+        ));
+        self.toast("loading the video");
+    }
+
+    pub fn stop_video(&mut self) {
+        self.player = None;
+        self.video_full = false;
+    }
+
+    pub fn on_video(&mut self, id: u64, ev: VideoEvent) {
+        let Some(p) = self.player.as_mut().filter(|p| p.id == id) else {
+            return;
+        };
+        match ev {
+            VideoEvent::Frame(img) => {
+                if p.frame.is_none() {
+                    self.toast = None;
+                }
+                p.frame = Some(self.picker.new_resize_protocol(img));
+            }
+            VideoEvent::End(err) => {
+                self.stop_video();
+                if let Some(e) = err {
+                    self.toast(format!("video: {e}"));
+                }
+            }
+        }
+    }
+
+    fn on_video_key(&mut self, k: KeyEvent) {
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char(' ') | KeyCode::Char('p') => {
+                if let Some(p) = self.player.as_mut() {
+                    p.toggle_pause();
+                }
+            }
+            KeyCode::Char('m') => {
+                if let Some(p) = &self.player {
+                    video::open_mpv(&p.url);
+                }
+                self.stop_video();
+            }
+            KeyCode::Char('o') => {
+                if let Some(p) = &self.player {
+                    xdg_open(&p.url);
+                }
+            }
+            KeyCode::Char('q') => self.stop_video(),
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('f') => self.video_full = false,
+            _ => {}
+        }
+    }
+
+    // An image with a preview opens in the big view, a video plays, each other link opens in
+    // the browser.
     fn open_url(&mut self, url: &str, browser: bool) {
-        if !browser && let Some(Preview::Image(th)) = self.previews.get(url) {
-            let full = th.full.clone();
-            self.viewer = Some(Viewer {
-                url: url.to_string(),
-                size: (full.width(), full.height()),
-                proto: self.picker.new_resize_protocol(full),
-            });
+        if !browser && self.is_video(url) {
+            self.play(url);
+            return;
+        }
+        if !browser && matches!(self.previews.get(url), Some(Preview::Image(_))) {
+            let items = self.image_urls();
+            let index = items.iter().position(|u| u == url).unwrap_or(0);
+            self.show_image(items, index);
+            if self.viewer.is_none() {
+                xdg_open(url);
+            }
             return;
         }
         xdg_open(url);
+    }
+
+    // The URLs of the buffer that have an image preview, oldest first.
+    pub fn image_urls(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if let Some(b) = self.buffer() {
+            for l in &b.lines {
+                for r in &l.urls {
+                    let u = &l.message[r.clone()];
+                    if matches!(self.previews.get(u), Some(Preview::Image(_)))
+                        && !out.iter().any(|o| o == u)
+                    {
+                        out.push(u.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn show_image(&mut self, items: Vec<String>, index: usize) {
+        let Some(url) = items.get(index).cloned() else {
+            return;
+        };
+        let Some(Preview::Image(th)) = self.previews.get(&url) else {
+            return;
+        };
+        let full = th.full.clone();
+        self.viewer = Some(Viewer {
+            url,
+            size: (full.width(), full.height()),
+            proto: self.picker.new_resize_protocol(full),
+            items,
+            index,
+        });
+    }
+
+    fn step_image(&mut self, delta: isize) {
+        let Some(v) = self.viewer.take() else { return };
+        let n = v.items.len().max(1) as isize;
+        let i = (v.index as isize + delta).rem_euclid(n) as usize;
+        let items = v.items.clone();
+        self.viewer = Some(v);
+        self.show_image(items, i);
     }
 
     fn open_target(&mut self, t: Target, browser: bool) {
@@ -458,6 +711,7 @@ impl App {
             3 => self.toggle(0),
             4 => self.toggle(3),
             5 => self.hint = Some(String::new()),
+            6 => self.theme_picker = Some(theme::index()),
             _ => self.quit = true,
         }
     }
@@ -476,15 +730,52 @@ impl App {
         }
     }
 
-    fn click_nick(&mut self, row: u16) {
-        let Some(r) = self.nick_rect else { return };
-        let name = self
-            .buffer()
-            .and_then(|b| b.nicks.get((row - r.y) as usize))
-            .map(|n| n.name.clone());
-        if let Some(n) = name {
-            self.nick_filter = (self.nick_filter.as_ref() != Some(&n)).then_some(n);
+    fn on_card_key(&mut self, k: KeyEvent) {
+        let Some(nick) = self.nick_card.clone() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char('l') => {
+                self.nick_filter = Some(nick);
+                self.nick_card = None;
+            }
+            KeyCode::Char('m') => {
+                let text = if self.input.is_empty() {
+                    format!("{nick}: ")
+                } else {
+                    format!("{nick} ")
+                };
+                let at = self.byte_at(self.cursor);
+                self.input.insert_str(at, &text);
+                self.cursor += text.chars().count();
+                self.nick_card = None;
+            }
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => self.nick_card = None,
+            _ => {}
         }
+    }
+
+    fn on_picker_key(&mut self, k: KeyEvent, original: usize) {
+        let n = theme::all().len();
+        let i = theme::index();
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Up | KeyCode::Char('k') => theme::select((i + n - 1) % n),
+            KeyCode::Down | KeyCode::Char('j') => theme::select((i + 1) % n),
+            KeyCode::Enter | KeyCode::Char(' ') => self.keep_theme(),
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(6) => {
+                theme::select(original);
+                self.theme_picker = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn keep_theme(&mut self) {
+        self.theme_picker = None;
+        self.ui.theme = Some(theme::get().name.clone());
+        self.save();
     }
 
     // The word before the cursor selects the nick of the links panel. No word clears it.
@@ -499,22 +790,152 @@ impl App {
         });
     }
 
+    fn recall(&mut self, older: bool) {
+        let n = self.history.len();
+        let next = match (self.hist, older) {
+            (None, true) if n > 0 => Some(n - 1),
+            (Some(i), true) => Some(i.saturating_sub(1)),
+            (Some(i), false) if i + 1 < n => Some(i + 1),
+            _ => None,
+        };
+        if next.is_none() && self.hist.is_none() {
+            return;
+        }
+        self.hist = next;
+        self.input = next.map_or_else(String::new, |i| self.history[i].clone());
+        self.cursor = self.input.chars().count();
+    }
+
+    // The buffers that match the query of the switcher. With no query, the active ones first.
+    pub fn switcher_hits(&self) -> Vec<&Buffer> {
+        let q = self.switcher.as_ref().map_or("", |s| s.query.as_str());
+        let mut hits: Vec<(i32, &Buffer)> = self
+            .shown()
+            .filter_map(|b| {
+                let s = if q.is_empty() {
+                    (b.highlights > 0) as i32 * 2 + (b.unread > 0) as i32
+                } else {
+                    fuzzy(q, b.name())?
+                };
+                Some((s, b))
+            })
+            .collect();
+        hits.sort_by_key(|(s, b)| (std::cmp::Reverse(*s), b.number));
+        hits.into_iter().map(|(_, b)| b).take(12).collect()
+    }
+
+    fn on_switcher_key(&mut self, k: KeyEvent) {
+        let n = self.switcher_hits().len();
+        let Some(sw) = self.switcher.as_mut() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Esc => self.switcher = None,
+            KeyCode::Char('k') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.switcher = None
+            }
+            KeyCode::Up => sw.sel = (sw.sel + n.max(1) - 1) % n.max(1),
+            KeyCode::Down | KeyCode::Tab => sw.sel = (sw.sel + 1) % n.max(1),
+            KeyCode::Backspace => {
+                sw.query.pop();
+                sw.sel = 0;
+            }
+            KeyCode::Char(c) => {
+                sw.query.push(c);
+                sw.sel = 0;
+            }
+            KeyCode::Enter => {
+                let sel = sw.sel;
+                let name = self.switcher_hits().get(sel).map(|b| b.full_name.clone());
+                self.switcher = None;
+                if let Some(name) = name {
+                    self.select(name);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn on_mouse(&mut self, m: MouseEvent) {
         if self.settings.is_some() {
             return;
         }
-        if self.viewer.is_some() {
+        if self.viewer.is_some() || self.video_full {
             if m.kind == MouseEventKind::Down(MouseButton::Left) {
                 self.viewer = None;
+                self.video_full = false;
             }
             return;
+        }
+        let pos = Position::new(m.column, m.row);
+        match m.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(d) = self.drag.clone() {
+                    self.drag_to(&d, pos);
+                }
+                return;
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(d) = self.drag.take() {
+                    if let Drag::Move(name) = d {
+                        self.drop_panel(&name, pos);
+                    }
+                    self.save();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if m.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.menu
+            && self.switcher.is_none()
+            && self.theme_picker.is_none()
+            && self.nick_card.is_none()
+        {
+            if let Some(name) = find(&self.closers, pos) {
+                self.close_panel(&name);
+                return;
+            }
+            if let Some(d) = find(&self.edges, pos) {
+                self.drag = Some(d);
+                return;
+            }
         }
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.hint = None;
-                let pos = Position::new(m.column, m.row);
+                if self.switcher.is_some() {
+                    match self.menu_rect {
+                        Some(r) if r.contains(pos) => {
+                            let i = (m.row - r.y) as usize;
+                            let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
+                            self.switcher = None;
+                            if let Some(name) = name {
+                                self.select(name);
+                            }
+                        }
+                        _ => self.switcher = None,
+                    }
+                    return;
+                }
+                if self.theme_picker.is_some() {
+                    if let Some(r) = self.menu_rect
+                        && r.contains(pos)
+                    {
+                        theme::select((m.row - r.y) as usize);
+                        self.keep_theme();
+                    }
+                    return;
+                }
+                if self.nick_card.is_some() {
+                    if !self.card_rect.is_some_and(|r| r.contains(pos)) {
+                        self.nick_card = None;
+                    }
+                    return;
+                }
                 if self.menu {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
@@ -527,13 +948,83 @@ impl App {
                     .iter()
                     .find(|(r, _)| r.contains(pos))
                     .map(|(_, t)| t.clone());
+                let nick = self
+                    .nick_hits
+                    .iter()
+                    .find(|(r, _)| r.contains(pos))
+                    .map(|(_, n)| n.clone());
+                let buffer = self
+                    .buffer_hits
+                    .iter()
+                    .find(|(r, _)| r.contains(pos))
+                    .map(|(_, n)| n.clone());
                 if let Some(t) = target {
                     self.open_target(t, false);
-                } else if self.nick_rect.is_some_and(|r| r.contains(pos)) {
-                    self.click_nick(m.row);
+                } else if let Some(n) = nick {
+                    self.nick_card = Some(n);
+                } else if let Some(name) = buffer {
+                    self.select(name);
+                } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
+                    self.scroll = 0;
                 }
             }
             _ => {}
+        }
+    }
+
+    fn close_panel(&mut self, name: &str) {
+        if name == "list" {
+            self.ui.buffer_list = false;
+        } else {
+            self.ui.panels.retain(|p| p != name);
+        }
+        self.toast(format!("{name} hidden: F1 shows it again"));
+        self.save();
+    }
+
+    fn drag_to(&mut self, d: &Drag, pos: Position) {
+        let body = self.body;
+        match d {
+            Drag::List => {
+                self.ui.list_width = pos.x.saturating_sub(body.x).clamp(16, body.width / 3);
+            }
+            Drag::Side => {
+                self.ui.side_width = body
+                    .right()
+                    .saturating_sub(pos.x + 1)
+                    .clamp(28, body.width * 6 / 10);
+            }
+            Drag::Panel(i) => {
+                let (Some((a, an)), Some((b, bn))) = (
+                    self.panel_rects.get(*i).cloned(),
+                    self.panel_rects.get(i + 1).cloned(),
+                ) else {
+                    return;
+                };
+                // The sizes become the rows of each panel now, so only these two change.
+                for (r, n) in &self.panel_rects {
+                    self.ui.panel_sizes.insert(n.clone(), r.height);
+                }
+                let total = a.height + b.height;
+                let top = pos.y.saturating_sub(a.y).clamp(3, total.saturating_sub(3));
+                self.ui.panel_sizes.insert(an, top);
+                self.ui.panel_sizes.insert(bn, total - top);
+            }
+            Drag::Move(_) => {}
+        }
+    }
+
+    // A panel dropped on another panel takes its place.
+    fn drop_panel(&mut self, name: &str, pos: Position) {
+        let Some(target) = find(&self.panel_rects, pos) else {
+            return;
+        };
+        let p = &mut self.ui.panels;
+        if let (Some(a), Some(b)) = (
+            p.iter().position(|x| x == name),
+            p.iter().position(|x| *x == target),
+        ) {
+            p.swap(a, b);
         }
     }
 
@@ -545,6 +1036,8 @@ impl App {
                     xdg_open(&v.url);
                 }
             }
+            KeyCode::Left | KeyCode::Char('h') => self.step_image(-1),
+            KeyCode::Right | KeyCode::Char('l') => self.step_image(1),
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
                 self.viewer = None
             }
@@ -593,6 +1086,22 @@ impl App {
             self.on_viewer_key(k);
             return;
         }
+        if self.video_full {
+            self.on_video_key(k);
+            return;
+        }
+        if self.switcher.is_some() {
+            self.on_switcher_key(k);
+            return;
+        }
+        if let Some(original) = self.theme_picker {
+            self.on_picker_key(k, original);
+            return;
+        }
+        if self.nick_card.is_some() {
+            self.on_card_key(k);
+            return;
+        }
         if self.menu {
             self.on_menu_key(k);
             return;
@@ -616,8 +1125,23 @@ impl App {
             }
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::F(10) => self.menu = true,
+            KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),
+            KeyCode::Up if !alt => self.recall(true),
+            KeyCode::Down if !alt => self.recall(false),
+            KeyCode::F(6) => self.theme_picker = Some(theme::index()),
             KeyCode::Char('u') if alt => self.filter_word(),
+            KeyCode::Esc if self.player.is_some() => self.stop_video(),
             KeyCode::Esc => self.nick_filter = None,
+            KeyCode::Char('v') if alt => {
+                if let Some(url) = self.player.as_ref().map(|p| p.url.clone()) {
+                    self.play(&url);
+                }
+            }
+            KeyCode::Char('p') if alt => {
+                if let Some(p) = self.player.as_mut() {
+                    p.toggle_pause();
+                }
+            }
             KeyCode::Char('h') if alt => self.hide_current(),
             KeyCode::F(1) => {
                 self.notice = None;
@@ -667,6 +1191,12 @@ impl App {
     }
 }
 
+fn find<T: Clone>(list: &[(Rect, T)], pos: Position) -> Option<T> {
+    list.iter()
+        .find(|(r, _)| r.contains(pos))
+        .map(|(_, t)| t.clone())
+}
+
 fn xdg_open(url: &str) {
     let _ = Command::new("xdg-open")
         .arg(url)
@@ -679,6 +1209,14 @@ fn xdg_open(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scores_fuzzy() {
+        assert!(fuzzy("sty", "#styrelserummet").is_some());
+        assert!(fuzzy("srm", "#styrelserummet").is_some());
+        assert!(fuzzy("xyz", "#styrelserummet").is_none());
+        assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
+    }
 
     #[test]
     fn labels_hints() {
