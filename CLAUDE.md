@@ -114,10 +114,12 @@ not a service.
 
 - Only on `elf`. The NixOS repo installs it in `modules/elf/tjattui.nix`, as a niri scratchpad
   on Mod+I in a foot window with the app-id `tjattui`. foot shows images with sixel.
-- Develop locally. Do not update the NixOS input or rebuild during development. The operator
-  installs with NixOS when the work is done. Mod+I toggles each window with the app-id
-  `tjattui`, so start the local build with `footclient --app-id tjattui --title tjattui
-  target/release/tjattui`.
+- Develop locally. Do not update the NixOS input during development. Mod+I starts
+  `target/release/tjattui` of this checkout when it is there (NixOS repo commit 19deda7), else
+  the package of the flake input. So after `nix develop -c cargo build --release`, close the
+  window and press Mod+I to run the new build.
+- WeeChat on fraktal loads 4096 lines of each log into a new buffer (`logger.look.backlog`). The
+  NixOS repo has it in `modules/server/weechat.nix`, and it was set live through the relay.
 - The relay is WeeChat on `fraktal`, behind Caddy at `wss://weechat.ganska.lat/weechat`
   (`modules/server/weechat-relay.nix` in the NixOS repo).
 - `~/.config/tjattui/config.toml` on `elf` is written by hand. Nix does not make it.
