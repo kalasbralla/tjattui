@@ -54,8 +54,8 @@ not a service.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
 - The shell is Slack-like: channel list with sections (F3), the chat with its composer, and a
-  sidebar of `[ui] panels` (images grid, link cards, nicks, stats; F2). A panel has a `×` that
-  hides it, a title that a drag moves onto another panel, and a grip under it for its height.
+  sidebar of `[ui] panels` (images grid, link cards, mentions, nicks, stats; F2). A panel has a
+  `×` that hides it.
   The grips between the columns set `list_width` and `side_width`. A drag saves on release.
 - File transfer is paused (`transfer::ENABLED = false`, and package.nix has no wormhole-rs).
   When on: `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
@@ -66,8 +66,11 @@ not a service.
   it with `nix run nixpkgs#magic-wormhole-rs`.
 - C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
-- Minimal mode has a thin gap under the header and around the input: those rows are filled three
-  quarters with `🮅` and `▆` in the colors of the bars. foot draws these glyphs itself.
+- Minimal mode has a row of air under the header, with a `▔` hairline in the color of the header,
+  and an empty row above the input.
+- A panel is a title on a thin top rule, with no box (`panel()`), so it costs one row. In the
+  sidebar a drag on the name of a panel moves it, a drag on the rest of its title row moves the
+  edge above it. The overlays keep their rounded boxes.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last
   visit of a buffer (the marks live in memory only), three or more events in a row fold into

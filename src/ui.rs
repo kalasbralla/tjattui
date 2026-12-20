@@ -7,7 +7,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
 };
 use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -83,9 +83,10 @@ fn nick_color(nick: &str) -> Color {
     t().nick(nick)
 }
 
+// A panel is a title on a thin rule, with no box around it, so it costs one row.
 fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
+    Block::new()
+        .borders(Borders::TOP)
         .border_style(Style::new().fg(t().line))
         .title(title)
         .padding(Padding::horizontal(1))
@@ -1145,21 +1146,17 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.compact = app.ui.minimal || area.width < COMPACT_W || area.height < COMPACT_H;
     let compact = app.compact && app.settings.is_none();
-    let mut below_input = Rect::default();
     let (head, stats, body, footer) = if compact {
         f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
-        // A thin gap under the header and around the input: the rows next to them are filled
-        // three quarters with block glyphs in their color, which foot draws itself.
+        // A row of air under the header, with a hairline in the color of the header as its edge.
         let head_h = u16::from(area.height >= 20);
-        let [head, air, body, below] = Layout::vertical([
+        let [head, air, body] = Layout::vertical([
             Constraint::Length(head_h),
             Constraint::Length(head_h),
             Constraint::Fill(1),
-            Constraint::Length(head_h),
         ])
         .areas(area);
-        half(f, air, "🮅", t().surface);
-        below_input = below;
+        half(f, air, "▔", t().surface);
         (head, Rect::default(), body, Rect::default())
     } else {
         f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
@@ -1254,17 +1251,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(center);
-    if compact && strip.height == 0 {
-        half(f, gap, "▆", t().overlay);
-    }
-    if below_input.height > 0 {
-        let r = Rect {
-            x: input.x,
-            width: input.width,
-            ..below_input
-        };
-        half(f, r, "🮅", t().overlay);
-    }
+    let _ = gap;
     draw_transfers(f, app, strip);
     let _ = gap;
     if list_w > 0 {
@@ -1319,7 +1306,7 @@ fn draw_selection(f: &mut Frame, app: &App) {
     }
 }
 
-// A row of block glyphs in color c on the chat background: a thin padding.
+// A row of one block glyph in color c on the chat background, as an edge or a padding.
 fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
     if area.height == 0 {
         return;
@@ -1378,7 +1365,7 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|p| Constraint::Fill(panel_size(&app.ui, p)))
         .collect();
-    let areas = Layout::vertical(constraints).spacing(1).split(area);
+    let areas = Layout::vertical(constraints).split(area);
     for (p, a) in panels.iter().zip(areas.iter()) {
         match p.as_str() {
             "images" => draw_gallery(f, app, *a),
@@ -1397,27 +1384,38 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
         if app.drag == Some(Drag::Move(p.clone())) {
-            let b = Block::bordered()
-                .border_type(BorderType::Rounded)
+            let b = Block::new()
+                .borders(Borders::TOP)
                 .border_style(Style::new().fg(t().accent).bold());
             f.render_widget(b, *a);
         }
         closer(f, app, *a, p);
-        let title = Rect {
-            height: 1,
-            width: a.width.saturating_sub(4),
-            ..*a
-        };
-        app.edges.push((title, Drag::Move(p.clone())));
         app.panel_rects.push((*a, p.clone()));
     }
-    for i in 1..areas.len() {
-        let gap = Rect {
-            y: areas[i].y.saturating_sub(1),
+    // The title row of a panel: a drag on the name moves the panel, a drag on the rest of the
+    // row moves the edge above it. The first panel has no edge above it.
+    const NAME_W: u16 = 14;
+    for (i, a) in areas.iter().enumerate() {
+        let name = &panels[i];
+        let title = Rect {
             height: 1,
-            ..area
+            width: if i == 0 {
+                a.width.saturating_sub(4)
+            } else {
+                NAME_W.min(a.width)
+            },
+            ..*a
         };
-        grip(f, app, gap, Drag::Panel(i - 1));
+        app.edges.push((title, Drag::Move(name.clone())));
+        if i > 0 {
+            let edge = Rect {
+                x: a.x + NAME_W,
+                width: a.width.saturating_sub(NAME_W + 4),
+                height: 1,
+                ..*a
+            };
+            grip(f, app, edge, Drag::Panel(i - 1));
+        }
     }
 }
 
