@@ -16,6 +16,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui_image::picker::Picker;
+use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::App;
@@ -37,7 +38,12 @@ async fn main() -> Result<()> {
 
     let mut terminal = ratatui::init();
     // ratatui-image docs: query after the alternate screen and before the event stream starts.
-    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
+    // kitty reads the images from shared memory when it answers the probe, ratatui-image 12.0.0.
+    let picker = Picker::from_query_stdio_with_options(QueryStdioOptions {
+        kitty_shared_memory_object: QueryStdioOptions::probe_kitty_smo(),
+        ..Default::default()
+    })
+    .unwrap_or_else(|_| Picker::halfblocks());
     execute!(std::io::stdout(), EnableMouseCapture)?;
     let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx);
     let mut events = EventStream::new();
