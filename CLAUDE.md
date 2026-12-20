@@ -23,6 +23,8 @@ not a service.
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
 - `src/preview.rs` downloads links, reads the og tags of web pages and holds the preview cache.
+- `src/transfer.rs` sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code>
+  <size> <name>`, and wormhole-rs (magic-wormhole) moves the file, end to end encrypted.
 - `src/video.rs` plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg
   for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user.
 
@@ -55,6 +57,12 @@ not a service.
   sidebar of `[ui] panels` (images grid, link cards, nicks, stats; F2). A panel has a `×` that
   hides it, a title that a drag moves onto another panel, and a grip under it for its height.
   The grips between the columns set `list_width` and `side_width`. A drag saves on release.
+- `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
+  buffer (WeeChat shows an unknown CTCP in the server buffer, often hidden), only from the last 10
+  minutes. A strip above the input has accept, no, open and dismiss, also M-y and M-n. Files go
+  to `~/Downloads/tjattis`. The code is a random nameplate and 80 random bits; the IRC server sees
+  it, so a quick third party could take the file. Without wormhole-rs on the PATH the client runs
+  it with `nix run nixpkgs#magic-wormhole-rs`.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last
   visit of a buffer (the marks live in memory only), three or more events in a row fold into

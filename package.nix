@@ -4,6 +4,7 @@
   makeWrapper,
   ffmpeg-headless,
   yt-dlp,
+  magic-wormhole-rs,
 }:
 rustPlatform.buildRustPackage {
   pname = "tjattui";
@@ -22,13 +23,15 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [ makeWrapper ];
 
-  # Video cards and inline playback run ffmpeg, ffprobe and yt-dlp. mpv (sound, M-v then m)
-  # comes from the PATH of the user. --suffix keeps the tools of the user first.
+  # Video cards and inline playback run ffmpeg, ffprobe and yt-dlp, file transfers wormhole-rs.
+  # mpv (sound, M-v then m) comes from the PATH of the user. --suffix keeps the tools of the user
+  # first.
   postInstall = ''
     wrapProgram $out/bin/tjattui --suffix PATH : ${
       lib.makeBinPath [
         ffmpeg-headless
         yt-dlp
+        magic-wormhole-rs
       ]
     }
   '';

@@ -685,6 +685,11 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
     Ok(Fetch::Image(read_image(&mut resp, false).await?))
 }
 
+// A received image file, at most MAX_VIEW px, for the big view.
+pub fn load_local(path: &std::path::Path) -> Option<DynamicImage> {
+    Some(shrink(image::open(path).ok()?, MAX_VIEW))
+}
+
 fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
     if img.width() > max || img.height() > max {
         img.thumbnail(max, max)
