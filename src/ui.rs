@@ -13,8 +13,8 @@ use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Conn, Drag, IDENTITY_ROW, MENU, PANEL_ROW, PROFILE_TABS, TOGGLES, Target, hint_label,
-    panel_size,
+    App, Conn, Drag, ICON_ROW, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
+    hint_label, panel_size,
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
@@ -50,7 +50,7 @@ pub const KEYS: [(&str, &str); 35] = [
     ("F5", "dashboard: stat row"),
     ("F6", "themes, with a live preview"),
     ("F7", "daily stats, ←/→ for other days"),
-    ("F8", "a random identity: name, icon, theme"),
+    ("F8", "a random theme"),
     ("F10, click ≡", "open the menu"),
     ("C-c, /quit", "quit"),
     ("", ""),
@@ -2960,19 +2960,29 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
         Span::styled("Enter: small, medium, large", Style::new().fg(t().dim)),
     ])));
     let (name, icon) = app.identity();
-    items.push(ListItem::new(Line::from(vec![
-        Span::raw(" "),
-        chip(format!("{icon} {name}"), t().bg, t().accent),
-        Span::styled(
-            format!(
-                " {:<width$}",
-                "identity",
-                width = 30usize.saturating_sub(name.width() + 2)
+    let cursor_row = app.settings.unwrap_or(0);
+    for (row, label, value) in [(NAME_ROW, "name", name), (ICON_ROW, "icon", icon)] {
+        let edit = app.editing.as_ref().filter(|_| cursor_row == row);
+        let value = match edit {
+            Some(text) => Span::styled(
+                format!(" {text}▏"),
+                Style::new().fg(t().bright).bg(t().overlay).bold(),
             ),
-            Style::new().fg(t().fg),
-        ),
-        Span::styled("Enter or F8: random", Style::new().fg(t().dim)),
-    ])));
+            None => chip(value, t().bg, t().accent),
+        };
+        let hint = if edit.is_some() {
+            "type, Enter: keep, Esc: back"
+        } else {
+            "Enter: edit"
+        };
+        let pad = 30usize.saturating_sub(value.width());
+        items.push(ListItem::new(Line::from(vec![
+            Span::raw(" "),
+            value,
+            Span::styled(format!(" {label:<pad$}"), Style::new().fg(t().fg)),
+            Span::styled(hint, Style::new().fg(t().dim)),
+        ])));
+    }
     items.push(ListItem::new(""));
     items.push(section("sidebar panels"));
     for p in PANELS {
@@ -2998,7 +3008,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
     }
     let cursor = app.settings.unwrap_or(0);
     // The list has section rows and empty rows that the cursor skips.
-    let selected = if cursor <= IDENTITY_ROW {
+    let selected = if cursor <= ICON_ROW {
         cursor + 1
     } else if cursor < PANEL_ROW + PANELS.len() {
         cursor + 3

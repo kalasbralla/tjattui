@@ -88,7 +88,7 @@ async fn main() -> Result<()> {
                         app.on_video(id, ev);
                     }
                 }
-                _ = tick.tick() => {}
+                _ = tick.tick() => app.check_config(),
             }
             if app.quit {
                 return Ok(());

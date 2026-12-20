@@ -77,7 +77,7 @@ impl ImageSize {
 // The panels of the sidebar, in this order.
 pub const PANELS: [&str; 5] = ["images", "links", "mentions", "nicks", "stats"];
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub minimal: bool,
@@ -98,9 +98,9 @@ pub struct UiConfig {
     // The height of each sidebar panel, as a share of the sidebar.
     pub panel_sizes: std::collections::BTreeMap<String, u16>,
     pub theme: Option<String>,
-    // The name and the icon in the header. Unset: tjattui and the glyph of the theme.
-    pub app_name: Option<String>,
-    pub app_icon: Option<String>,
+    // The name and the icon in the header.
+    pub app_name: String,
+    pub app_icon: String,
     pub hidden_buffers: Vec<String>,
     pub ignored_nicks: Vec<String>,
 }
@@ -122,8 +122,8 @@ impl Default for UiConfig {
             side_width: 0,
             panel_sizes: Default::default(),
             theme: None,
-            app_name: None,
-            app_icon: None,
+            app_name: "tjattis".to_string(),
+            app_icon: "♥".to_string(),
             hidden_buffers: Vec::new(),
             ignored_nicks: Vec::new(),
         }
@@ -202,8 +202,16 @@ pub fn load() -> Result<Settings> {
     })
 }
 
-// toml_edit keeps the comments and layout of the rest of the file.
-pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
+// The [ui] table of the file, to see a change that the user made by hand.
+pub fn load_ui(path: &Path) -> Result<UiConfig> {
+    let text = fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
+    let cfg: Config = toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    Ok(cfg.ui)
+}
+
+// Writes only the keys that differ from old, the [ui] that the file had. So a key that the user
+// changed by hand stays. toml_edit keeps the comments and layout of the rest of the file.
+pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     let text = match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -217,33 +225,46 @@ pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
         .or_insert(toml_edit::table())
         .as_table_mut()
         .context("ui is not a table")?;
-    t["minimal"] = toml_edit::value(ui.minimal);
-    t["buffer_list"] = toml_edit::value(ui.buffer_list);
-    t["side_panels"] = toml_edit::value(ui.side_panels);
-    t["stats"] = toml_edit::value(ui.stats);
-    t["timestamps"] = toml_edit::value(ui.timestamps);
-    t["joins_parts"] = toml_edit::value(ui.joins_parts);
-    t["style"] = toml_edit::value(ui.style.name());
-    t["hide_image_urls"] = toml_edit::value(ui.hide_image_urls);
-    t["image_size"] = toml_edit::value(ui.image_size.name());
-    t["panels"] = toml_edit::value(ui.panels.iter().collect::<toml_edit::Array>());
-    t["list_width"] = toml_edit::value(ui.list_width as i64);
-    t["side_width"] = toml_edit::value(ui.side_width as i64);
+    macro_rules! put {
+        ($key:literal, $field:ident, $v:expr) => {
+            if old.$field != ui.$field {
+                t[$key] = toml_edit::value($v);
+            }
+        };
+    }
+    put!("minimal", minimal, ui.minimal);
+    put!("buffer_list", buffer_list, ui.buffer_list);
+    put!("side_panels", side_panels, ui.side_panels);
+    put!("stats", stats, ui.stats);
+    put!("timestamps", timestamps, ui.timestamps);
+    put!("joins_parts", joins_parts, ui.joins_parts);
+    put!("style", style, ui.style.name());
+    put!("hide_image_urls", hide_image_urls, ui.hide_image_urls);
+    put!("image_size", image_size, ui.image_size.name());
+    put!(
+        "panels",
+        panels,
+        ui.panels.iter().collect::<toml_edit::Array>()
+    );
+    put!("list_width", list_width, ui.list_width as i64);
+    put!("side_width", side_width, ui.side_width as i64);
     let mut sizes = toml_edit::InlineTable::new();
     for (k, v) in &ui.panel_sizes {
         sizes.insert(k, (*v as i64).into());
     }
-    t["panel_sizes"] = toml_edit::value(sizes);
-    if let Some(name) = &ui.app_name {
-        t["app_name"] = toml_edit::value(name);
-    }
-    if let Some(icon) = &ui.app_icon {
-        t["app_icon"] = toml_edit::value(icon);
-    }
-    if let Some(name) = &ui.theme {
+    put!("panel_sizes", panel_sizes, sizes);
+    put!("app_name", app_name, ui.app_name.as_str());
+    put!("app_icon", app_icon, ui.app_icon.as_str());
+    if old.theme != ui.theme
+        && let Some(name) = &ui.theme
+    {
         t["theme"] = toml_edit::value(name);
     }
-    t["hidden_buffers"] = toml_edit::value(ui.hidden_buffers.iter().collect::<toml_edit::Array>());
+    put!(
+        "hidden_buffers",
+        hidden_buffers,
+        ui.hidden_buffers.iter().collect::<toml_edit::Array>()
+    );
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -253,6 +274,26 @@ pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_keys_changed_by_hand() {
+        let dir = env::temp_dir().join(format!("tjattui-hand-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "[ui]\napp_name = \"mine\"\n").unwrap();
+        // The client still has the old name in memory and changes only stats.
+        let old = UiConfig::default();
+        let ui = UiConfig {
+            stats: false,
+            ..UiConfig::default()
+        };
+        save_ui(&path, &old, &ui).unwrap();
+        let back = load_ui(&path).unwrap();
+        assert_eq!(back.app_name, "mine");
+        assert!(!back.stats);
+        assert_eq!(UiConfig::default().app_name, "tjattis");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn saves_ui_and_keeps_comments() {
@@ -265,7 +306,7 @@ mod tests {
             hidden_buffers: vec!["relay.list".into()],
             ..Default::default()
         };
-        save_ui(&path, &ui).unwrap();
+        save_ui(&path, &UiConfig::default(), &ui).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.starts_with("# keep me\n"));
         let cfg: Config = toml::from_str(&text).unwrap();
@@ -278,7 +319,7 @@ mod tests {
             panel_sizes: [("links".to_string(), 12)].into(),
             ..Default::default()
         };
-        save_ui(&path, &ui).unwrap();
+        save_ui(&path, &UiConfig::default(), &ui).unwrap();
         let cfg: Config = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(cfg.ui.side_width, 40);
         assert_eq!(cfg.ui.panel_sizes.get("links"), Some(&12));

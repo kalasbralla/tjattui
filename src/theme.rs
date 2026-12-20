@@ -68,6 +68,19 @@ struct Spec {
 // rosepinetheme.com/palette, github.com/morhetz/gruvbox, nordtheme.com, draculatheme.com/spec,
 // and grafana/packages/grafana-data/src/themes/createColors.ts. sakura and bubblegum are ours.
 const SPECS: &[Spec] = &[
+    // The default: a cute neon night with hearts, hot pink and cyber cyan. Ours.
+    Spec {
+        name: "tjattis",
+        glyph: "♥",
+        c: [
+            0x160a24, 0x0f0618, 0x2a1640, 0x5c3d7a, 0xa787c4, 0xffe3f6, 0xffffff, 0xff4d6d,
+            0xffe066, 0x6dffb0, 0xff4fa3, 0x3ef0ff,
+        ],
+        nicks: &[
+            0xff4fa3, 0x3ef0ff, 0xc792ff, 0x6dffb0, 0xffe066, 0xff8fd1, 0x7ab8ff, 0xffa36b,
+            0xb3ffec, 0xff6bd5,
+        ],
+    },
     Spec {
         name: "catppuccin-macchiato",
         glyph: "✦",
@@ -128,7 +141,7 @@ const SPECS: &[Spec] = &[
             0x7ee0e0, 0xff8fa3, 0xd6b4ff, 0xffd6e8,
         ],
     },
-    // The themes of the five identities (IDENTITIES), ours.
+    // Five cyberspace themes, ours.
     Spec {
         name: "neonwire",
         glyph: "⌁",
@@ -418,14 +431,15 @@ impl Theme {
 static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-// The theme of the config comes first. pick is the name saved in [ui] theme.
+// The theme of the config comes first. pick is the name saved in [ui] theme, else tjattis.
 pub fn init(config: Option<Theme>, pick: Option<&str>) {
     let all: Vec<Theme> = config
         .into_iter()
         .chain(SPECS.iter().map(Spec::theme))
         .collect();
-    let i = pick
-        .and_then(|p| all.iter().position(|t| t.name == p))
+    let i = all
+        .iter()
+        .position(|t| t.name == pick.unwrap_or("tjattis"))
         .unwrap_or(0);
     let _ = THEMES.set(all);
     CURRENT.store(i, Ordering::Relaxed);
@@ -439,17 +453,18 @@ pub fn index() -> usize {
     CURRENT.load(Ordering::Relaxed)
 }
 
-// The five identities: a name, an icon and the theme of that name.
-pub const IDENTITIES: [(&str, &str, &str); 5] = [
-    ("NEONWIRE", "⌁", "neonwire"),
-    ("GHOSTMESH", "◈", "ghostmesh"),
-    ("DATAHAVEN", "▲", "datahaven"),
-    ("KOI//NULL", "◉", "koinull"),
-    ("SYNAPSE.7", "✶", "synapse"),
-];
-
 pub fn position(name: &str) -> Option<usize> {
     all().iter().position(|t| t.name == name)
+}
+
+// Another theme than the current one. The clock is random enough for this.
+pub fn random_other() -> usize {
+    let n = all().len();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize);
+    let i = now % n;
+    if i == index() { (i + 1) % n } else { i }
 }
 
 pub fn select(i: usize) {

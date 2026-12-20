@@ -63,10 +63,12 @@ not a service.
   talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,
   novelist), top words and the most mentioned nicks. Left and Right go to the other days. A day
   rule in the chat says the messages and people of its day.
-- `[ui] app_name` and `app_icon` set the name and the icon of the header (default `tjattui` and
-  the glyph of the theme). F8 (also in the menu and on F1) picks one of the five identities of
-  `theme::IDENTITIES`: NEONWIRE, GHOSTMESH, DATAHAVEN, KOI//NULL, SYNAPSE.7, each with its own
-  theme.
+- `[ui] app_name` and `app_icon` set the name and the icon of the header, default `tjattis`
+  and `♥` with the theme `tjattis` (neon pink and cyan with hearts). F1 has rows to edit them.
+  F8 picks a random theme. The cyberspace themes neonwire, ghostmesh, datahaven, koinull and
+  synapse are in the F6 picker.
+- The client saves only the `[ui]` keys that it changed, and it reads the file again on each
+  tick when its time changes. So an edit by hand applies at once and is never overwritten.
 - Minimal mode (F4) grew from design 2d of the Claude Design project "Tjattui UI Design Request":
   the nick right aligned once per run of the same nick, a `▎` rail in the nick color (dimmer on
   the next rows), and the time at the right edge when it changes. The full layout keeps the time
