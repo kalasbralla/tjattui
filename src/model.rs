@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::proto::{self, Item, Message};
 
-const MAX_LINES: usize = 2000;
+const MAX_LINES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -134,7 +134,7 @@ impl State {
                 }
             }
             "lines" => {
-                for item in h.items.iter().rev() {
+                for item in &h.items {
                     if let Some((ptr, line)) = parse_line(item)
                         && !is_ignored(&line, ignored)
                         && let Some(b) = self.get_mut(&ptr)

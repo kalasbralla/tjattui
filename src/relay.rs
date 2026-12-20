@@ -13,15 +13,14 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::proto::{self, Message, Obj};
 
-pub const LINES: usize = 200;
-
+// first_line(*) gives each line that WeeChat keeps in memory, oldest first. WeeChat keeps
+// weechat.history.max_buffer_lines_number lines per buffer, 4096 by default.
 pub fn sync_commands() -> Vec<String> {
     vec![
         BUFFERS.to_string(),
-        format!(
-            "(lines) hdata buffer:gui_buffers(*)/own_lines/last_line(-{LINES})/data \
-             buffer,date,displayed,prefix,message,highlight,notify_level,tags_array"
-        ),
+        "(lines) hdata buffer:gui_buffers(*)/own_lines/first_line(*)/data \
+         buffer,date,displayed,prefix,message,highlight,notify_level,tags_array"
+            .to_string(),
         "(nicklist) nicklist".to_string(),
         "sync".to_string(),
     ]
@@ -140,7 +139,7 @@ async fn session(
         .with_context(|| format!("connect to {url}"))?;
     let mut acc = Vec::new();
 
-    tx.send("(handshake) handshake password_hash_algo=plain,compression=off")
+    tx.send("(handshake) handshake password_hash_algo=plain,compression=zlib")
         .await?;
     let hs = read_message(&mut rx, &mut acc).await?;
     let algo = match hs.objects.first() {

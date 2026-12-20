@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
@@ -230,13 +231,20 @@ pub fn decode(frame: &[u8]) -> Result<Message> {
             frame.len()
         );
     }
-    let compression = r.u8()?;
-    if compression != 0 {
-        bail!("compressed message (type {compression}) not supported");
-    }
+    // https://weechat.org/files/doc/weechat/stable/weechat_relay_weechat.en.html#messages
+    let body = match r.u8()? {
+        0 => frame[5..].to_vec(),
+        1 => {
+            let mut out = Vec::new();
+            flate2::read::ZlibDecoder::new(&frame[5..]).read_to_end(&mut out)?;
+            out
+        }
+        c => bail!("compressed message (type {c}) not supported"),
+    };
+    let mut r = Reader { b: &body, pos: 0 };
     let id = r.str()?.unwrap_or_default();
     let mut objects = Vec::new();
-    while r.pos < frame.len() {
+    while r.pos < body.len() {
         let kind = r.kind()?;
         objects.push(r.obj(&kind)?);
     }
@@ -444,6 +452,24 @@ mod tests {
         b.extend(0i32.to_be_bytes());
         let m = decode(&frame(b)).unwrap();
         assert_eq!(m.hdata().unwrap().items.len(), 0);
+    }
+
+    #[test]
+    fn decodes_zlib() {
+        use std::io::Write;
+        let mut b = Vec::new();
+        s(&mut b, "lines");
+        b.extend(b"chr");
+        b.push(b'Z');
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&b).unwrap();
+        let z = z.finish().unwrap();
+        let mut f = ((z.len() + 5) as u32).to_be_bytes().to_vec();
+        f.push(1);
+        f.extend(z);
+        let m = decode(&f).unwrap();
+        assert_eq!(m.id, "lines");
+        assert_eq!(m.objects.len(), 1);
     }
 
     #[test]
