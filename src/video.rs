@@ -172,13 +172,22 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
 }
 
 // mpv plays with sound in its own window. It finds the stream of a site with yt-dlp itself.
+// Without mpv the link goes to xdg-open.
 pub fn open_mpv(url: &str) {
-    let _ = std::process::Command::new("mpv")
-        .args(["--force-window=immediate", "--really-quiet", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let quiet = |c: &mut std::process::Command| {
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    };
+    if !quiet(std::process::Command::new("mpv").args([
+        "--force-window=immediate",
+        "--really-quiet",
+        url,
+    ])) {
+        quiet(std::process::Command::new("xdg-open").arg(url));
+    }
 }
 
 #[cfg(test)]

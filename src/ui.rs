@@ -17,9 +17,9 @@ use crate::app::{
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
-use crate::preview::{Cache, Card, IMAGE_COLS, Preview, VIDEO_COLS};
+use crate::preview::{self, Cache, Card, IMAGE_COLS, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 32] = [
+pub const KEYS: [(&str, &str); 33] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
@@ -34,7 +34,8 @@ pub const KEYS: [(&str, &str); 32] = [
     ("  a-z / A-Z", "open / open in the browser"),
     ("  Enter", "open the newest link"),
     ("image", "Left/Right more, o browser, Esc close"),
-    ("video", "plays muted in the chat"),
+    ("video site", "opens in mpv, with sound"),
+    ("video file", "plays muted in the chat"),
     ("  M-v", "full screen, Space pause, m mpv"),
     ("  M-p / Esc", "pause / stop"),
     ("M-u", "links of the nick at the cursor"),
@@ -1579,6 +1580,7 @@ fn preview_rows(
                         Some((u, false)) if u == url => {
                             "▶ playing · M-p pause · M-v full · Esc stop"
                         }
+                        _ if preview::is_video_site(url) => "▶ click or C-o to open in mpv",
                         _ => "▶ click or C-o to play here · M-v full screen",
                     };
                     out.push(row(

@@ -308,7 +308,7 @@ impl App {
                 // A video without a poster still gets a 16:9 slot for the player.
                 let rows = match &thumb {
                     Some(t) => t.rows,
-                    None if card.video => preview::fit_rows(
+                    None if card.video && !preview::is_video_site(&url) => preview::fit_rows(
                         FRAME_W,
                         FRAME_H,
                         self.picker.font_size(),
@@ -633,7 +633,14 @@ impl App {
     // the browser.
     fn open_url(&mut self, url: &str, browser: bool) {
         if !browser && self.is_video(url) {
-            self.play(url);
+            // A video site opens in mpv, which gets the stream with yt-dlp. A video file plays
+            // in its slot.
+            if preview::is_video_site(url) {
+                video::open_mpv(url);
+                self.toast("opening the video in mpv");
+            } else {
+                self.play(url);
+            }
             return;
         }
         if !browser && matches!(self.previews.get(url), Some(Preview::Image(_))) {

@@ -75,8 +75,10 @@ not a service.
   resized again.
 - C-o puts hint labels on the menu button, the links and the images on the screen. A click does
   the same. An image opens a lightbox (Left and Right for the other images of the buffer) from a
-  copy of at most 1024 px, kept in the cache. A video plays in its slot, the second time full
-  screen (M-v); Space pauses with SIGSTOP, `m` opens mpv with sound, Esc stops it. The
+  copy of at most 1024 px, kept in the cache. A link of a video site (YouTube and the others of
+  `is_video_site`) keeps its thumbnail and opens in mpv, with xdg-open as the fallback. A video
+  file plays in its slot, the second time full screen (M-v); Space pauses with SIGSTOP, `m`
+  opens mpv with sound, Esc stops it. The
   menu (F10 or the `≡` button) has a letter for each item.
 - A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
 - The picker probes kitty for shared memory transmission (ratatui-image 12).
