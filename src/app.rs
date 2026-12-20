@@ -691,6 +691,10 @@ impl App {
         }
         // /send <nick> <path> offers a file to a tjattis user. It does not go to WeeChat.
         if let Some(rest) = text.trim().strip_prefix("/send ") {
+            if !transfer::ENABLED {
+                self.toast("file transfer is paused");
+                return;
+            }
             if self.history.last() != Some(&text) {
                 self.history.push(text.clone());
             }
@@ -712,6 +716,9 @@ impl App {
     // The new offers of the last lines of each buffer, also the hidden server buffers, where
     // WeeChat shows an unknown CTCP.
     fn scan_offers(&mut self) {
+        if !transfer::ENABLED {
+            return;
+        }
         let now = chrono::Local::now().timestamp();
         let mut new = Vec::new();
         for b in &self.state.buffers {

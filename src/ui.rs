@@ -20,7 +20,7 @@ use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 37] = [
+pub const KEYS: [(&str, &str); 35] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
@@ -43,8 +43,6 @@ pub const KEYS: [(&str, &str); 37] = [
     ("click nick", "the page of the nick"),
     ("  Tab / l / m", "page: tabs / links / mention"),
     ("Esc", "all links again"),
-    ("/send nick path", "send a file to a tjattis user"),
-    ("  M-y / M-n", "accept / decline a file"),
     ("F1", "settings, panels and keys"),
     ("F2", "sidebar"),
     ("F3", "channel list"),
