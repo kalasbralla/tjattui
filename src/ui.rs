@@ -1028,11 +1028,21 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.compact = app.ui.minimal || area.width < COMPACT_W || area.height < COMPACT_H;
     let compact = app.compact && app.settings.is_none();
+    let mut below_input = Rect::default();
     let (head, stats, body, footer) = if compact {
         f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
+        // Half a row of air under the header and around the input: the rows next to them get
+        // half blocks in their color.
         let head_h = u16::from(area.height >= 20);
-        let [head, body] =
-            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        let [head, air, body, below] = Layout::vertical([
+            Constraint::Length(head_h),
+            Constraint::Length(head_h),
+            Constraint::Fill(1),
+            Constraint::Length(head_h),
+        ])
+        .areas(area);
+        half(f, air, "▀", t().surface);
+        below_input = below;
         (head, Rect::default(), body, Rect::default())
     } else {
         f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
@@ -1122,11 +1132,22 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     .areas(body);
     let [chat, gap, strip, input] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(u16::from(!compact)),
+        Constraint::Length(1),
         Constraint::Length(u16::from(!app.transfers.is_empty())),
         Constraint::Length(1),
     ])
     .areas(center);
+    if compact && strip.height == 0 {
+        half(f, gap, "▄", t().overlay);
+    }
+    if below_input.height > 0 {
+        let r = Rect {
+            x: input.x,
+            width: input.width,
+            ..below_input
+        };
+        half(f, r, "▀", t().overlay);
+    }
     draw_transfers(f, app, strip);
     let _ = gap;
     if list_w > 0 {
@@ -1158,6 +1179,16 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     if head.height == 0 {
         menu_button(f, app, input.right().saturating_sub(2), input.y);
     }
+}
+
+// A row of half blocks in color c on the chat background: half a row of padding.
+fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
+    if area.height == 0 {
+        return;
+    }
+    let row = glyph.repeat(area.width as usize);
+    f.buffer_mut()
+        .set_string(area.x, area.y, row, Style::new().fg(c).bg(t().bg));
 }
 
 // A dotted grip in the middle of an edge that a drag moves.
@@ -1639,7 +1670,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let block = if app.compact {
         Block::new()
-            .padding(Padding::horizontal(1))
+            .padding(Padding::horizontal(2))
             .style(Style::new().bg(t().bg).fg(t().fg))
     } else {
         let glyph = if b.kind == "private" { "@" } else { "" };
@@ -2998,7 +3029,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     let prompt = chip(name, t().bg, prompt_color);
     let sep = Span::styled(" › ", Style::new().fg(t().accent2).bold());
     let prompt_w = prompt.width() + sep.width();
-    let avail = (area.width as usize).saturating_sub(prompt_w + 2);
+    let avail = (area.width as usize).saturating_sub(prompt_w + 4);
     let before: Vec<char> = app.input.chars().take(app.cursor).collect();
     let mut skip = 0;
     while before[skip..]
@@ -3022,11 +3053,11 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(line)
             .style(Style::new().bg(t().overlay))
-            .block(Block::new().padding(Padding::horizontal(1))),
+            .block(Block::new().padding(Padding::horizontal(2))),
         area,
     );
     let cx: usize = before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum();
-    f.set_cursor_position((area.x + 1 + prompt_w as u16 + cx as u16, area.y));
+    f.set_cursor_position((area.x + 2 + prompt_w as u16 + cx as u16, area.y));
 }
 
 fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
