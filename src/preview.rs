@@ -13,13 +13,17 @@ use crate::model::Buffer;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HTML: usize = 512 * 1024;
 const MAX_SIDE: u32 = 160;
+const MAX_VIEW: u32 = 1024;
 const MAX_READY: usize = 32;
 const PER_BUFFER: usize = 30;
 pub const IMAGE_ROWS: usize = 6;
 pub const IMAGE_COLS: u16 = 24;
 
 pub enum Fetch {
-    Image(DynamicImage),
+    Image {
+        thumb: DynamicImage,
+        full: DynamicImage,
+    },
     Card(Card),
     Other,
 }
@@ -33,13 +37,20 @@ pub struct Card {
     pub text: String,
 }
 
+pub struct Thumb {
+    pub proto: StatefulProtocol,
+    // The rows that the thumbnail fills.
+    pub rows: usize,
+    // The image for the big view, at most MAX_VIEW px.
+    pub full: DynamicImage,
+}
+
 pub enum Preview {
     Loading,
     Failed,
     Skip,
     Card(Card),
-    // The protocol and the number of rows that the image fills.
-    Image(Box<StatefulProtocol>, usize),
+    Image(Box<Thumb>),
 }
 
 #[derive(Default)]
@@ -300,16 +311,22 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
     if !complete {
         bail!("image is larger than {MAX_BYTES} bytes");
     }
-    let img = tokio::task::spawn_blocking(move || -> Result<DynamicImage> {
-        let img = image::load_from_memory(&body)?;
-        Ok(if img.width() > MAX_SIDE || img.height() > MAX_SIDE {
-            img.thumbnail(MAX_SIDE, MAX_SIDE)
-        } else {
-            img
+    tokio::task::spawn_blocking(move || -> Result<Fetch> {
+        let full = shrink(image::load_from_memory(&body)?, MAX_VIEW);
+        Ok(Fetch::Image {
+            thumb: shrink(full.clone(), MAX_SIDE),
+            full,
         })
     })
-    .await??;
-    Ok(Fetch::Image(img))
+    .await?
+}
+
+fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
+    if img.width() > max || img.height() > max {
+        img.thumbnail(max, max)
+    } else {
+        img
+    }
 }
 
 pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>) {
@@ -346,10 +363,12 @@ pub mod tests {
     }
 
     pub fn image() -> Preview {
-        Preview::Image(
-            Box::new(Picker::halfblocks().new_resize_protocol(DynamicImage::new_rgba8(1, 1))),
-            IMAGE_ROWS,
-        )
+        let img = DynamicImage::new_rgba8(1, 1);
+        Preview::Image(Box::new(Thumb {
+            proto: Picker::halfblocks().new_resize_protocol(img.clone()),
+            rows: IMAGE_ROWS,
+            full: img,
+        }))
     }
 
     #[test]

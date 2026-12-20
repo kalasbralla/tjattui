@@ -40,6 +40,15 @@ not a service.
 - Minimal mode (F4) draws design 2d of the Claude Design project "Tjattui UI Design Request": the nick
   once per run of the same nick, a `▏` rail in the nick color and the time at the right edge. The
   full layout keeps the time and prefix gutter.
+- The layout is responsive. Below 90 columns or 16 rows the client is minimal, also with
+  `minimal = false`. From 170 columns a gallery column shows the newest images and the stats, in
+  place of the stat row. A gallery thumbnail has the size of the chat thumbnail, so the protocol
+  is not resized again.
+- C-o puts hint labels on the menu button, the links and the images on the screen. A click does
+  the same. An image opens a big view from a copy of at most 1024 px, kept in the cache. The
+  menu (F10 or the `≡` button) has a letter for each item.
+- A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
+- The picker probes kitty for shared memory transmission (ratatui-image 12).
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
   On `elf` it holds `dubotnik`, the channel bot that posted link titles.
 - Mouse capture is on for wheel scroll, so text selection needs Shift.

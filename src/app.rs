@@ -4,24 +4,61 @@ use std::process::{Command, Stdio};
 
 use anyhow::Result;
 use ratatui::crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use ratatui::layout::{Position, Rect};
+use ratatui_image::FontSize;
 use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, UiConfig};
 use crate::model::{Buffer, Effect, State};
-use crate::preview::{self, Cache, Fetch, Fetched, Preview};
+use crate::preview::{self, Cache, Fetch, Fetched, Preview, Thumb};
 use crate::relay::{self, Event};
 
 pub const TOGGLES: [(&str, &str); 6] = [
-    ("minimal: chat and input only", "F4"),
+    ("minimal always, small windows are", "F4"),
     ("buffer list", "F3"),
-    ("nicks and links", "F2"),
-    ("stat row", ""),
+    ("sideboard: nicks and links", "F2"),
+    ("dashboard: stat row", "F5"),
     ("timestamps", ""),
     ("joins, parts and quits", ""),
 ];
+
+pub const MENU: [(&str, &str); 7] = [
+    ("settings and keys", "F1"),
+    ("sideboard", "F2"),
+    ("buffer list", "F3"),
+    ("minimal mode", "F4"),
+    ("dashboard", "F5"),
+    ("hints on links", "C-o"),
+    ("quit", "C-c"),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Url(String),
+    Menu,
+}
+
+const HINT_KEYS: &str = "asdfghjklqwertyuiopzxcvbnm";
+
+// One letter for each target when they fit, else two letters for each target.
+pub fn hint_label(i: usize, n: usize) -> String {
+    let k: Vec<char> = HINT_KEYS.chars().collect();
+    if n <= k.len() {
+        k[i].to_string()
+    } else {
+        format!("{}{}", k[i / k.len() % k.len()], k[i % k.len()])
+    }
+}
+
+pub struct Viewer {
+    pub url: String,
+    pub size: (u32, u32),
+    pub proto: StatefulProtocol,
+}
 
 pub enum Conn {
     Connecting,
@@ -43,6 +80,21 @@ pub struct App {
     pub quit: bool,
     pub previews: Cache,
     pub visible_urls: Vec<String>,
+    // The screen areas of the menu button, links and images, from the last draw.
+    pub hits: Vec<(Rect, Target)>,
+    // The cells where the hint labels go.
+    pub spots: Vec<(u16, u16, Target)>,
+    // The targets that get a hint label: the menu, then the URLs, the newest first.
+    pub hint_targets: Vec<Target>,
+    // The letters typed in hint mode.
+    pub hint: Option<String>,
+    pub viewer: Option<Viewer>,
+    pub menu: bool,
+    pub menu_rect: Option<Rect>,
+    pub nick_filter: Option<String>,
+    pub nick_rect: Option<Rect>,
+    // Minimal mode is on, or the window is too small for the full layout. Set by each draw.
+    pub compact: bool,
     config_path: PathBuf,
     cmd: UnboundedSender<String>,
     picker: Picker,
@@ -73,6 +125,16 @@ impl App {
             quit: false,
             previews: Cache::default(),
             visible_urls: Vec::new(),
+            hits: Vec::new(),
+            spots: Vec::new(),
+            hint_targets: Vec::new(),
+            hint: None,
+            viewer: None,
+            menu: false,
+            menu_rect: None,
+            nick_filter: None,
+            nick_rect: None,
+            compact: false,
             config_path,
             cmd,
             picker,
@@ -143,9 +205,14 @@ impl App {
 
     pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Fetch::Image(img)) => {
-                let rows = preview::image_rows(img.width(), img.height(), self.picker.font_size());
-                Preview::Image(Box::new(self.picker.new_resize_protocol(img)), rows)
+            Ok(Fetch::Image { thumb, full }) => {
+                let rows =
+                    preview::image_rows(thumb.width(), thumb.height(), self.picker.font_size());
+                Preview::Image(Box::new(Thumb {
+                    proto: self.picker.new_resize_protocol(thumb),
+                    rows,
+                    full,
+                }))
             }
             Ok(Fetch::Card(c)) => Preview::Card(c),
             Ok(Fetch::Other) => Preview::Skip,
@@ -166,6 +233,12 @@ impl App {
         }
         self.current = Some(full_name);
         self.scroll = 0;
+        self.hint = None;
+        self.nick_filter = None;
+    }
+
+    pub fn font_size(&self) -> FontSize {
+        self.picker.font_size()
     }
 
     fn select_index(&mut self, i: usize) {
@@ -348,22 +421,159 @@ impl App {
                 .find_map(|l| l.urls.last().map(|r| l.message[r.clone()].to_string()))
         });
         if let Some(url) = url {
-            let _ = Command::new("xdg-open")
-                .arg(url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            xdg_open(&url);
         }
+    }
+
+    // An image with a preview opens in the big view, each other link in the browser.
+    fn open_url(&mut self, url: &str, browser: bool) {
+        if !browser && let Some(Preview::Image(th)) = self.previews.get(url) {
+            let full = th.full.clone();
+            self.viewer = Some(Viewer {
+                url: url.to_string(),
+                size: (full.width(), full.height()),
+                proto: self.picker.new_resize_protocol(full),
+            });
+            return;
+        }
+        xdg_open(url);
+    }
+
+    fn open_target(&mut self, t: Target, browser: bool) {
+        match t {
+            Target::Url(u) => self.open_url(&u, browser),
+            Target::Menu => self.menu = true,
+        }
+    }
+
+    fn menu_action(&mut self, i: usize) {
+        self.menu = false;
+        match i {
+            0 => {
+                self.notice = None;
+                self.settings = Some(0);
+            }
+            1 => self.toggle(2),
+            2 => self.toggle(1),
+            3 => self.toggle(0),
+            4 => self.toggle(3),
+            5 => self.hint = Some(String::new()),
+            _ => self.quit = true,
+        }
+    }
+
+    fn on_menu_key(&mut self, k: KeyEvent) {
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.menu = false,
+            KeyCode::Char(c) => {
+                let n = MENU.len();
+                if let Some(i) = (0..n).position(|i| hint_label(i, n) == c.to_string()) {
+                    self.menu_action(i);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn click_nick(&mut self, row: u16) {
+        let Some(r) = self.nick_rect else { return };
+        let name = self
+            .buffer()
+            .and_then(|b| b.nicks.get((row - r.y) as usize))
+            .map(|n| n.name.clone());
+        if let Some(n) = name {
+            self.nick_filter = (self.nick_filter.as_ref() != Some(&n)).then_some(n);
+        }
+    }
+
+    // The word before the cursor selects the nick of the links panel. No word clears it.
+    fn filter_word(&mut self) {
+        let end = self.byte_at(self.cursor);
+        let start = self.input[..end].trim_end().rfind(' ').map_or(0, |i| i + 1);
+        let word = self.input[start..end].trim().trim_end_matches([':', ',']);
+        self.nick_filter = (!word.is_empty()).then(|| {
+            self.buffer()
+                .and_then(|b| b.nicks.iter().find(|n| n.name.eq_ignore_ascii_case(word)))
+                .map_or_else(|| word.to_string(), |n| n.name.clone())
+        });
     }
 
     pub fn on_mouse(&mut self, m: MouseEvent) {
         if self.settings.is_some() {
             return;
         }
+        if self.viewer.is_some() {
+            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+                self.viewer = None;
+            }
+            return;
+        }
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.hint = None;
+                let pos = Position::new(m.column, m.row);
+                if self.menu {
+                    match self.menu_rect {
+                        Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
+                        _ => self.menu = false,
+                    }
+                    return;
+                }
+                let target = self
+                    .hits
+                    .iter()
+                    .find(|(r, _)| r.contains(pos))
+                    .map(|(_, t)| t.clone());
+                if let Some(t) = target {
+                    self.open_target(t, false);
+                } else if self.nick_rect.is_some_and(|r| r.contains(pos)) {
+                    self.click_nick(m.row);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_viewer_key(&mut self, k: KeyEvent) {
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char('o') => {
+                if let Some(v) = &self.viewer {
+                    xdg_open(&v.url);
+                }
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char(' ') => {
+                self.viewer = None
+            }
+            _ => {}
+        }
+    }
+
+    fn on_hint_key(&mut self, k: KeyEvent, mut typed: String) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        self.hint = None;
+        match k.code {
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('o') if ctrl => self.open_link(),
+            KeyCode::Enter => self.open_link(),
+            KeyCode::Backspace => {
+                typed.pop();
+                self.hint = Some(typed);
+            }
+            KeyCode::Char(c) if c.is_ascii_alphabetic() && !ctrl => {
+                typed.push(c.to_ascii_lowercase());
+                let n = self.hint_targets.len();
+                let labels: Vec<String> = (0..n).map(|i| hint_label(i, n)).collect();
+                if let Some(i) = labels.iter().position(|l| *l == typed) {
+                    let t = self.hint_targets[i].clone();
+                    self.open_target(t, c.is_ascii_uppercase());
+                } else if labels.iter().any(|l| l.starts_with(&typed)) {
+                    self.hint = Some(typed);
+                }
+            }
             _ => {}
         }
     }
@@ -379,6 +589,18 @@ impl App {
             self.on_settings_key(k, cursor);
             return;
         }
+        if self.viewer.is_some() {
+            self.on_viewer_key(k);
+            return;
+        }
+        if self.menu {
+            self.on_menu_key(k);
+            return;
+        }
+        if let Some(typed) = self.hint.clone() {
+            self.on_hint_key(k, typed);
+            return;
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let page = (self.chat_height / 2).max(1);
@@ -392,7 +614,10 @@ impl App {
             KeyCode::Char(d @ '0'..='9') if alt => {
                 self.select_index((d as usize - '0' as usize + 9) % 10);
             }
-            KeyCode::Char('o') if ctrl => self.open_link(),
+            KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
+            KeyCode::F(10) => self.menu = true,
+            KeyCode::Char('u') if alt => self.filter_word(),
+            KeyCode::Esc => self.nick_filter = None,
             KeyCode::Char('h') if alt => self.hide_current(),
             KeyCode::F(1) => {
                 self.notice = None;
@@ -401,6 +626,7 @@ impl App {
             KeyCode::F(2) => self.toggle(2),
             KeyCode::F(3) => self.toggle(1),
             KeyCode::F(4) => self.toggle(0),
+            KeyCode::F(5) => self.toggle(3),
             KeyCode::PageUp => self.scroll += page,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(page),
             KeyCode::Enter => self.submit(),
@@ -438,5 +664,28 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+fn xdg_open(url: &str) {
+    let _ = Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_hints() {
+        assert_eq!(hint_label(0, 3), "a");
+        assert_eq!(hint_label(2, 3), "d");
+        assert_eq!(hint_label(25, 26), "m");
+        assert_eq!(hint_label(0, 27), "aa");
+        assert_eq!(hint_label(27, 30), "ss");
     }
 }
