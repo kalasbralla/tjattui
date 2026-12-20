@@ -89,6 +89,16 @@ pub fn panel_size(ui: &UiConfig, name: &str) -> u16 {
     })
 }
 
+// The page of a nick: its stats, messages, links and images. A narrow window shows one tab.
+pub struct Profile {
+    pub nick: String,
+    pub tab: usize,
+    // The rows that the messages are scrolled up.
+    pub scroll: usize,
+}
+
+pub const PROFILE_TABS: [&str; 3] = ["messages", "links", "images"];
+
 #[derive(Default)]
 pub struct Switcher {
     pub query: String,
@@ -167,8 +177,8 @@ pub struct App {
     pub nick_filter: Option<String>,
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
-    pub nick_card: Option<String>,
-    pub card_rect: Option<Rect>,
+    pub profile: Option<Profile>,
+    pub tab_hits: Vec<(Rect, usize)>,
     // The index of the theme before the picker opened.
     pub theme_picker: Option<usize>,
     // Minimal mode is on, or the window is too small for the full layout. Set by each draw.
@@ -228,8 +238,8 @@ impl App {
             toast: None,
             nick_filter: None,
             nick_hits: Vec::new(),
-            nick_card: None,
-            card_rect: None,
+            profile: None,
+            tab_hits: Vec::new(),
             theme_picker: None,
             compact: false,
             config_path,
@@ -294,7 +304,20 @@ impl App {
         let Some(b) = self.buffer() else {
             return;
         };
-        for url in preview::wanted(b, &self.visible_urls, &self.previews) {
+        // An open profile wants the 60 newest links of its nick too.
+        let mut want = self.visible_urls.clone();
+        if let Some(p) = &self.profile {
+            let mine = b.lines.iter().rev().filter(|l| {
+                l.nick
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&p.nick))
+            });
+            want.extend(
+                mine.flat_map(|l| l.urls.iter().map(|r| l.message[r.clone()].to_string()))
+                    .take(60),
+            );
+        }
+        for url in preview::wanted(b, &want, &self.previews) {
             self.previews.insert(url.clone(), Preview::Loading);
             preview::spawn(self.http.clone(), url, self.images.clone());
         }
@@ -308,18 +331,20 @@ impl App {
                 self.ui.image_size,
             ))),
             Ok(Fetch::Card(card, pics)) => {
-                let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, card.video));
-                // A video without a poster still gets a 16:9 slot for the player.
+                // Only a video file has a big slot under its card, for the poster and the player.
+                // Each other card shows the small copy of its image beside its text.
+                let file = card.video && !preview::is_video_site(&url);
+                let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, file));
                 let rows = match &thumb {
+                    _ if !file => 0,
                     Some(t) => t.rows,
-                    None if card.video && !preview::is_video_site(&url) => preview::fit_rows(
+                    None => preview::fit_rows(
                         FRAME_W,
                         FRAME_H,
                         self.picker.font_size(),
                         VIDEO_COLS,
                         VIDEO_ROWS,
                     ),
-                    None => 0,
                 };
                 Preview::Card(Box::new(CardView { card, thumb, rows }))
             }
@@ -755,15 +780,33 @@ impl App {
         }
     }
 
-    fn on_card_key(&mut self, k: KeyEvent) {
-        let Some(nick) = self.nick_card.clone() else {
+    pub fn open_profile(&mut self, nick: String) {
+        self.profile = Some(Profile {
+            nick,
+            tab: 0,
+            scroll: 0,
+        });
+    }
+
+    fn on_profile_key(&mut self, k: KeyEvent) {
+        let Some(p) = self.profile.as_mut() else {
             return;
         };
+        let nick = p.nick.clone();
+        let n = PROFILE_TABS.len();
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
-            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
+            KeyCode::Tab | KeyCode::Right => p.tab = (p.tab + 1) % n,
+            KeyCode::BackTab | KeyCode::Left => p.tab = (p.tab + n - 1) % n,
+            KeyCode::Up => p.scroll += 1,
+            KeyCode::Down => p.scroll = p.scroll.saturating_sub(1),
+            KeyCode::PageUp => p.scroll += 10,
+            KeyCode::PageDown => p.scroll = p.scroll.saturating_sub(10),
             KeyCode::Char('l') => {
                 self.nick_filter = Some(nick);
-                self.nick_card = None;
+                self.profile = None;
             }
             KeyCode::Char('m') => {
                 let text = if self.input.is_empty() {
@@ -774,9 +817,9 @@ impl App {
                 let at = self.byte_at(self.cursor);
                 self.input.insert_str(at, &text);
                 self.cursor += text.chars().count();
-                self.nick_card = None;
+                self.profile = None;
             }
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => self.nick_card = None,
+            KeyCode::Esc | KeyCode::Char('q') => self.profile = None,
             _ => {}
         }
     }
@@ -916,7 +959,6 @@ impl App {
             && !self.menu
             && self.switcher.is_none()
             && self.theme_picker.is_none()
-            && self.nick_card.is_none()
         {
             if let Some(name) = find(&self.closers, pos) {
                 self.close_panel(&name);
@@ -926,6 +968,21 @@ impl App {
                 self.drag = Some(d);
                 return;
             }
+        }
+        if let Some(p) = self.profile.as_mut() {
+            match m.kind {
+                MouseEventKind::ScrollUp => p.scroll += 3,
+                MouseEventKind::ScrollDown => p.scroll = p.scroll.saturating_sub(3),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(tab) = find(&self.tab_hits, pos) {
+                        p.tab = tab;
+                    } else if let Some(t) = find(&self.hits, pos) {
+                        self.open_target(t, false);
+                    }
+                }
+                _ => {}
+            }
+            return;
         }
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
@@ -955,12 +1012,6 @@ impl App {
                     }
                     return;
                 }
-                if self.nick_card.is_some() {
-                    if !self.card_rect.is_some_and(|r| r.contains(pos)) {
-                        self.nick_card = None;
-                    }
-                    return;
-                }
                 if self.menu {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
@@ -986,7 +1037,7 @@ impl App {
                 if let Some(t) = target {
                     self.open_target(t, false);
                 } else if let Some(n) = nick {
-                    self.nick_card = Some(n);
+                    self.open_profile(n);
                 } else if let Some(name) = buffer {
                     self.select(name);
                 } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
@@ -998,6 +1049,10 @@ impl App {
     }
 
     fn close_panel(&mut self, name: &str) {
+        if name == "profile" {
+            self.profile = None;
+            return;
+        }
         if name == "list" {
             self.ui.buffer_list = false;
         } else {
@@ -1123,8 +1178,8 @@ impl App {
             self.on_picker_key(k, original);
             return;
         }
-        if self.nick_card.is_some() {
-            self.on_card_key(k);
+        if self.profile.is_some() && self.hint.is_none() {
+            self.on_profile_key(k);
             return;
         }
         if self.menu {

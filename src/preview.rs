@@ -66,9 +66,36 @@ pub struct Thumb {
     pub cols: u16,
     // The image for the big view, at most MAX_VIEW px.
     pub full: DynamicImage,
-    // A small copy for the images grid when the chat shows a bigger size, so that neither
-    // protocol is resized at each draw. The protocol and its rows.
-    pub mini: Option<(StatefulProtocol, usize)>,
+    // A small copy, sized to its own cells, for the images grid, the link cards and the
+    // profile. It has its own protocol, so neither copy is resized at each draw.
+    pub mini: Option<Mini>,
+}
+
+pub struct Mini {
+    pub proto: StatefulProtocol,
+    pub rows: usize,
+    pub cols: u16,
+}
+
+// The box of the small copy of an image, and of the thumbnail of a card.
+pub const GRID_BOX: (u16, usize) = (24, 6);
+pub const CARD_BOX: (u16, usize) = (14, 3);
+
+// The image fits into cols x rows cells. Mini keeps the cells that it fills, so the images can
+// sit side by side with no space.
+pub fn mini(picker: &Picker, img: &DynamicImage, (cols, rows): (u16, usize)) -> Mini {
+    let f = picker.font_size();
+    let (fw, fh) = (f.width.max(1) as f64, f.height.max(1) as f64);
+    let (w, h) = (img.width().max(1) as f64, img.height().max(1) as f64);
+    let s = (cols as f64 * fw / w).min(rows as f64 * fh / h).min(1.0);
+    let c = ((w * s / fw).ceil() as u16).clamp(1, cols);
+    let r = ((h * s / fh).ceil() as usize).clamp(1, rows);
+    let side = (cols as f64 * fw).max(rows as f64 * fh).ceil() as u32;
+    Mini {
+        proto: picker.new_resize_protocol(shrink(img.clone(), side.max(1))),
+        rows: r,
+        cols: c,
+    }
 }
 
 pub struct CardView {
@@ -127,12 +154,13 @@ pub fn make_thumb(picker: &Picker, p: Pics, video: bool) -> Thumb {
         cols,
         max,
     );
+    let small = mini(picker, &p.full, CARD_BOX);
     Thumb {
         proto: picker.new_resize_protocol(p.thumb),
         rows,
         cols,
         full: p.full,
-        mini: None,
+        mini: Some(small),
     }
 }
 
@@ -141,17 +169,13 @@ pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thum
     let font = picker.font_size();
     let img = shrink(full.clone(), size.side());
     let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
-    let mini = (size != ImageSize::Small).then(|| {
-        let m = shrink(full.clone(), MAX_SIDE);
-        let r = fit_rows(m.width(), m.height(), font, IMAGE_COLS, IMAGE_ROWS);
-        (picker.new_resize_protocol(m), r)
-    });
+    let small = mini(picker, &full, GRID_BOX);
     Thumb {
         proto: picker.new_resize_protocol(img),
         rows,
         cols: size.cols(),
         full,
-        mini,
+        mini: Some(small),
     }
 }
 

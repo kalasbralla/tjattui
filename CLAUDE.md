@@ -67,8 +67,14 @@ not a service.
   text colors from `dim`, `soft`, `line` and the tints, which `finish()` mixes from `fg`, `bg` and
   the accents, so dark `subtle` and `muted` tokens stay readable. A theme without `nicks` gives
   each nick a hue from its hash.
-- A click on a nick, in the chat or the nick list, opens a card with the stats of the nick.
-  `l` shows the links of the nick, `m` puts the nick in the input.
+- A click on a nick, in the chat or the nick list, opens the page of the nick in place of the
+  chat, as the profile of tjatt: stats and activity at the top, then its messages, links and
+  images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
+  puts the nick in the input, Esc goes back.
+- Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
+  24 x 6 for the images grid, 14 x 3 for cards. Cards in the chat and in the links panel show it
+  at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
+  card.
 - Check the look without a window: run the client in tmux, `capture-pane -e`, then charm-freeze
   to SVG with `-b` set to the theme bg, and `rsvg-convert` to PNG. freeze drops the color of
   bold text that follows a color code, so faint bold text in the PNG is not a bug.
