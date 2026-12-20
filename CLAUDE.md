@@ -119,7 +119,9 @@ not a service.
 - The picker probes kitty for shared memory transmission (ratatui-image 12).
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
   On `elf` it holds `dubotnik`, the channel bot that posted link titles.
-- Mouse capture is on for wheel scroll, so text selection needs Shift.
+- Mouse capture is on for clicks and the wheel. A drag in the chat, on no link, image or nick,
+  selects text like a terminal and copies it with OSC 52 when the button goes up (the client
+  keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package.
 

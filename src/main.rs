@@ -55,7 +55,8 @@ async fn main() -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let result: Result<()> = async {
         loop {
-            terminal.draw(|f| ui::draw(f, &mut app))?;
+            let frame = terminal.draw(|f| ui::draw(f, &mut app))?;
+            app.screen = frame.buffer.clone();
             app.request_previews();
             tokio::select! {
                 Some(Ok(ev)) = events.next() => {

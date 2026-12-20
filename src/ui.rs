@@ -20,7 +20,7 @@ use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 36] = [
+pub const KEYS: [(&str, &str); 37] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
@@ -29,6 +29,7 @@ pub const KEYS: [(&str, &str); 36] = [
     ("M-a", "next buffer with activity"),
     ("M-h", "hide the buffer"),
     ("click", "a buffer, link, image, video or nick"),
+    ("drag", "select text in the chat, it is copied"),
     ("PgUp / PgDn", "scroll, also the wheel"),
     ("Up / Down", "your earlier messages"),
     ("Tab", "complete a nick"),
@@ -137,6 +138,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             app.hint_targets.push(t);
         }
     }
+    draw_selection(f, app);
     draw_hints(f, app);
     draw_menu(f, app);
     draw_picker(f, app);
@@ -1296,6 +1298,27 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     }
 }
 
+// The cells of a drag selection, in reverse colors.
+fn draw_selection(f: &mut Frame, app: &App) {
+    let Some((a, b)) = app.selection else { return };
+    let (a, b) = if (a.y, a.x) <= (b.y, b.x) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let area = app.chat_rect;
+    let style = Style::new().fg(t().bg).bg(t().accent2);
+    for y in a.y..=b.y {
+        let x0 = if y == a.y { a.x } else { area.x };
+        let x1 = if y == b.y { b.x + 1 } else { area.right() };
+        for x in x0..x1 {
+            if let Some(c) = f.buffer_mut().cell_mut((x, y)) {
+                c.set_style(style);
+            }
+        }
+    }
+}
+
 // A row of block glyphs in color c on the chat background: a thin padding.
 fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
     if area.height == 0 {
@@ -1892,6 +1915,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     }
     app.scroll = chat.scroll;
     app.chat_height = inner.height as usize;
+    app.chat_rect = inner;
     app.visible_urls = chat.urls;
 }
 

@@ -208,6 +208,11 @@ pub struct App {
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
     pub profile: Option<Profile>,
+    // The last drawn screen, the inner area of the chat, and the start and end of a text
+    // selection that a drag makes there.
+    pub screen: ratatui::buffer::Buffer,
+    pub chat_rect: Rect,
+    pub selection: Option<(Position, Position)>,
     pub search: Option<Search>,
     // The line that the next draw puts in the middle, and the one that it lights up.
     pub jump: Option<(i64, String)>,
@@ -292,6 +297,9 @@ impl App {
             nick_filter: None,
             nick_hits: Vec::new(),
             profile: None,
+            screen: Default::default(),
+            chat_rect: Rect::default(),
+            selection: None,
             search: None,
             jump: None,
             flash: None,
@@ -1341,6 +1349,8 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(d) = self.drag.clone() {
                     self.drag_to(&d, pos);
+                } else if let Some((a, _)) = self.selection {
+                    self.selection = Some((a, clamp_to(self.chat_rect, pos)));
                 }
                 return;
             }
@@ -1350,6 +1360,14 @@ impl App {
                         self.drop_panel(&name, pos);
                     }
                     self.save();
+                } else if let Some((a, b)) = self.selection.take()
+                    && a != b
+                {
+                    let text = selected_text(&self.screen, self.chat_rect, a, b);
+                    if !text.trim().is_empty() {
+                        copy_osc52(&text);
+                        self.toast(format!("copied {} characters", text.chars().count()));
+                    }
                 }
                 return;
             }
@@ -1457,6 +1475,8 @@ impl App {
                     self.select(name);
                 } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
                     self.scroll = 0;
+                } else if self.chat_rect.contains(pos) {
+                    self.selection = Some((pos, pos));
                 }
             }
             _ => {}
@@ -1726,6 +1746,67 @@ impl App {
     }
 }
 
+fn clamp_to(r: Rect, p: Position) -> Position {
+    Position::new(
+        p.x.clamp(r.x, r.right().saturating_sub(1)),
+        p.y.clamp(r.y, r.bottom().saturating_sub(1)),
+    )
+}
+
+// The cells from a to b in reading order, inside area, as a terminal selects: the first row from
+// a, the full rows between, the last row up to b. The ends of the rows lose their spaces.
+pub fn selected_text(
+    screen: &ratatui::buffer::Buffer,
+    area: Rect,
+    a: Position,
+    b: Position,
+) -> String {
+    let (a, b) = if (a.y, a.x) <= (b.y, b.x) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut rows = Vec::new();
+    for y in a.y..=b.y {
+        let x0 = if y == a.y { a.x } else { area.x };
+        let x1 = if y == b.y { b.x + 1 } else { area.right() };
+        let mut row = String::new();
+        for x in x0..x1 {
+            if let Some(c) = screen.cell(Position::new(x, y)) {
+                row.push_str(c.symbol());
+            }
+        }
+        rows.push(row.trim_end().to_string());
+    }
+    rows.join("\n")
+}
+
+// OSC 52 puts the text on the clipboard of the terminal: foot, kitty and tmux know it.
+fn copy_osc52(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -1759,6 +1840,28 @@ mod tests {
         assert!(fuzzy("srm", "#styrelserummet").is_some());
         assert!(fuzzy("xyz", "#styrelserummet").is_none());
         assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
+    }
+
+    #[test]
+    fn encodes_base64() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64("hej ♥".as_bytes()), "aGVqIOKZpQ==");
+    }
+
+    #[test]
+    fn selects_like_a_terminal() {
+        let area = Rect::new(0, 0, 6, 3);
+        let mut b = ratatui::buffer::Buffer::empty(area);
+        b.set_string(0, 0, "abc", ratatui::style::Style::new());
+        b.set_string(0, 1, "defgh", ratatui::style::Style::new());
+        b.set_string(0, 2, "ij", ratatui::style::Style::new());
+        let t = selected_text(&b, area, Position::new(1, 0), Position::new(0, 2));
+        assert_eq!(t, "bc\ndefgh\ni");
+        let back = selected_text(&b, area, Position::new(0, 2), Position::new(1, 0));
+        assert_eq!(back, t);
     }
 
     #[test]
