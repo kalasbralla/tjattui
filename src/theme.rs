@@ -128,6 +128,63 @@ const SPECS: &[Spec] = &[
             0x7ee0e0, 0xff8fa3, 0xd6b4ff, 0xffd6e8,
         ],
     },
+    // The themes of the five identities (IDENTITIES), ours.
+    Spec {
+        name: "neonwire",
+        glyph: "⌁",
+        c: [
+            0x0d0b1a, 0x08061a, 0x1c1836, 0x4b4670, 0x8a84b8, 0xe6e1ff, 0xffffff, 0xff3c6e,
+            0xffd23c, 0x3cffb4, 0x00e5ff, 0xff2bd6,
+        ],
+        nicks: &[
+            0x00e5ff, 0xff2bd6, 0x3cffb4, 0xffd23c, 0x9d7bff, 0xff6b3c, 0x5cffef, 0xff7ad9,
+            0xb8ff3c, 0x7aa8ff,
+        ],
+    },
+    Spec {
+        name: "ghostmesh",
+        glyph: "◈",
+        c: [
+            0x050c07, 0x020603, 0x0f2116, 0x2f5a3d, 0x5f9a70, 0xa8f5bd, 0xe0ffe8, 0xff5f56,
+            0xe8d44d, 0x4dff88, 0x39ff7a, 0x9dffb8,
+        ],
+        nicks: &[
+            0x39ff7a, 0x9dffb8, 0x4de8ff, 0xe8d44d, 0x7affd4, 0xc4ff4d, 0x4dffc3, 0xb8f5a8,
+        ],
+    },
+    Spec {
+        name: "datahaven",
+        glyph: "▲",
+        c: [
+            0x1a1030, 0x140c26, 0x2a1d48, 0x5a4a80, 0x9b8cc4, 0xf0e6ff, 0xffffff, 0xff6b9d,
+            0xffcc66, 0x7dffcf, 0xff71ce, 0x01cdfe,
+        ],
+        nicks: &[
+            0xff71ce, 0x01cdfe, 0x05ffa1, 0xb967ff, 0xfffb96, 0xff9e7a, 0x7ae0ff, 0xd9a6ff,
+        ],
+    },
+    Spec {
+        name: "koinull",
+        glyph: "◉",
+        c: [
+            0x120c02, 0x0b0701, 0x2a1c06, 0x5c4417, 0xa07a35, 0xffcc66, 0xffe9b3, 0xff5a36,
+            0xffb000, 0xc8e65a, 0xffb000, 0xff7a1a,
+        ],
+        nicks: &[
+            0xffb000, 0xff7a1a, 0xffd480, 0xe6a23c, 0xc8e65a, 0xff9a5c, 0xffe066,
+        ],
+    },
+    Spec {
+        name: "synapse",
+        glyph: "✶",
+        c: [
+            0x0a1220, 0x060c16, 0x16243a, 0x3b5170, 0x7d93b5, 0xd6e4ff, 0xffffff, 0xff5c7a,
+            0xffd166, 0x5ef2c6, 0x5cc8ff, 0xa78bfa,
+        ],
+        nicks: &[
+            0x5cc8ff, 0xa78bfa, 0x5ef2c6, 0xffd166, 0xff8fab, 0x8fb8ff, 0x7ee8ff, 0xc9b6ff,
+        ],
+    },
     Spec {
         name: "tokyo-night",
         glyph: "◆",
@@ -380,6 +437,19 @@ pub fn all() -> &'static [Theme] {
 
 pub fn index() -> usize {
     CURRENT.load(Ordering::Relaxed)
+}
+
+// The five identities: a name, an icon and the theme of that name.
+pub const IDENTITIES: [(&str, &str, &str); 5] = [
+    ("NEONWIRE", "⌁", "neonwire"),
+    ("GHOSTMESH", "◈", "ghostmesh"),
+    ("DATAHAVEN", "▲", "datahaven"),
+    ("KOI//NULL", "◉", "koinull"),
+    ("SYNAPSE.7", "✶", "synapse"),
+];
+
+pub fn position(name: &str) -> Option<usize> {
+    all().iter().position(|t| t.name == name)
 }
 
 pub fn select(i: usize) {

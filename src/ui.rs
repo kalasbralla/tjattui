@@ -13,14 +13,14 @@ use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Conn, Drag, IMAGE_ROW, MENU, PANEL_ROW, PROFILE_TABS, TOGGLES, Target, hint_label,
+    App, Conn, Drag, IDENTITY_ROW, MENU, PANEL_ROW, PROFILE_TABS, TOGGLES, Target, hint_label,
     panel_size,
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 33] = [
+pub const KEYS: [(&str, &str); 34] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
@@ -49,6 +49,7 @@ pub const KEYS: [(&str, &str); 33] = [
     ("F4", "minimal mode"),
     ("F5", "dashboard: stat row"),
     ("F6", "themes, with a live preview"),
+    ("F8", "a random identity: name, icon, theme"),
     ("F10, click ≡", "open the menu"),
     ("C-c, /quit", "quit"),
     ("", ""),
@@ -952,10 +953,11 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    let (name, icon) = app.identity();
     let mut left = vec![Span::raw("   ")];
-    left.extend(gradient("tjattui", t().accent, t().accent2));
+    left.extend(gradient(&name, t().accent, t().accent2));
     left.push(Span::styled(
-        format!(" {} ", t().glyph),
+        format!(" {icon} "),
         Style::new().fg(t().accent2),
     ));
     if let Some(b) = app.buffer() {
@@ -2499,6 +2501,20 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!(" {:<30}", "image size"), Style::new().fg(t().fg)),
         Span::styled("Enter: small, medium, large", Style::new().fg(t().dim)),
     ])));
+    let (name, icon) = app.identity();
+    items.push(ListItem::new(Line::from(vec![
+        Span::raw(" "),
+        chip(format!("{icon} {name}"), t().bg, t().accent),
+        Span::styled(
+            format!(
+                " {:<width$}",
+                "identity",
+                width = 30usize.saturating_sub(name.width() + 2)
+            ),
+            Style::new().fg(t().fg),
+        ),
+        Span::styled("Enter or F8: random", Style::new().fg(t().dim)),
+    ])));
     items.push(ListItem::new(""));
     items.push(section("sidebar panels"));
     for p in PANELS {
@@ -2524,7 +2540,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
     }
     let cursor = app.settings.unwrap_or(0);
     // The list has section rows and empty rows that the cursor skips.
-    let selected = if cursor <= IMAGE_ROW {
+    let selected = if cursor <= IDENTITY_ROW {
         cursor + 1
     } else if cursor < PANEL_ROW + PANELS.len() {
         cursor + 3
@@ -2700,7 +2716,15 @@ mod tests {
         assert!(text(&rows[11]).trim_end().ends_with("▎ A page"));
         assert!(text(&rows[12]).trim_end().ends_with("▎ About it"));
         assert!(text(&rows[13]).contains("http://h/i.png"));
-        let slot = |row| (row, "http://h/i.png".to_string(), 6, crate::preview::IMAGE_COLS, false);
+        let slot = |row| {
+            (
+                row,
+                "http://h/i.png".to_string(),
+                6,
+                crate::preview::IMAGE_COLS,
+                false,
+            )
+        };
         assert_eq!(chat.slots, vec![slot(14)]);
         assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
         let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, None);

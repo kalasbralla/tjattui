@@ -98,6 +98,9 @@ pub struct UiConfig {
     // The height of each sidebar panel, as a share of the sidebar.
     pub panel_sizes: std::collections::BTreeMap<String, u16>,
     pub theme: Option<String>,
+    // The name and the icon in the header. Unset: tjattui and the glyph of the theme.
+    pub app_name: Option<String>,
+    pub app_icon: Option<String>,
     pub hidden_buffers: Vec<String>,
     pub ignored_nicks: Vec<String>,
 }
@@ -119,6 +122,8 @@ impl Default for UiConfig {
             side_width: 0,
             panel_sizes: Default::default(),
             theme: None,
+            app_name: None,
+            app_icon: None,
             hidden_buffers: Vec::new(),
             ignored_nicks: Vec::new(),
         }
@@ -229,6 +234,12 @@ pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
         sizes.insert(k, (*v as i64).into());
     }
     t["panel_sizes"] = toml_edit::value(sizes);
+    if let Some(name) = &ui.app_name {
+        t["app_name"] = toml_edit::value(name);
+    }
+    if let Some(icon) = &ui.app_icon {
+        t["app_icon"] = toml_edit::value(icon);
+    }
     if let Some(name) = &ui.theme {
         t["theme"] = toml_edit::value(name);
     }

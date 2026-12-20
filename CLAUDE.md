@@ -56,6 +56,10 @@ not a service.
   hides it, a title that a drag moves onto another panel, and a grip under it for its height.
   The grips between the columns set `list_width` and `side_width`. A drag saves on release.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
+- `[ui] app_name` and `app_icon` set the name and the icon of the header (default `tjattui` and
+  the glyph of the theme). F8 (also in the menu and on F1) picks one of the five identities of
+  `theme::IDENTITIES`: NEONWIRE, GHOSTMESH, DATAHAVEN, KOI//NULL, SYNAPSE.7, each with its own
+  theme.
 - Minimal mode (F4) grew from design 2d of the Claude Design project "Tjattui UI Design Request":
   the nick right aligned once per run of the same nick, a `▎` rail in the nick color (dimmer on
   the next rows), and the time at the right edge when it changes. The full layout keeps the time

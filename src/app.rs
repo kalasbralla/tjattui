@@ -29,7 +29,7 @@ pub const TOGGLES: [(&str, &str); 7] = [
     ("hide the links of images", ""),
 ];
 
-pub const MENU: [(&str, &str); 8] = [
+pub const MENU: [(&str, &str); 9] = [
     ("settings and keys", "F1"),
     ("sidebar", "F2"),
     ("channel list", "F3"),
@@ -37,6 +37,7 @@ pub const MENU: [(&str, &str); 8] = [
     ("dashboard", "F5"),
     ("hints on links", "C-o"),
     ("theme", "F6"),
+    ("random identity", "F8"),
     ("quit", "C-c"),
 ];
 
@@ -108,7 +109,8 @@ pub struct Switcher {
 // The rows of the settings page after the toggles: the message style, then one row per panel.
 pub const STYLE_ROW: usize = TOGGLES.len();
 pub const IMAGE_ROW: usize = STYLE_ROW + 1;
-pub const PANEL_ROW: usize = IMAGE_ROW + 1;
+pub const IDENTITY_ROW: usize = IMAGE_ROW + 1;
+pub const PANEL_ROW: usize = IDENTITY_ROW + 1;
 
 // A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
 pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
@@ -500,6 +502,44 @@ impl App {
         self.save();
     }
 
+    // The name and the icon of the header.
+    pub fn identity(&self) -> (String, String) {
+        (
+            self.ui
+                .app_name
+                .clone()
+                .unwrap_or_else(|| "tjattui".to_string()),
+            self.ui
+                .app_icon
+                .clone()
+                .unwrap_or_else(|| theme::get().glyph.to_string()),
+        )
+    }
+
+    // Another of the five identities, with its theme. The clock is random enough for this.
+    fn randomize(&mut self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        let n = theme::IDENTITIES.len();
+        let cur = theme::IDENTITIES
+            .iter()
+            .position(|(name, _, _)| self.ui.app_name.as_deref() == Some(*name));
+        let mut i = now % n;
+        if Some(i) == cur {
+            i = (i + 1) % n;
+        }
+        let (name, icon, th) = theme::IDENTITIES[i];
+        self.ui.app_name = Some(name.to_string());
+        self.ui.app_icon = Some(icon.to_string());
+        if let Some(t) = theme::position(th) {
+            theme::select(t);
+            self.ui.theme = Some(th.to_string());
+        }
+        self.toast(format!("you are {name} {icon} now"));
+        self.save();
+    }
+
     // The thumbnails are made again from the copy for the big view.
     fn cycle_image_size(&mut self) {
         let i = self.ui.image_size as usize;
@@ -522,6 +562,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char(' ') if cursor < TOGGLES.len() => self.toggle(cursor),
             KeyCode::Enter | KeyCode::Char(' ') if cursor == STYLE_ROW => self.cycle_style(),
             KeyCode::Enter | KeyCode::Char(' ') if cursor == IMAGE_ROW => self.cycle_image_size(),
+            KeyCode::Enter | KeyCode::Char(' ') if cursor == IDENTITY_ROW => self.randomize(),
             KeyCode::Enter | KeyCode::Char(' ') if cursor < PANEL_ROW + PANELS.len() => {
                 self.toggle_panel(PANELS[cursor - PANEL_ROW])
             }
@@ -762,6 +803,7 @@ impl App {
             4 => self.toggle(3),
             5 => self.hint = Some(String::new()),
             6 => self.theme_picker = Some(theme::index()),
+            7 => self.randomize(),
             _ => self.quit = true,
         }
     }
@@ -1209,6 +1251,7 @@ impl App {
             KeyCode::Up if !alt => self.recall(true),
             KeyCode::Down if !alt => self.recall(false),
             KeyCode::F(6) => self.theme_picker = Some(theme::index()),
+            KeyCode::F(8) => self.randomize(),
             KeyCode::Char('u') if alt => self.filter_word(),
             KeyCode::Esc if self.player.is_some() => self.stop_video(),
             KeyCode::Esc => self.nick_filter = None,
