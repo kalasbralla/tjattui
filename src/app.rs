@@ -86,7 +86,7 @@ pub enum Drag {
 pub fn panel_size(ui: &UiConfig, name: &str) -> u16 {
     ui.panel_sizes.get(name).copied().unwrap_or(match name {
         "stats" => 9,
-        "nicks" => 20,
+        "nicks" | "mentions" => 20,
         _ => 30,
     })
 }
@@ -181,6 +181,9 @@ pub struct App {
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
     pub profile: Option<Profile>,
+    // The time of the last line read in each buffer, and the one of the open buffer.
+    read_marks: std::collections::HashMap<String, i64>,
+    pub marker: Option<i64>,
     // The daily stats page: how many days back from the newest day.
     pub daily: Option<usize>,
     pub tab_hits: Vec<(Rect, usize)>,
@@ -244,6 +247,8 @@ impl App {
             nick_filter: None,
             nick_hits: Vec::new(),
             profile: None,
+            read_marks: Default::default(),
+            marker: None,
             daily: None,
             tab_hits: Vec::new(),
             theme_picker: None,
@@ -361,6 +366,21 @@ impl App {
     }
 
     fn select(&mut self, full_name: String) {
+        // The buffer that we leave is read up to its last line. The marker of the new one is
+        // where we left it, if lines came after that.
+        if let Some(b) = self.buffer()
+            && let Some(last) = b.lines.last()
+        {
+            let (name, time) = (b.full_name.clone(), last.time);
+            self.read_marks.insert(name, time);
+        }
+        self.marker = self.read_marks.get(&full_name).copied().filter(|m| {
+            self.state
+                .buffers
+                .iter()
+                .find(|b| b.full_name == full_name)
+                .is_some_and(|b| b.lines.last().is_some_and(|l| l.time > *m))
+        });
         if let Some(b) = self
             .state
             .buffers

@@ -1210,6 +1210,7 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         match p.as_str() {
             "images" => draw_gallery(f, app, *a),
             "links" => draw_links(f, app, *a),
+            "mentions" => draw_mentions(f, app, *a),
             "nicks" => {
                 if let Some(b) = app.buffer() {
                     let rows = draw_nicks(f, b, app.nick_filter.as_deref(), *a);
@@ -1663,6 +1664,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         &app.ui,
         &app.previews,
         playing.as_ref().map(|(u, p)| (u.as_str(), *p)),
+        app.marker,
     );
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
     let x = (lead_w(&app.ui) + 2) as u16;
@@ -1785,7 +1787,9 @@ fn lead_w(ui: &UiConfig) -> usize {
     }
 }
 
-// playing is the URL of the video that plays in its slot, and true when it is paused.
+// playing is the URL of the video that plays in its slot, and true when it is paused. marker is
+// the time of the last line that was read: a "new messages" rule goes above the lines after it.
+#[allow(clippy::too_many_arguments)]
 pub fn chat_rows(
     b: &Buffer,
     width: usize,
@@ -1794,6 +1798,7 @@ pub fn chat_rows(
     ui: &UiConfig,
     previews: &Cache,
     playing: Option<(&str, bool)>,
+    marker: Option<i64>,
 ) -> Chat {
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
@@ -1817,9 +1822,41 @@ pub fn chat_rows(
         0
     };
     let w = width.saturating_sub(lead_n + time_cols);
-    while let Some(l) = iter.next() {
+    // Lines that a run of events gave back, because the run was too short to fold.
+    let mut pending: std::collections::VecDeque<&model::Line> = Default::default();
+    while let Some(l) = pending.pop_front().or_else(|| iter.next()) {
         let start = rows.len();
-        let older = iter.peek().copied();
+        if l.kind == Kind::Event && pending.is_empty() {
+            let mut run = vec![l];
+            while let Some(o) = iter.peek()
+                && o.kind == Kind::Event
+                && day(o.time) == day(l.time)
+            {
+                run.push(iter.next().unwrap());
+            }
+            if run.len() >= 3 {
+                rows.push(fold_row(&run, &lead));
+                let older = iter.peek().copied();
+                spans.push((start, rows.len(), l));
+                if let Some(m) = marker
+                    && l.time > m
+                    && older.is_none_or(|o| o.time <= m)
+                {
+                    rows.push(new_rule(width));
+                }
+                if let Some(o) = older
+                    && day(o.time) != day(l.time)
+                {
+                    rows.push(day_rule(b, l.time, width));
+                }
+                if rows.len() >= height + scroll {
+                    break;
+                }
+                continue;
+            }
+            pending.extend(run.into_iter().skip(1));
+        }
+        let older = pending.front().copied().or_else(|| iter.peek().copied());
         let shown = if ui.hide_image_urls {
             without_images(l, previews)
         } else {
@@ -1835,6 +1872,12 @@ pub fn chat_rows(
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
         spans.push((start, rows.len(), l));
+        if let Some(m) = marker
+            && l.time > m
+            && older.is_none_or(|o| o.time <= m)
+        {
+            rows.push(new_rule(width));
+        }
         if let Some(o) = older
             && day(o.time) != day(l.time)
         {
@@ -1878,6 +1921,57 @@ pub fn chat_rows(
         links,
         nicks,
     }
+}
+
+// A run of joins, parts and other events in one dim row, as the folded lines of tjatt.
+fn fold_row(run: &[&model::Line], lead: &dyn Fn() -> Vec<Span<'static>>) -> Row {
+    let (mut joined, mut left, mut other) = (0, 0, 0);
+    let mut names: Vec<&str> = Vec::new();
+    // The run is newest first. The names go in the order of time.
+    for l in run.iter().rev() {
+        match l.prefix.trim() {
+            "-->" => joined += 1,
+            "<--" => left += 1,
+            _ => other += 1,
+        }
+        if let Some(n) = l.message.split_whitespace().next()
+            && !names.contains(&n)
+        {
+            names.push(n);
+        }
+    }
+    let mut parts = Vec::new();
+    if joined > 0 {
+        parts.push(format!("{joined} joined"));
+    }
+    if left > 0 {
+        parts.push(format!("{left} left"));
+    }
+    if other > 0 {
+        parts.push(format!("{other} more"));
+    }
+    let mut who = names.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+    if names.len() > 4 {
+        who.push_str(&format!(" +{}", names.len() - 4));
+    }
+    let mut spans = lead();
+    spans.push(Span::styled("⇄ ", Style::new().fg(t().accent2)));
+    spans.push(Span::styled(
+        format!("{}: {who}", parts.join(", ")),
+        Style::new().fg(t().dim).italic(),
+    ));
+    Row::new(Line::from(spans))
+}
+
+// The rule above the first line that came after the last visit, as in Slack.
+fn new_rule(width: usize) -> Row {
+    let label = " new messages ";
+    let left = width.saturating_sub(label.width() + 2);
+    Row::new(Line::from(vec![
+        Span::styled("─".repeat(left), Style::new().fg(t().error)),
+        Span::styled(label, Style::new().fg(t().error).bold()),
+        Span::styled("──", Style::new().fg(t().error)),
+    ]))
 }
 
 // The line without the links that have an image preview, or None when it has none.
@@ -2543,6 +2637,60 @@ fn draw_nicks(f: &mut Frame, b: &Buffer, filter: Option<&str>, area: Rect) -> Ve
     hits
 }
 
+// Each line that mentions you, from each buffer, newest first, as the mentions view of tjatt.
+// A click opens its buffer.
+fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
+    let mut all: Vec<(i64, String, String, String, String)> = Vec::new();
+    for b in app.shown() {
+        for l in b.lines.iter().filter(|l| l.highlight) {
+            all.push((
+                l.time,
+                b.full_name.clone(),
+                b.name().to_string(),
+                l.nick.clone().unwrap_or_default(),
+                l.message.clone(),
+            ));
+        }
+    }
+    all.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let block = panel(Line::from(vec![
+        title("mentions"),
+        Span::styled(format!("{} ", all.len()), Style::new().fg(t().dim)),
+    ]));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if all.is_empty() {
+        let p = Paragraph::new(Span::styled(
+            "no one mentioned you",
+            Style::new().fg(t().dim).italic(),
+        ));
+        f.render_widget(p, inner);
+        return;
+    }
+    let width = inner.width as usize;
+    let now = Local::now().timestamp();
+    let mut y = inner.y;
+    for (time, full, name, nick, msg) in all {
+        if y + 2 > inner.bottom() {
+            break;
+        }
+        let head = Line::from(vec![
+            Span::styled(format!("{name} "), Style::new().fg(t().accent2).bold()),
+            Span::styled(nick.clone(), Style::new().fg(nick_color(&nick))),
+            Span::styled(format!(" · {}", age(now - time)), Style::new().fg(t().dim)),
+        ]);
+        let text = Line::from(Span::styled(fit_left(&msg, width), Style::new().fg(t().fg)));
+        let r = Rect {
+            y,
+            height: 2,
+            ..inner
+        };
+        f.render_widget(Paragraph::new(vec![head, text]), r);
+        app.buffer_hits.push((r, full));
+        y += 3;
+    }
+}
+
 fn compact_count(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
@@ -3018,7 +3166,7 @@ mod tests {
             hide_image_urls: false,
             ..style(MsgStyle::Classic)
         };
-        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, None, None);
         let rows = chat.rows;
         assert_eq!(rows.len(), 20);
         assert!(text(&rows[9]).contains("see http://h/a"));
@@ -3037,11 +3185,11 @@ mod tests {
         };
         assert_eq!(chat.slots, vec![slot(14)]);
         assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
-        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, None, None);
         assert_eq!(chat.slots, vec![slot(2)]);
-        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, None, None);
         assert!(chat.slots.is_empty());
-        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, None, None);
         assert_eq!(chat.urls, vec!["http://h/i.png"]);
     }
 
@@ -3055,7 +3203,7 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         let ui = style(MsgStyle::Rail);
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None, None);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(rows[0].starts_with("       ann ▎hi "));
         assert_eq!(rows[1], "           ▎see http://h/a");
@@ -3074,7 +3222,7 @@ mod tests {
             timestamps: false,
             ..ui
         };
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None, None);
         assert_eq!(text(&chat.rows[5]), "       bob ▎yo");
     }
 
@@ -3093,7 +3241,7 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, None, None);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " A  ann");
         assert_eq!(rows[1], "    hi");
@@ -3117,7 +3265,16 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Classic)
         };
-        let chat = chat_rows(&b, NICK_W + 1 + 16, 3, 0, &ui, &Cache::default(), None);
+        let chat = chat_rows(
+            &b,
+            NICK_W + 1 + 16,
+            3,
+            0,
+            &ui,
+            &Cache::default(),
+            None,
+            None,
+        );
         let url = "http://h/abcdefgh".to_string();
         let link = |col, width, start| Link {
             col,
@@ -3147,7 +3304,7 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, None, None);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " A  ann");
         assert_eq!(rows[1], "    look wow");
@@ -3157,6 +3314,39 @@ mod tests {
         assert_eq!(chat.slots[0].0, 2);
         assert_eq!(chat.slots[1].0, 8);
         assert!(chat.links.is_empty());
+    }
+
+    #[test]
+    fn folds_events_and_marks_new() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&[
+            "hi",
+            "ann (a@h) has joined",
+            "bob (b@h) has joined",
+            "carl (c@h) has quit",
+            "yo",
+        ]);
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64 * 60;
+            l.nick = Some("dan".into());
+            if (1..=3).contains(&i) {
+                l.kind = Kind::Event;
+                l.prefix = if i == 3 { "<--" } else { "-->" }.into();
+                l.nick = None;
+            }
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), None, Some(180));
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " D  dan");
+        assert_eq!(rows[1], "    hi");
+        assert_eq!(rows[2], "    ⇄ 2 joined, 1 left: ann, bob, carl");
+        assert!(rows[3].contains("new messages"));
+        assert_eq!(rows[4], " D  dan");
+        assert_eq!(rows[5], "    yo");
     }
 
     #[test]

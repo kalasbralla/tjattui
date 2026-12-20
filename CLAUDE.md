@@ -56,6 +56,9 @@ not a service.
   hides it, a title that a drag moves onto another panel, and a grip under it for its height.
   The grips between the columns set `list_width` and `side_width`. A drag saves on release.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
+- From tjatt and Slack: a red "new messages" rule above the lines that came after the last
+  visit of a buffer (the marks live in memory only), three or more events in a row fold into
+  one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
 - F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who
   talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,
   novelist), top words and the most mentioned nicks. Left and Right go to the other days. A day

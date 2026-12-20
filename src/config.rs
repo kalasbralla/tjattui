@@ -75,7 +75,7 @@ impl ImageSize {
 }
 
 // The panels of the sidebar, in this order.
-pub const PANELS: [&str; 4] = ["images", "links", "nicks", "stats"];
+pub const PANELS: [&str; 5] = ["images", "links", "mentions", "nicks", "stats"];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
