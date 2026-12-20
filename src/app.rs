@@ -29,7 +29,7 @@ pub const TOGGLES: [(&str, &str); 7] = [
     ("hide the links of images", ""),
 ];
 
-pub const MENU: [(&str, &str); 9] = [
+pub const MENU: [(&str, &str); 10] = [
     ("settings and keys", "F1"),
     ("sidebar", "F2"),
     ("channel list", "F3"),
@@ -38,6 +38,7 @@ pub const MENU: [(&str, &str); 9] = [
     ("hints on links", "C-o"),
     ("theme", "F6"),
     ("random identity", "F8"),
+    ("daily stats", "F7"),
     ("quit", "C-c"),
 ];
 
@@ -180,6 +181,8 @@ pub struct App {
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
     pub profile: Option<Profile>,
+    // The daily stats page: how many days back from the newest day.
+    pub daily: Option<usize>,
     pub tab_hits: Vec<(Rect, usize)>,
     // The index of the theme before the picker opened.
     pub theme_picker: Option<usize>,
@@ -241,6 +244,7 @@ impl App {
             nick_filter: None,
             nick_hits: Vec::new(),
             profile: None,
+            daily: None,
             tab_hits: Vec::new(),
             theme_picker: None,
             compact: false,
@@ -804,6 +808,7 @@ impl App {
             5 => self.hint = Some(String::new()),
             6 => self.theme_picker = Some(theme::index()),
             7 => self.randomize(),
+            8 => self.daily = Some(0),
             _ => self.quit = true,
         }
     }
@@ -1011,6 +1016,9 @@ impl App {
                 return;
             }
         }
+        if self.daily.is_some() {
+            return;
+        }
         if let Some(p) = self.profile.as_mut() {
             match m.kind {
                 MouseEventKind::ScrollUp => p.scroll += 3,
@@ -1093,6 +1101,10 @@ impl App {
     fn close_panel(&mut self, name: &str) {
         if name == "profile" {
             self.profile = None;
+            return;
+        }
+        if name == "daily" {
+            self.daily = None;
             return;
         }
         if name == "list" {
@@ -1220,6 +1232,19 @@ impl App {
             self.on_picker_key(k, original);
             return;
         }
+        if let Some(back) = self.daily {
+            let n = self.buffer().map_or(0, |b| crate::daily::days(b).len());
+            match k.code {
+                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+                KeyCode::Left | KeyCode::Char('h') => {
+                    self.daily = Some((back + 1).min(n.saturating_sub(1)))
+                }
+                KeyCode::Right | KeyCode::Char('l') => self.daily = Some(back.saturating_sub(1)),
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(7) => self.daily = None,
+                _ => {}
+            }
+            return;
+        }
         if self.profile.is_some() && self.hint.is_none() {
             self.on_profile_key(k);
             return;
@@ -1252,6 +1277,7 @@ impl App {
             KeyCode::Down if !alt => self.recall(false),
             KeyCode::F(6) => self.theme_picker = Some(theme::index()),
             KeyCode::F(8) => self.randomize(),
+            KeyCode::F(7) => self.daily = Some(0),
             KeyCode::Char('u') if alt => self.filter_word(),
             KeyCode::Esc if self.player.is_some() => self.stop_video(),
             KeyCode::Esc => self.nick_filter = None,
@@ -1312,6 +1338,10 @@ impl App {
             _ => {}
         }
     }
+}
+
+fn ctrl_of(k: &KeyEvent) -> bool {
+    k.modifiers.contains(KeyModifiers::CONTROL)
 }
 
 fn find<T: Clone>(list: &[(Rect, T)], pos: Position) -> Option<T> {

@@ -20,7 +20,7 @@ use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 34] = [
+pub const KEYS: [(&str, &str); 35] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
@@ -49,6 +49,7 @@ pub const KEYS: [(&str, &str); 34] = [
     ("F4", "minimal mode"),
     ("F5", "dashboard: stat row"),
     ("F6", "themes, with a live preview"),
+    ("F7", "daily stats, ←/→ for other days"),
     ("F8", "a random identity: name, icon, theme"),
     ("F10, click ≡", "open the menu"),
     ("C-c, /quit", "quit"),
@@ -56,6 +57,7 @@ pub const KEYS: [(&str, &str); 34] = [
     ("style", "F1: slack, rail or classic"),
     ("panels", "F1: images, links, nicks, stats"),
 ];
+use crate::daily;
 use crate::theme::{self, Theme};
 use crate::video;
 
@@ -484,6 +486,294 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
+fn axis(cols_per_hour: usize) -> String {
+    let mut out = String::new();
+    for h in [0usize, 6, 12, 18, 23] {
+        let col = h * cols_per_hour;
+        out.push_str(&" ".repeat(col.saturating_sub(out.width())));
+        out.push_str(&h.to_string());
+    }
+    out
+}
+
+// The shade of a count in a heatmap cell.
+fn shade(n: u64, max: u64) -> &'static str {
+    match (n * 4).div_ceil(max.max(1)) {
+        0 => "·",
+        1 => "░",
+        2 => "▒",
+        3 => "▓",
+        _ => "█",
+    }
+}
+
+// The stats of one day: the numbers, the hours, a leaderboard, who talks when, awards, words and
+// mentions. Left and Right go to the other days.
+fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
+    let back = app.daily.unwrap_or(0);
+    let Some(b) = app.buffer() else { return };
+    let all = daily::days(b);
+    let Some(date) = all.iter().rev().nth(back).copied() else {
+        let p = Paragraph::new(Span::styled(
+            "no messages yet",
+            Style::new().fg(t().dim).italic(),
+        ))
+        .block(panel(title("daily")));
+        f.render_widget(p, area);
+        closer(f, app, area, "daily");
+        return;
+    };
+    let d = daily::day(b, date);
+    let chan = b.name().to_string();
+    let [head, top, bottom] = Layout::vertical([
+        Constraint::Length(7),
+        Constraint::Fill(1),
+        Constraint::Length(10),
+    ])
+    .spacing(1)
+    .areas(area);
+    // The head: the date, the numbers and the hours.
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t().accent2))
+        .title(Line::from(vec![
+            Span::raw(" "),
+            chip(t().glyph, t().bg, t().accent2),
+            Span::styled(
+                format!(" {chan} · {} ", date.format("%A %-d %B %Y")),
+                Style::new().fg(t().bright).bold(),
+            ),
+            Span::styled(
+                format!("day {} of {} ", all.len() - back, all.len()),
+                Style::new().fg(t().dim),
+            ),
+        ]))
+        .title_bottom(Line::from(vec![
+            Span::raw(" "),
+            chip("←/→", t().accent, t().overlay),
+            Span::styled(" other days  ", Style::new().fg(t().dim)),
+            chip("Esc", t().accent, t().overlay),
+            Span::styled(" back ", Style::new().fg(t().dim)),
+        ]))
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t().bg).fg(t().fg));
+    let inner = block.inner(head);
+    f.render_widget(block, head);
+    closer(f, app, head, "daily");
+    let big = |v: String, label: &str, c: Color| {
+        vec![
+            Span::styled(v, Style::new().fg(c).bold()),
+            Span::styled(format!(" {label}   "), Style::new().fg(t().dim)),
+        ]
+    };
+    let mut numbers = [
+        big(d.msgs.to_string(), "messages", t().accent),
+        big(d.board.len().to_string(), "people", t().accent2),
+        big(d.words.to_string(), "words", t().success),
+        big(d.links.to_string(), "links", t().warning),
+        big(format!("{}/{}", d.joins, d.parts), "joins/parts", t().soft),
+    ]
+    .concat();
+    if let Some((h, n)) = d.busiest() {
+        numbers.extend(big(
+            format!("{h:02}:00"),
+            &format!("busiest ({n})"),
+            t().error,
+        ));
+    }
+    let [nums, spark, ax] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    f.render_widget(Line::from(numbers), nums);
+    let per = (inner.width as usize / 24).clamp(1, 6);
+    f.render_widget(
+        Sparkline::default()
+            .data(
+                d.hours
+                    .iter()
+                    .flat_map(|&h| std::iter::repeat_n(h, per))
+                    .collect::<Vec<_>>(),
+            )
+            .style(Style::new().fg(t().accent)),
+        Rect {
+            width: (24 * per) as u16,
+            ..spark
+        },
+    );
+    f.render_widget(
+        Line::from(Span::styled(axis(per), Style::new().fg(t().dim))),
+        ax,
+    );
+    // The leaderboard and who talks when.
+    let [board, when] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
+        .spacing(1)
+        .areas(top);
+    let block = panel(title("leaderboard"));
+    let inner = block.inner(board);
+    f.render_widget(block, board);
+    let max = d.board.first().map_or(1, |t| t.msgs.max(1));
+    let bar_w = (inner.width as usize).saturating_sub(36).max(4);
+    let mut rows = Vec::new();
+    for (i, tk) in d.board.iter().enumerate().take(inner.height as usize) {
+        let medal = match i {
+            0 => Span::styled("◆ ", Style::new().fg(t().warning).bold()),
+            1 => Span::styled("◆ ", Style::new().fg(t().soft).bold()),
+            2 => Span::styled("◆ ", Style::new().fg(t().accent2).bold()),
+            _ => Span::raw("  "),
+        };
+        let c = nick_color(&tk.nick);
+        let n = (tk.msgs * bar_w).div_ceil(max);
+        rows.push(Line::from(vec![
+            Span::styled(format!("{:>2} ", i + 1), Style::new().fg(t().dim)),
+            medal,
+            Span::styled(
+                format!("{:<14}", fit_left(&tk.nick, 14)),
+                Style::new().fg(c).bold(),
+            ),
+            Span::styled("█".repeat(n), Style::new().fg(c)),
+            Span::styled("░".repeat(bar_w - n), Style::new().fg(t().line)),
+            Span::styled(
+                format!(" {:>4}", tk.msgs),
+                Style::new().fg(t().bright).bold(),
+            ),
+            Span::styled(
+                format!(" {:>3}%", tk.msgs * 100 / d.msgs.max(1)),
+                Style::new().fg(t().dim),
+            ),
+            Span::styled(format!(" {:>5}w", tk.words), Style::new().fg(t().dim)),
+        ]));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    let block = panel(title("who talks when"));
+    let inner = block.inner(when);
+    f.render_widget(block, when);
+    let per = ((inner.width as usize).saturating_sub(15) / 24).clamp(1, 3);
+    let hmax = d
+        .board
+        .iter()
+        .flat_map(|t| t.hours.iter().copied())
+        .max()
+        .unwrap_or(1);
+    let mut rows = vec![Line::from(Span::styled(
+        format!("{:15}{}", "", axis(per)),
+        Style::new().fg(t().dim),
+    ))];
+    for tk in d.board.iter().take(inner.height.saturating_sub(1) as usize) {
+        let c = nick_color(&tk.nick);
+        let mut spans = vec![Span::styled(
+            format!("{:<14} ", fit_left(&tk.nick, 14)),
+            Style::new().fg(c),
+        )];
+        for &n in &tk.hours {
+            let g = shade(n, hmax);
+            let col = if n == 0 { t().line } else { c };
+            spans.push(Span::styled(g.repeat(per), Style::new().fg(col)));
+        }
+        rows.push(Line::from(spans));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    // Awards, words and mentions.
+    let [awards, words, ment] = Layout::horizontal([
+        Constraint::Fill(2),
+        Constraint::Fill(1),
+        Constraint::Fill(1),
+    ])
+    .spacing(1)
+    .areas(bottom);
+    let block = panel(title("awards"));
+    let inner = block.inner(awards);
+    f.render_widget(block, awards);
+    let award = |icon: &str, name: &str, who: Option<&daily::Talker>, what: String| {
+        Line::from(vec![
+            Span::styled(format!("{icon} "), Style::new().fg(t().warning).bold()),
+            Span::styled(format!("{name:<14}"), Style::new().fg(t().soft)),
+            match who {
+                Some(tk) => Span::styled(
+                    format!("{:<14}", fit_left(&tk.nick, 14)),
+                    Style::new().fg(nick_color(&tk.nick)).bold(),
+                ),
+                None => Span::styled("-", Style::new().fg(t().dim)),
+            },
+            Span::styled(what, Style::new().fg(t().dim)),
+        ])
+    };
+    let mut rows = vec![
+        award(
+            "✎",
+            "chatterbox",
+            d.board.first(),
+            d.board
+                .first()
+                .map_or(String::new(), |t| format!("{} messages", t.msgs)),
+        ),
+        award(
+            "☀",
+            "early bird",
+            d.early(),
+            d.early().map_or(String::new(), |t| clock(t.first)),
+        ),
+        award(
+            "☾",
+            "night owl",
+            d.late(),
+            d.late().map_or(String::new(), |t| clock(t.last)),
+        ),
+        award(
+            "↗",
+            "link dropper",
+            d.most(|t| t.links),
+            d.most(|t| t.links)
+                .map_or(String::new(), |t| format!("{} links", t.links)),
+        ),
+        award(
+            "?",
+            "curious",
+            d.most(|t| t.questions),
+            d.most(|t| t.questions)
+                .map_or(String::new(), |t| format!("{} questions", t.questions)),
+        ),
+    ];
+    if let Some((nick, text)) = &d.longest {
+        let tk = d.board.iter().find(|t| &t.nick == nick);
+        rows.push(award(
+            "¶",
+            "novelist",
+            tk,
+            format!("{} chars", text.chars().count()),
+        ));
+        rows.push(Line::from(Span::styled(
+            fit_left(&format!("  “{text}”"), inner.width as usize),
+            Style::new().fg(t().soft).italic(),
+        )));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    let list = |f: &mut Frame, a: Rect, name: &str, items: &[(String, usize)], nicks: bool| {
+        let block = panel(title(name));
+        let inner = block.inner(a);
+        f.render_widget(block, a);
+        let rows: Vec<Line> = items
+            .iter()
+            .take(inner.height as usize)
+            .map(|(w, n)| {
+                let c = if nicks { nick_color(w) } else { t().fg };
+                Line::from(vec![
+                    Span::styled(format!("{n:>3} "), Style::new().fg(t().dim)),
+                    Span::styled(
+                        fit_left(w, (inner.width as usize).saturating_sub(4)),
+                        Style::new().fg(c),
+                    ),
+                ])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(rows), inner);
+    };
+    list(f, words, "top words", &d.words_top, false);
+    list(f, ment, "most mentioned", &d.mentioned, true);
+}
+
 fn draw_picker(f: &mut Frame, app: &mut App) {
     if app.theme_picker.is_none() {
         return;
@@ -787,6 +1077,11 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     }
     if app.settings.is_some() {
         draw_settings(f, app, body);
+        return;
+    }
+    if app.daily.is_some() {
+        app.buffer_hits.clear();
+        draw_daily(f, app, body);
         return;
     }
     if app.profile.is_some() {
@@ -1543,7 +1838,7 @@ pub fn chat_rows(
         if let Some(o) = older
             && day(o.time) != day(l.time)
         {
-            rows.push(day_rule(l.time, width));
+            rows.push(day_rule(b, l.time, width));
         }
         if rows.len() >= height + scroll {
             break;
@@ -1766,13 +2061,28 @@ fn day(time: i64) -> Option<chrono::NaiveDate> {
 }
 
 // A rule with the date in the middle, between the lines of two days.
-fn day_rule(time: i64, width: usize) -> Row {
+// It has the messages and people of the day, as a short daily update.
+fn day_rule(b: &Buffer, time: i64, width: usize) -> Row {
     let date = Local
         .timestamp_opt(time, 0)
         .single()
         .map_or_else(String::new, |t| t.format("%A %-d %B").to_string());
+    let d = day(time);
+    let mut people: Vec<&str> = Vec::new();
+    let mut msgs = 0;
+    for l in b.lines.iter().filter(|l| day(l.time) == d) {
+        if let (Kind::Msg | Kind::Action, Some(n)) = (l.kind, l.nick.as_deref()) {
+            msgs += 1;
+            if !people.contains(&n) {
+                people.push(n);
+            }
+        }
+    }
     let g = t().glyph;
-    let label = format!(" {g} {date} {g} ");
+    let label = format!(
+        " {g} {date} · {msgs} messages · {} people {g} ",
+        people.len()
+    );
     let left = width.saturating_sub(label.width()) / 2;
     let right = width.saturating_sub(label.width() + left);
     Row::new(Line::from(vec![
