@@ -13,7 +13,7 @@ use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Conn, Drag, MENU, PANEL_ROW, STYLE_ROW, TOGGLES, Target, hint_label, panel_size,
+    App, Conn, Drag, IMAGE_ROW, MENU, PANEL_ROW, TOGGLES, Target, hint_label, panel_size,
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
@@ -1065,7 +1065,7 @@ fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
         let rows = chunk
             .iter()
             .filter_map(|(u, _, _)| app.previews.get(u).and_then(Preview::thumb))
-            .map(|t| t.rows as u16)
+            .map(|t| t.mini.as_ref().map_or(t.rows, |m| m.1) as u16)
             .max()
             .unwrap_or(1);
         if y + 1 + rows > inner.bottom() {
@@ -1089,13 +1089,17 @@ fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
                     height: 1,
                 },
             );
+            let (proto, h) = match th.mini.as_mut() {
+                Some((p, r)) => (p, *r),
+                None => (&mut th.proto, th.rows),
+            };
             let slot = Rect {
                 x,
                 y: y + 1,
                 width: IMAGE_COLS.min(inner.right() - x),
-                height: th.rows as u16,
+                height: h as u16,
             };
-            f.render_stateful_widget(StatefulImage::default(), slot, &mut th.proto);
+            f.render_stateful_widget(StatefulImage::default(), slot, proto);
             let hit = Rect {
                 y,
                 height: slot.height + 1,
@@ -1422,10 +1426,16 @@ pub fn chat_rows(
     while let Some(l) = iter.next() {
         let start = rows.len();
         let older = iter.peek().copied();
+        let shown = if ui.hide_image_urls {
+            without_images(l, previews)
+        } else {
+            None
+        };
+        let v = shown.as_ref().unwrap_or(l);
         let body = match ui.style {
-            MsgStyle::Slack => slack_rows(l, older, width, ui.timestamps),
-            MsgStyle::Rail => rail_rows(l, older, width, ui.timestamps),
-            MsgStyle::Classic => line_rows(l, width, ui.timestamps),
+            MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps),
+            MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps),
+            MsgStyle::Classic => line_rows(v, width, ui.timestamps),
         };
         let extra = preview_rows(l, &lead, w, previews, playing);
         rows.extend(extra.into_iter().rev());
@@ -1474,6 +1484,36 @@ pub fn chat_rows(
         links,
         nicks,
     }
+}
+
+// The line without the links that have an image preview, or None when it has none.
+fn without_images(l: &model::Line, previews: &Cache) -> Option<model::Line> {
+    let hide: Vec<&Range<usize>> = l
+        .urls
+        .iter()
+        .filter(|r| {
+            matches!(
+                previews.get(&l.message[(*r).clone()]),
+                Some(Preview::Image(_))
+            )
+        })
+        .collect();
+    if hide.is_empty() {
+        return None;
+    }
+    let mut msg = String::new();
+    let mut at = 0;
+    for r in hide {
+        msg.push_str(&l.message[at..r.start]);
+        at = r.end;
+    }
+    msg.push_str(&l.message[at..]);
+    let message = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(model::Line {
+        urls: crate::proto::find_urls(&message),
+        message,
+        ..l.clone()
+    })
 }
 
 // The spans of the line start with a prefix. The links get the width of the prefix.
@@ -1875,7 +1915,12 @@ fn slack_rows(
         ),
         _ => (vec![Span::raw(" ".repeat(AVATAR_W))], text_style),
     };
-    for (i, r) in wrap(&l.message, text_w).into_iter().enumerate() {
+    let text_rows = if talk && l.message.is_empty() {
+        Vec::new()
+    } else {
+        wrap(&l.message, text_w)
+    };
+    for (i, r) in text_rows.into_iter().enumerate() {
         let first = i == 0;
         let mut row = text_row(
             if first || talk {
@@ -2323,6 +2368,12 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!(" {:<30}", "message style"), Style::new().fg(t().fg)),
         Span::styled("Enter: slack, rail, classic", Style::new().fg(t().dim)),
     ])));
+    items.push(ListItem::new(Line::from(vec![
+        Span::raw(" "),
+        chip(app.ui.image_size.name(), t().bg, t().accent2),
+        Span::styled(format!(" {:<30}", "image size"), Style::new().fg(t().fg)),
+        Span::styled("Enter: small, medium, large", Style::new().fg(t().dim)),
+    ])));
     items.push(ListItem::new(""));
     items.push(section("sidebar panels"));
     for p in PANELS {
@@ -2348,7 +2399,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
     }
     let cursor = app.settings.unwrap_or(0);
     // The list has section rows and empty rows that the cursor skips.
-    let selected = if cursor <= STYLE_ROW {
+    let selected = if cursor <= IMAGE_ROW {
         cursor + 1
     } else if cursor < PANEL_ROW + PANELS.len() {
         cursor + 3
@@ -2512,7 +2563,10 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         cache.insert("http://h/i.png".into(), tests::image());
-        let ui = style(MsgStyle::Classic);
+        let ui = UiConfig {
+            hide_image_urls: false,
+            ..style(MsgStyle::Classic)
+        };
         let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, None);
         let rows = chat.rows;
         assert_eq!(rows.len(), 20);
@@ -2619,6 +2673,31 @@ mod tests {
                 (2, link(NICK_W + 1, 1, false)),
             ]
         );
+    }
+
+    #[test]
+    fn hides_image_links() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["look http://h/i.png wow", "http://h/i.png"]);
+        for l in &mut b.lines {
+            l.nick = Some("ann".into());
+        }
+        let mut cache = Cache::default();
+        cache.insert("http://h/i.png".into(), tests::image());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, None);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " A  ann");
+        assert_eq!(rows[1], "    look wow");
+        assert!(!rows.iter().any(|r| r.contains("http://")));
+        // The second line is only the image: no text row, just its slot.
+        assert_eq!(chat.slots.len(), 2);
+        assert_eq!(chat.slots[0].0, 2);
+        assert_eq!(chat.slots[1].0, 8);
+        assert!(chat.links.is_empty());
     }
 
     #[test]

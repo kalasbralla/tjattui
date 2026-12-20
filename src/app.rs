@@ -12,20 +12,21 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, MsgStyle, PANELS, UiConfig};
+use crate::config::{self, ImageSize, MsgStyle, PANELS, UiConfig};
 use crate::model::{Buffer, Effect, State};
 use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
 use crate::theme;
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 6] = [
+pub const TOGGLES: [(&str, &str); 7] = [
     ("minimal: chat and input only", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
     ("dashboard: stat row", "F5"),
     ("timestamps", ""),
     ("joins, parts and quits", ""),
+    ("hide the links of images", ""),
 ];
 
 pub const MENU: [(&str, &str); 8] = [
@@ -96,7 +97,8 @@ pub struct Switcher {
 
 // The rows of the settings page after the toggles: the message style, then one row per panel.
 pub const STYLE_ROW: usize = TOGGLES.len();
-pub const PANEL_ROW: usize = STYLE_ROW + 1;
+pub const IMAGE_ROW: usize = STYLE_ROW + 1;
+pub const PANEL_ROW: usize = IMAGE_ROW + 1;
 
 // A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
 pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
@@ -300,9 +302,11 @@ impl App {
 
     pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Fetch::Image(p)) => {
-                Preview::Image(Box::new(preview::make_thumb(&self.picker, p, false)))
-            }
+            Ok(Fetch::Image(p)) => Preview::Image(Box::new(preview::image_thumb(
+                &self.picker,
+                p.full,
+                self.ui.image_size,
+            ))),
             Ok(Fetch::Card(card, pics)) => {
                 let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, card.video));
                 // A video without a poster still gets a 16:9 slot for the player.
@@ -404,6 +408,7 @@ impl App {
             u.stats,
             u.timestamps,
             u.joins_parts,
+            u.hide_image_urls,
         ][i]
     }
 
@@ -416,6 +421,7 @@ impl App {
             &mut u.stats,
             &mut u.timestamps,
             &mut u.joins_parts,
+            &mut u.hide_image_urls,
         ]
         .into_iter()
         .nth(i)
@@ -469,6 +475,17 @@ impl App {
         self.save();
     }
 
+    // The thumbnails are made again from the copy for the big view.
+    fn cycle_image_size(&mut self) {
+        let i = self.ui.image_size as usize;
+        let size = ImageSize::ALL[(i + 1) % ImageSize::ALL.len()];
+        self.ui.image_size = size;
+        for th in self.previews.images_mut() {
+            **th = preview::image_thumb(&self.picker, th.full.clone(), size);
+        }
+        self.save();
+    }
+
     fn on_settings_key(&mut self, k: KeyEvent, cursor: usize) {
         let rows = PANEL_ROW + PANELS.len() + self.settings_buffers().len();
         match k.code {
@@ -479,6 +496,7 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char(' ') if cursor < TOGGLES.len() => self.toggle(cursor),
             KeyCode::Enter | KeyCode::Char(' ') if cursor == STYLE_ROW => self.cycle_style(),
+            KeyCode::Enter | KeyCode::Char(' ') if cursor == IMAGE_ROW => self.cycle_image_size(),
             KeyCode::Enter | KeyCode::Char(' ') if cursor < PANEL_ROW + PANELS.len() => {
                 self.toggle_panel(PANELS[cursor - PANEL_ROW])
             }

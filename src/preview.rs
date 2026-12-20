@@ -12,6 +12,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 
+use crate::config::ImageSize;
 use crate::model::Buffer;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -65,6 +66,9 @@ pub struct Thumb {
     pub cols: u16,
     // The image for the big view, at most MAX_VIEW px.
     pub full: DynamicImage,
+    // A small copy for the images grid when the chat shows a bigger size, so that neither
+    // protocol is resized at each draw. The protocol and its rows.
+    pub mini: Option<(StatefulProtocol, usize)>,
 }
 
 pub struct CardView {
@@ -128,6 +132,26 @@ pub fn make_thumb(picker: &Picker, p: Pics, video: bool) -> Thumb {
         rows,
         cols,
         full: p.full,
+        mini: None,
+    }
+}
+
+// The thumbnail of an image link, in the size of [ui] image_size.
+pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thumb {
+    let font = picker.font_size();
+    let img = shrink(full.clone(), size.side());
+    let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
+    let mini = (size != ImageSize::Small).then(|| {
+        let m = shrink(full.clone(), MAX_SIDE);
+        let r = fit_rows(m.width(), m.height(), font, IMAGE_COLS, IMAGE_ROWS);
+        (picker.new_resize_protocol(m), r)
+    });
+    Thumb {
+        proto: picker.new_resize_protocol(img),
+        rows,
+        cols: size.cols(),
+        full,
+        mini,
     }
 }
 
@@ -148,6 +172,13 @@ impl Cache {
 
     pub fn get_mut(&mut self, url: &str) -> Option<&mut Preview> {
         self.map.get_mut(url)
+    }
+
+    pub fn images_mut(&mut self) -> impl Iterator<Item = &mut Box<Thumb>> {
+        self.map.values_mut().filter_map(|p| match p {
+            Preview::Image(t) => Some(t),
+            _ => None,
+        })
     }
 
     // Only MAX_READY previews keep an image. An image pushed out becomes Failed, so it is not
@@ -677,6 +708,7 @@ pub mod tests {
             rows: IMAGE_ROWS,
             cols: IMAGE_COLS,
             full: img,
+            mini: None,
         }))
     }
 

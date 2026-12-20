@@ -43,8 +43,11 @@ not a service.
   date), title, up to 3 rows of text, then the og:image as a thumbnail. Video sites (YouTube,
   Vimeo and more in `is_video_site`) get the card from `yt-dlp -j`, YouTube falls back to
   oEmbed. A `video/*` link gets its length from ffprobe and a poster frame from ffmpeg.
-  `image/*` gives a 160 px thumbnail, at most 6 rows high, a video poster 48 columns and 12
-  rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
+  `image/*` gives a thumbnail in the size of `[ui] image_size`: small 24 x 6 cells (160 px),
+  medium 40 x 12 (320 px, the default) or large 64 x 20 (512 px). F1 changes it, and the
+  thumbnails are made again from the 1024 px copy. Bigger sizes keep a small second protocol for
+  the images grid. `[ui] hide_image_urls` (on by default) hides the link of an image preview in
+  the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
   `docs/superpowers/specs/`.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.

@@ -41,7 +41,40 @@ impl MsgStyle {
     }
 }
 
-// The panels of the right sidebar, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl ImageSize {
+    pub const ALL: [ImageSize; 3] = [ImageSize::Small, ImageSize::Medium, ImageSize::Large];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ImageSize::Small => "small",
+            ImageSize::Medium => "medium",
+            ImageSize::Large => "large",
+        }
+    }
+
+    // The cells of an image in the chat, and the pixels that its thumbnail keeps.
+    pub fn cols(self) -> u16 {
+        [24, 40, 64][self as usize]
+    }
+
+    pub fn rows(self) -> usize {
+        [6, 12, 20][self as usize]
+    }
+
+    pub fn side(self) -> u32 {
+        [160, 320, 512][self as usize]
+    }
+}
+
+// The panels of the sidebar, in this order.
 pub const PANELS: [&str; 4] = ["images", "links", "nicks", "stats"];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -54,6 +87,9 @@ pub struct UiConfig {
     pub timestamps: bool,
     pub joins_parts: bool,
     pub style: MsgStyle,
+    // A link with an image preview shows only the image.
+    pub hide_image_urls: bool,
+    pub image_size: ImageSize,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -76,6 +112,8 @@ impl Default for UiConfig {
             timestamps: true,
             joins_parts: true,
             style: MsgStyle::Slack,
+            hide_image_urls: true,
+            image_size: ImageSize::Medium,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -181,6 +219,8 @@ pub fn save_ui(path: &Path, ui: &UiConfig) -> Result<()> {
     t["timestamps"] = toml_edit::value(ui.timestamps);
     t["joins_parts"] = toml_edit::value(ui.joins_parts);
     t["style"] = toml_edit::value(ui.style.name());
+    t["hide_image_urls"] = toml_edit::value(ui.hide_image_urls);
+    t["image_size"] = toml_edit::value(ui.image_size.name());
     t["panels"] = toml_edit::value(ui.panels.iter().collect::<toml_edit::Array>());
     t["list_width"] = toml_edit::value(ui.list_width as i64);
     t["side_width"] = toml_edit::value(ui.side_width as i64);
