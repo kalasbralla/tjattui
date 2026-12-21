@@ -144,7 +144,7 @@ tjattis, catppuccin-latte and grafana.
 
 There are no reactions in tjattui today. Use the rules of tjatt, so both clients agree:
 
-- Source of the rules: `~/misc/dev/projects/tjatt/src/addon/fallback.ts` (`parse`, `react`,
+- Source of the rules: `src/addon/fallback.ts` of tjatt (`parse`, `react`,
   `reactionEmojis`) and `tjatt/docs/superpowers/specs/2026-11-21-irc-addon-design.md`, section
   "The fallback grammar". Test vectors: `tjatt/tests/vectors/fallback.json`. Port the parts
   for reactions and use the same vectors in a Rust test.
