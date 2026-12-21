@@ -106,6 +106,10 @@ not a service.
 - Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a
   pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui.rs).
   Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
+  A hovered nick also shows a small card under it (`hover_card`): mode, numbers, rank, badges
+  and its last message.
+- Images have rounded corners in their pixels (`preview::round`, blended into the bg of the
+  theme, or the card tint for card thumbnails): chat images, tiles, card thumbnails, avatars.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

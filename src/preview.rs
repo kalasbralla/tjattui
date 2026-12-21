@@ -95,7 +95,10 @@ pub fn tile(picker: &Picker, img: &DynamicImage, cols: u16, bg: ratatui::style::
     let rows = (w as f64 / fh as f64).round().max(1.0) as u32;
     let h = rows * fh;
     let side = w.min(h).saturating_sub(TILE_GAP).max(1);
-    let pic = img.resize_to_fill(side, side, image::imageops::FilterType::Triangle);
+    let pic = round(
+        &img.resize_to_fill(side, side, image::imageops::FilterType::Triangle),
+        bg,
+    );
     let (r, g, b) = match bg {
         ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
         _ => (0, 0, 0),
@@ -110,6 +113,42 @@ pub fn tile(picker: &Picker, img: &DynamicImage, cols: u16, bg: ratatui::style::
         cols,
         bg: Some(bg),
     }
+}
+
+// Rounded corners: the pixels outside a circle of radius r in each corner go to bg, with a soft
+// edge of one pixel.
+pub fn round(img: &DynamicImage, bg: ratatui::style::Color) -> DynamicImage {
+    let (br, bgc, bb) = match bg {
+        ratatui::style::Color::Rgb(r, g, b) => (r as f32, g as f32, b as f32),
+        _ => (0.0, 0.0, 0.0),
+    };
+    let mut out = img.to_rgba8();
+    let (w, h) = out.dimensions();
+    let r = (w.min(h) as f32 / 10.0).clamp(3.0, 14.0);
+    for y in 0..h {
+        for x in 0..w {
+            let dx = if (x as f32) < r {
+                r - x as f32 - 0.5
+            } else if (x as f32) >= w as f32 - r {
+                x as f32 + 0.5 - (w as f32 - r)
+            } else {
+                continue;
+            };
+            let dy = if (y as f32) < r {
+                r - y as f32 - 0.5
+            } else if (y as f32) >= h as f32 - r {
+                y as f32 + 0.5 - (h as f32 - r)
+            } else {
+                continue;
+            };
+            // How much of the pixel is inside the corner circle.
+            let k = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            let p = out.get_pixel_mut(x, y);
+            let mix = |c: u8, b: f32| (c as f32 * k + b * (1.0 - k)).round() as u8;
+            *p = image::Rgba([mix(p[0], br), mix(p[1], bgc), mix(p[2], bb), 255]);
+        }
+    }
+    DynamicImage::ImageRgba8(out)
 }
 
 // A 5 x 5 identicon of the nick, mirrored as a GitHub avatar, in a square of cols cells.
@@ -152,7 +191,10 @@ pub fn identicon(
         }
     }
     Mini {
-        proto: picker.new_resize_protocol(DynamicImage::ImageRgba8(img)),
+        proto: picker.new_resize_protocol(round(
+            &DynamicImage::ImageRgba8(img),
+            crate::theme::get().bg,
+        )),
         rows: rows as usize,
         cols,
         bg: Some(bg),
@@ -170,7 +212,10 @@ pub fn mini(picker: &Picker, img: &DynamicImage, (cols, rows): (u16, usize)) -> 
     let r = ((h * s / fh).ceil() as usize).clamp(1, rows);
     let side = (cols as f64 * fw).max(rows as f64 * fh).ceil() as u32;
     Mini {
-        proto: picker.new_resize_protocol(shrink(img.clone(), side.max(1))),
+        proto: picker.new_resize_protocol(round(
+            &shrink(img.clone(), side.max(1)),
+            crate::theme::get().card,
+        )),
         rows: r,
         cols: c,
         bg: None,
@@ -235,7 +280,7 @@ pub fn make_thumb(picker: &Picker, p: Pics, video: bool) -> Thumb {
     );
     let small = mini(picker, &p.full, CARD_BOX);
     Thumb {
-        proto: picker.new_resize_protocol(p.thumb),
+        proto: picker.new_resize_protocol(round(&p.thumb, crate::theme::get().bg)),
         rows,
         cols,
         full: p.full,
@@ -250,7 +295,7 @@ pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thum
     let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
     let small = tile(picker, &full, TILE_COLS, crate::theme::get().bg);
     Thumb {
-        proto: picker.new_resize_protocol(img),
+        proto: picker.new_resize_protocol(round(&img, crate::theme::get().bg)),
         rows,
         cols: size.cols(),
         full,
@@ -787,6 +832,20 @@ pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>)
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn rounds_corners() {
+        let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            100,
+            60,
+            image::Rgba([255, 255, 255, 255]),
+        ));
+        let out = round(&img, ratatui::style::Color::Rgb(0, 0, 0)).to_rgba8();
+        assert_eq!(out.get_pixel(0, 0)[0], 0);
+        assert_eq!(out.get_pixel(99, 59)[0], 0);
+        assert_eq!(out.get_pixel(50, 0)[0], 255);
+        assert_eq!(out.get_pixel(50, 30)[0], 255);
+    }
     use crate::model::{Kind, Line};
 
     fn line(message: &str) -> Line {

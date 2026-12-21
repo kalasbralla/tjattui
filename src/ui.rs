@@ -394,6 +394,7 @@ fn hover(f: &mut Frame, app: &mut App) {
         width: (b + 2).min(area.right()) - a.saturating_sub(1),
         height: 1,
     };
+    hover_card(f, app, &name, row, a);
     if app.hover_nick.as_deref() != Some(name.as_str()) && app.ui.effects {
         app.fx.add_unique_effect(
             "hover",
@@ -401,6 +402,114 @@ fn hover(f: &mut Frame, app: &mut App) {
         );
     }
     app.hover_nick = Some(name);
+}
+
+// A small card next to a hovered nick: its mode, place, numbers, badges and last message.
+fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: u16) {
+    let Some(b) = app.buffer() else { return };
+    let all: Vec<&Buffer> = app.state.buffers.iter().collect();
+    let fx = crate::profile::facts(b, &all, nick);
+    let color = nick_color(nick);
+    let now = Local::now().timestamp();
+    let mode = b
+        .nicks
+        .iter()
+        .find(|n| n.name.eq_ignore_ascii_case(nick))
+        .map_or("not here", |n| match n.prefix.chars().next() {
+            Some('~' | '&' | '@') => "operator",
+            Some('%') => "half-op",
+            Some('+') => "voiced",
+            _ => "member",
+        });
+    let last = b
+        .lines
+        .iter()
+        .rev()
+        .find(|l| {
+            matches!(l.kind, Kind::Msg | Kind::Action)
+                && l.nick
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(nick))
+        })
+        .map(|l| l.message.clone());
+    let w = 44u16;
+    let iw = (w - 4) as usize;
+    let mut name = vec![Span::styled(
+        format!("{} ", crate::icons::nick(&t().name)),
+        Style::new().fg(color),
+    )];
+    name.extend(gradient(nick, color, t().accent2));
+    name.push(Span::styled(format!("  {mode}"), Style::new().fg(t().dim)));
+    let mut rows = vec![
+        Line::from(name),
+        Line::from(vec![
+            Span::styled(fx.msgs.to_string(), Style::new().fg(t().accent).bold()),
+            Span::styled(" msgs  ", Style::new().fg(t().dim)),
+            Span::styled(
+                format!("{}%", fx.share),
+                Style::new().fg(t().accent2).bold(),
+            ),
+            Span::styled(" of talk  ", Style::new().fg(t().dim)),
+            Span::styled(
+                if fx.rank > 0 {
+                    format!("#{}", fx.rank)
+                } else {
+                    "-".into()
+                },
+                Style::new().fg(t().warning).bold(),
+            ),
+            Span::styled(
+                format!("  seen {}", fx.last.map_or("-".into(), |l| age(now - l))),
+                Style::new().fg(t().dim),
+            ),
+        ]),
+    ];
+    let hues = rainbow_stops();
+    let badges: Vec<Span> = fx
+        .badges()
+        .into_iter()
+        .take(3)
+        .enumerate()
+        .flat_map(|(i, (b, _))| {
+            [
+                chip(b, t().bg, hues[(i * 3 + 1) % hues.len()]),
+                Span::raw(" "),
+            ]
+        })
+        .collect();
+    if !badges.is_empty() {
+        rows.push(Line::from(badges));
+    }
+    if let Some(m) = last {
+        rows.push(Line::from(Span::styled(
+            fit_left(&format!("“{m}”"), iw),
+            Style::new().fg(t().soft).italic(),
+        )));
+    }
+    rows.push(Line::from(Span::styled(
+        "click for the profile",
+        Style::new().fg(t().line),
+    )));
+    let h = rows.len() as u16 + 2;
+    let area = f.area();
+    let y = if row + 1 + h <= area.bottom() {
+        row + 1
+    } else {
+        row.saturating_sub(h)
+    };
+    let rect = Rect {
+        x: x.min(area.right().saturating_sub(w + 2)),
+        y,
+        width: w.min(area.width),
+        height: h,
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(color))
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t().surface).fg(t().fg));
+    lift(f, rect, false);
+    f.render_widget(Paragraph::new(rows).block(block), rect);
 }
 
 // The animations of tachyonfx run over the drawn buffer, at the end of each frame.
