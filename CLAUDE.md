@@ -136,6 +136,8 @@ not a service.
 - The look of a nick is part of the theme (`NickLook`: bold, pill, underline, brackets;
   `[theme] nick_look` for the theme of the config, which is pill by default). The slack header
   row uses it.
+- The channel name before the input is plain bold text in the color of the connection;
+  `[ui] input_chip = true` (F1) puts it on a chip.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

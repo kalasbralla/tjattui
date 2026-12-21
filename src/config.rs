@@ -96,6 +96,8 @@ pub struct UiConfig {
     pub effects: bool,
     // Nerd Font icons, else plain glyphs.
     pub nerd_icons: bool,
+    // The channel name before the input on a chip.
+    pub input_chip: bool,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -126,6 +128,7 @@ impl Default for UiConfig {
             grid_cols: 3,
             effects: true,
             nerd_icons: true,
+            input_chip: false,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -278,6 +281,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("grid_cols", grid_cols, ui.grid_cols as i64);
     put!("effects", effects, ui.effects);
     put!("nerd_icons", nerd_icons, ui.nerd_icons);
+    put!("input_chip", input_chip, ui.input_chip);
     put!(
         "panels",
         panels,

@@ -20,7 +20,7 @@ use crate::theme;
 use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 9] = [
+pub const TOGGLES: [(&str, &str); 10] = [
     ("minimal: chat and input only", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
@@ -30,6 +30,7 @@ pub const TOGGLES: [(&str, &str); 9] = [
     ("hide the links of images", ""),
     ("nerd font icons", ""),
     ("animations", ""),
+    ("channel name on a chip in the input", ""),
 ];
 
 pub const MENU: [(&str, &str); 10] = [
@@ -713,6 +714,7 @@ impl App {
             &mut u.hide_image_urls,
             &mut u.nerd_icons,
             &mut u.effects,
+            &mut u.input_chip,
         ]
         .into_iter()
         .nth(i)

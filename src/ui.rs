@@ -4672,7 +4672,12 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         Conn::Connecting => t().warning,
         Conn::Down(_) => t().error,
     };
-    let prompt = chip(name, t().bg, prompt_color);
+    // The channel name as plain bold text in the color of the connection, or as a chip.
+    let prompt = if app.ui.input_chip {
+        chip(name, t().bg, prompt_color)
+    } else {
+        Span::styled(name.to_string(), Style::new().fg(prompt_color).bold())
+    };
     let sep = Span::styled(" › ", Style::new().fg(t().accent2).bold());
     let prompt_w = prompt.width() + sep.width();
     let avail = (area.width as usize).saturating_sub(prompt_w + 4);
