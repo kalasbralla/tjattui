@@ -71,7 +71,7 @@ The last read line of each buffer is kept in `$XDG_STATE_HOME/tjattui/marks.json
 | `Alt-A` | Next buffer with activity |
 | `Alt-H` | Hide the current buffer |
 | `Alt-G` | Gallery of all images |
-| `Alt-U` | Show only the links of the nick under the cursor word |
+| `Alt-U` | Show only the links of the nick typed before the cursor |
 | `Ctrl-O` | Hint labels on links and images |
 | `Alt-V` / `Alt-P` | Play the video full screen / pause it |
 | `PgUp` / `PgDn`, mouse wheel | Scroll |

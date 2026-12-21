@@ -11,6 +11,8 @@ not a service.
 - `nix run` starts the client with `~/.config/tjattui/config.toml`.
 - `nix flake check` builds the package. There is no module to check.
 - `nix fmt` formats the Nix files with nixfmt.
+- CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, clippy with `-D warnings` and
+  `nix flake check` on each push to main and each pull request.
 
 ## Shape
 

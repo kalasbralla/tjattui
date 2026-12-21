@@ -346,13 +346,13 @@ mod tests {
 
     #[test]
     fn strips_my_nick() {
-        assert_eq!(strip_me("tugg: exakt!", "tugg"), "exakt!");
-        assert_eq!(strip_me("Tugg, hej", "tugg"), "hej");
-        assert_eq!(strip_me("@tugg: ok", "tugg"), "ok");
-        assert_eq!(strip_me("tuggare: ok", "tugg"), "tuggare: ok");
-        assert_eq!(strip_me("tugg:", "tugg"), "tugg:");
-        assert_eq!(strip_me("hej tugg", "tugg"), "hej tugg");
-        assert_eq!(strip_me("åäö", "tuggg"), "åäö");
+        assert_eq!(strip_me("ann: exakt!", "ann"), "exakt!");
+        assert_eq!(strip_me("Ann, hej", "ann"), "hej");
+        assert_eq!(strip_me("@ann: ok", "ann"), "ok");
+        assert_eq!(strip_me("annika: ok", "ann"), "annika: ok");
+        assert_eq!(strip_me("ann:", "ann"), "ann:");
+        assert_eq!(strip_me("hej ann", "ann"), "hej ann");
+        assert_eq!(strip_me("åäö", "annnn"), "åäö");
     }
 
     #[test]
@@ -369,9 +369,9 @@ mod tests {
             own: false,
             topic: false,
         };
-        let ignored = vec!["dubotnik".to_string()];
-        assert!(is_ignored(&line(Some("DuBotnik")), &ignored));
-        assert!(!is_ignored(&line(Some("tugg")), &ignored));
+        let ignored = vec!["linkbot".to_string()];
+        assert!(is_ignored(&line(Some("LinkBot")), &ignored));
+        assert!(!is_ignored(&line(Some("ann")), &ignored));
         assert!(!is_ignored(&line(None), &ignored));
     }
 }

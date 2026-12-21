@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(from_hsl(h, s, l), c);
         assert!(SPECS.iter().map(Spec::theme).any(|t| t.light));
         for t in SPECS.iter().map(Spec::theme) {
-            for n in ["ann", "bob", "batikdruid", "tugg", "x"] {
+            for n in ["ann", "bob", "carol", "dave", "x"] {
                 assert!(contrast(t.nick(n), t.bg) >= 4.5, "{} {n}", t.name);
             }
         }

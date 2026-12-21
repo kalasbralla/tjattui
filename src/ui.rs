@@ -3309,7 +3309,7 @@ pub fn chat_rows(
             None
         };
         let v = shown.as_ref().unwrap_or(l);
-        // A mention drops your nick at its start: "tugg: hi" shows "hi".
+        // A mention drops your nick at its start: "me: hi" shows "hi".
         let short = if v.highlight {
             without_me(v, &b.me)
         } else {
@@ -5243,8 +5243,8 @@ mod tests {
 
     #[test]
     fn fits_names() {
-        assert_eq!(fit_left("styrelserummet", 8), "styrels+");
-        assert_eq!(fit_left("tugg", 8), "tugg");
+        assert_eq!(fit_left("stylesroom", 8), "stylesr+");
+        assert_eq!(fit_left("ann", 8), "ann");
     }
 
     fn text(l: &Line) -> String {

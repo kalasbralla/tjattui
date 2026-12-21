@@ -2385,9 +2385,9 @@ mod tests {
 
     #[test]
     fn scores_fuzzy() {
-        assert!(fuzzy("sty", "#styrelserummet").is_some());
-        assert!(fuzzy("srm", "#styrelserummet").is_some());
-        assert!(fuzzy("xyz", "#styrelserummet").is_none());
+        assert!(fuzzy("sty", "#stylesroom").is_some());
+        assert!(fuzzy("srm", "#stylesroom").is_some());
+        assert!(fuzzy("xyz", "#stylesroom").is_none());
         assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
     }
 

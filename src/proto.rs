@@ -616,7 +616,7 @@ mod tests {
         b.extend(b"str");
         b.extend(2i32.to_be_bytes());
         s(&mut b, "irc_privmsg");
-        s(&mut b, "nick_tugg");
+        s(&mut b, "nick_ann");
         let m = decode(&frame(b)).unwrap();
         let Obj::Htb(pairs) = &m.objects[0] else {
             panic!()
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(item.pointers, vec!["0xabc"]);
         assert_eq!(item.int("number"), Some(3));
         assert_eq!(item.str("full_name"), Some("irc.libera.#x"));
-        assert_eq!(item.strs("tags_array"), vec!["irc_privmsg", "nick_tugg"]);
+        assert_eq!(item.strs("tags_array"), vec!["irc_privmsg", "nick_ann"]);
     }
 
     #[test]
@@ -700,7 +700,7 @@ mod tests {
 
     #[test]
     fn strips_colors() {
-        assert_eq!(strip_colors("\x19F05tugg\x1c"), "tugg");
+        assert_eq!(strip_colors("\x19F05ann\x1c"), "ann");
         assert_eq!(strip_colors("\x19*/12~03a\x19@00123b"), "ab");
         assert_eq!(strip_colors("\x1a\x01bold\x1b\x01 \x19F@*00214x"), "bold x");
         assert_eq!(strip_colors("\x19bFhi\x1912\x19\x1c!"), "hi!");
