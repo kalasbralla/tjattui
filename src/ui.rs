@@ -3444,21 +3444,20 @@ fn preview_rows(
     playing: Option<(&str, bool)>,
 ) -> Vec<Row> {
     let cw = w.clamp(8, 84);
+    // The bar of a card has the color of the nick that posted it.
+    let edge = l.nick.as_deref().map_or(t().accent2, nick_color);
     let row = |mut spans: Vec<Span<'static>>, tint: bool| {
         let mut v = lead();
         if tint {
             let used: usize = spans.iter().map(|s| s.width()).sum();
             spans.push(Span::raw(" ".repeat(cw.saturating_sub(used + 2))));
-            v.push(Span::styled(
-                "▎ ",
-                Style::new().fg(t().accent2).bg(t().card),
-            ));
+            v.push(Span::styled("▎ ", Style::new().fg(edge).bg(t().card)));
             v.extend(spans.into_iter().map(|s| {
                 let style = s.style.bg(t().card);
                 s.style(style)
             }));
         } else {
-            v.push(Span::styled("▎ ", Style::new().fg(t().accent2)));
+            v.push(Span::styled("▎ ", Style::new().fg(edge)));
             v.extend(spans);
         }
         Row::new(Line::from(v))
@@ -3485,12 +3484,15 @@ fn preview_rows(
                 let gap = small.map_or(0, |m| m.cols as usize + 1);
                 let room = cw.saturating_sub(3 + gap);
                 let mut text: Vec<Vec<Span<'static>>> = Vec::new();
-                let site = fit_left(&c.site, room / 2);
+                let site = fit_left(&c.site, (room / 2).saturating_sub(2));
                 let meta = card_meta(c);
-                let mut head = vec![Span::styled(
-                    site.clone(),
-                    Style::new().fg(t().accent2).bold(),
-                )];
+                let mut head = vec![
+                    Span::styled(
+                        format!("{} ", crate::icons::site(url, c.video)),
+                        Style::new().fg(t().accent),
+                    ),
+                    Span::styled(site.clone(), Style::new().fg(t().accent2).bold()),
+                ];
                 if !meta.is_empty() {
                     head.push(Span::styled(
                         fit_left(
@@ -4790,7 +4792,7 @@ mod tests {
         let rows = chat.rows;
         assert_eq!(rows.len(), 20);
         assert!(text(&rows[9]).contains("see http://h/a"));
-        assert!(text(&rows[10]).trim_end().ends_with("▎ h"));
+        assert!(text(&rows[10]).trim_end().ends_with("▎ \u{f0ac} h"));
         assert!(text(&rows[11]).trim_end().ends_with("▎ A page"));
         assert!(text(&rows[12]).trim_end().ends_with("▎ About it"));
         assert!(text(&rows[13]).contains("http://h/i.png"));
@@ -4832,7 +4834,7 @@ mod tests {
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(rows[0].starts_with("       ann ▎hi "));
         assert_eq!(rows[1], "           ▎see http://h/a");
-        assert_eq!(rows[2].trim_end(), "           ▎▎ h");
+        assert_eq!(rows[2].trim_end(), "           ▎▎ \u{f0ac} h");
         assert_eq!(rows[3].trim_end(), "           ▎▎ A page");
         assert_eq!(rows[4].trim_end(), "           ▎▎ About it");
         assert!(rows[5].starts_with("       bob ▎yo "));
@@ -4889,7 +4891,7 @@ mod tests {
         assert_eq!(rows[0], " \u{f004}  ann");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    see http://h/a");
-        assert_eq!(rows[3].trim_end(), "    ▎ h");
+        assert_eq!(rows[3].trim_end(), "    ▎ \u{f0ac} h");
         assert_eq!(rows[6], " \u{f004}  bob");
         assert_eq!(rows[7], "    yo");
         assert_eq!(rows[8], "  → --> ann joined");
