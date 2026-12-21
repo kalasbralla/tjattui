@@ -2941,24 +2941,6 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let x = (lead_w(&app.ui) + 2) as u16;
     for (row, url, rows, cols, small, cut) in chat.slots {
-        if url.starts_with("shape:") {
-            let col = url
-                .split(':')
-                .nth(2)
-                .and_then(|c| c.parse::<u16>().ok())
-                .unwrap_or(0);
-            let slot = Rect {
-                x: inner.x + col,
-                y: inner.y + row as u16,
-                width: inner.width.saturating_sub(col).min(cols),
-                height: 1,
-            };
-            if let Some(p) = app.shape(&url) {
-                f.render_stateful_widget(StatefulImage::default(), slot, p);
-                DRAWN.with_borrow_mut(|d| d.push(slot));
-            }
-            continue;
-        }
         let widget = match cut {
             Some(clip_top) => StatefulImage::default().resize(Resize::Crop(Some(CropOptions {
                 clip_top,
@@ -3869,7 +3851,7 @@ fn slack_rows(
         return out;
     }
     if l.kind == Kind::Msg && l.own && !l.message.is_empty() {
-        out.extend(bubble(l, text_w, theme::mix(t().accent, t().bg, 0.22)));
+        out.extend(bubble(l, text_w, theme::mix(t().accent, t().bg, 0.12)));
         return out;
     }
     let (lead, text_style) = match l.kind {
@@ -3986,8 +3968,8 @@ fn mention_rows(l: &model::Line, text_w: usize, pulse: f32) -> Vec<Row> {
     out
 }
 
-// A message in a speech bubble of color c: half block rows above and below as padding, half
-// block sides, quadrant corners and a tail up to the nick.
+// Your own message as soft pills: each row of the text on a faint tint with round ends, all
+// rows of one width.
 fn bubble(l: &model::Line, text_w: usize, c: Color) -> Vec<Row> {
     let rows = wrap(&l.message, text_w.saturating_sub(4).max(8));
     let bw = rows
@@ -3995,28 +3977,9 @@ fn bubble(l: &model::Line, text_w: usize, c: Color) -> Vec<Row> {
         .map(|r| l.message[r.clone()].width())
         .max()
         .unwrap_or(0);
-    let pad = " ".repeat(AVATAR_W - 1);
-    // The top and the bottom row are images with round corners (App::shape).
-    let hex = match c {
-        Color::Rgb(r, g, b) => format!("{r:02x}{g:02x}{b:02x}"),
-        _ => "000000".to_string(),
-    };
-    let cols = bw + 4;
-    let edge = |top: bool| Row {
-        image: Some((
-            format!(
-                "shape:{}:{}:{cols}:{hex}",
-                if top { "top" } else { "bot" },
-                AVATAR_W - 1
-            ),
-            1,
-            cols as u16,
-            false,
-        )),
-        ..Row::new(Line::raw(""))
-    };
-    let mut out = vec![edge(true)];
-    let base = Style::new().fg(t().bright);
+    let (a, b) = caps();
+    let base = Style::new().fg(t().fg);
+    let mut out = Vec::new();
     for r in rows {
         let w = l.message[r.clone()].width();
         let (spans, links) = styled_range(&l.message, r, &l.urls, &l.paint, base);
@@ -4033,18 +3996,17 @@ fn bubble(l: &model::Line, text_w: usize, c: Color) -> Vec<Row> {
             .collect();
         let mut row = text_row(
             vec![
-                Span::raw(pad.clone()),
-                Span::styled("▐", Style::new().fg(c)),
+                Span::raw(" ".repeat(AVATAR_W - 2)),
+                Span::styled(a, Style::new().bg(c)),
                 Span::styled(" ", Style::new().bg(c)),
             ],
             (spans, links),
         );
         row.line
             .push_span(Span::styled(" ".repeat(bw - w + 1), Style::new().bg(c)));
-        row.line.push_span(Span::styled("▌", Style::new().fg(c)));
+        row.line.push_span(Span::styled(b, Style::new().bg(c)));
         out.push(row);
     }
-    out.push(edge(false));
     out
 }
 
@@ -5027,13 +4989,9 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 4, 0, &ui, &Cache::default(), ChatOpts::default());
+        let chat = chat_rows(&b, 60, 2, 0, &ui, &Cache::default(), ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[2], "   ▐ hello there ▌");
-        let keys: Vec<&str> = chat.slots.iter().map(|s| s.1.as_str()).collect();
-        assert_eq!(keys.len(), 2);
-        assert!(keys[0].starts_with("shape:top:3:15:"));
-        assert!(keys[1].starts_with("shape:bot:3:15:"));
+        assert_eq!(rows[1], "  \u{e0b6} hello there \u{e0b4}");
     }
 
     #[test]
