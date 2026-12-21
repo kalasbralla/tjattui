@@ -100,7 +100,8 @@ not a service.
   heart in tjattis), in the place of the old letter chip. Channels, servers, panel titles and
   link sites have icons.
 - The header has tabs for the pages: chat, gallery, daily, and the nick of an open profile
-  (`Target::View`, `App::go_view`). A click on the stats panel or the stat row opens daily. On
+  (`Target::View`, `App::go_view`). From 110 columns a tab shows its icon and name, from 70
+  its icon only. A click on the stats panel or the stat row opens daily. On
   the daily page a nick of the leaderboard or of who talks when opens its profile; on a profile
   a nick of talks with opens that profile, and a buffer of buffers opens that buffer.
 - Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a

@@ -2104,19 +2104,26 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     .right_aligned();
     let right_w = right.width() as u16;
     // The tabs of the pages.
+    // From 110 columns a tab has its icon and its name, from 70 only its icon. The topic gives
+    // way first.
+    let named = area.width >= 110;
+    let label = |icon: &str, name: &str| {
+        if named {
+            format!("{icon} {name}")
+        } else {
+            icon.to_string()
+        }
+    };
     let mut tabs: Vec<(String, &'static str)> = vec![
-        (format!("{} chat", crate::icons::channel()), "chat"),
-        (format!("{} gallery", crate::icons::image()), "gallery"),
-        (format!("{} daily", crate::icons::stats()), "daily"),
+        (label(crate::icons::channel(), "chat"), "chat"),
+        (label(crate::icons::image(), "gallery"), "gallery"),
+        (label(crate::icons::stats(), "daily"), "daily"),
     ];
     if let Some(p) = &app.profile {
-        tabs.push((
-            format!("{} {}", crate::icons::nick(&t().name), p.nick),
-            "profile",
-        ));
+        tabs.push((label(crate::icons::nick(&t().name), &p.nick), "profile"));
     }
     let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
-    let tabs_w = if area.width > 110 { tabs_w } else { 0 };
+    let tabs_w = if area.width >= 70 { tabs_w } else { 0 };
     let [l, tb, r] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(tabs_w),
