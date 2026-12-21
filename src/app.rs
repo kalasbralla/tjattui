@@ -57,6 +57,8 @@ pub enum Target {
     Nick(String),
     // A buffer by its short name.
     Buffer(String),
+    // Text for the input, as a reaction.
+    Insert(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1235,6 +1237,10 @@ impl App {
             Target::Topic => self.topic_view = true,
             Target::Info(u) => self.link_info = Some(u),
             Target::View(v) => self.go_view(v),
+            Target::Insert(text) => {
+                self.input = text;
+                self.cursor = self.input.chars().count();
+            }
             Target::Nick(n) => {
                 self.daily = None;
                 self.gallery = false;

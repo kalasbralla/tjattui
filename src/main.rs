@@ -7,6 +7,7 @@ mod model;
 mod preview;
 mod profile;
 mod proto;
+mod react;
 mod relay;
 mod theme;
 mod transfer;

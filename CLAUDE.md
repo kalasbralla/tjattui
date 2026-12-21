@@ -116,6 +116,11 @@ not a service.
   into the row under it. The hover pill uses the same ends.
 - The messages of a profile are drawn by `chat_rows` from a buffer with only the lines of the
   nick, so they look like the chat log, with day rules.
+- Reactions follow the fallback grammar of tjatt (`src/react.rs`): a line `<nick>: <1 to 3
+  emoji>` reacts on the newest message of that nick in the 10 minutes and 500 lines before it.
+  The reaction line is hidden, and the message gets a row of chips (emoji and count, accent
+  when one is yours). A click on a chip puts the same reaction in the input. IRCv3
+  `+draft/react` tags are not read yet.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

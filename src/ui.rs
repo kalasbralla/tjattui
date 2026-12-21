@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use chrono::{Local, TimeZone};
@@ -2974,6 +2974,15 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         // The label goes on the bar before the image, so it does not cover the image.
         app.spots.push((slot.x - 2, slot.y, Target::Url(url)));
     }
+    for (row, col, w, text) in chat.reacts {
+        let r = Rect {
+            x: inner.x + col as u16,
+            y: inner.y + row as u16,
+            width: w as u16,
+            height: 1,
+        };
+        app.hits.push((r.intersection(inner), Target::Insert(text)));
+    }
     for (row, l) in chat.links {
         let col = l.col.min(inner.width as usize) as u16;
         let r = Rect {
@@ -3031,6 +3040,8 @@ pub struct Chat {
     pub nicks: Vec<(usize, usize, usize, String)>,
     // The lines of the buffer below the screen, for the scrollbar.
     pub below: usize,
+    // The screen row, the column, the width and the input text of each reaction chip.
+    pub reacts: Vec<(usize, usize, usize, String)>,
     // The rows of the newest line, at the bottom.
     pub newest: usize,
 }
@@ -3052,6 +3063,8 @@ struct Row {
     image: Option<(String, usize, u16, bool)>,
     links: Vec<Link>,
     nick: Option<(usize, usize, String)>,
+    // The column, the width and the text for the input of each reaction chip.
+    reacts: Vec<(usize, usize, String)>,
 }
 
 impl Row {
@@ -3112,11 +3125,19 @@ pub fn chat_rows(
     };
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
+    let addr = |l: &model::Line| l as *const model::Line as usize;
+    let (reacts, hidden) = crate::react::reactions(&b.lines);
+    let hidden: HashSet<usize> = hidden.into_iter().map(|i| addr(&b.lines[i])).collect();
+    let reacts: HashMap<usize, Vec<crate::react::Reaction>> = reacts
+        .into_iter()
+        .map(|(i, r)| (addr(&b.lines[i]), r))
+        .collect();
     let mut iter = b
         .lines
         .iter()
         .rev()
         .filter(|l| ui.joins_parts || l.kind != Kind::Event)
+        .filter(|l| !hidden.contains(&addr(l)))
         .peekable();
     let lead_n = lead_w(ui);
     let lead = || match ui.style {
@@ -3189,6 +3210,9 @@ pub fn chat_rows(
             body
         };
         let extra = preview_rows(l, &lead, w, previews, playing);
+        if let Some(chips) = reacts.get(&addr(l)) {
+            rows.push(react_row(chips, &nick_of(l), &lead));
+        }
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
         spans.push((start, rows.len(), l));
@@ -3253,12 +3277,14 @@ pub fn chat_rows(
     let mut pad = vec![Row::default(); height.saturating_sub(out.len())];
     pad.append(&mut out);
     let mut lines = Vec::new();
+    let mut reacts = Vec::new();
     let mut links = Vec::new();
     let mut nicks = Vec::new();
     for (i, row) in pad.into_iter().enumerate() {
         if let Some((col, w, nick)) = row.nick {
             nicks.push((i, col, w, nick));
         }
+        reacts.extend(row.reacts.into_iter().map(|(c, w, s)| (i, c, w, s)));
         links.extend(row.links.into_iter().map(|l| (i, l)));
         lines.push(row.line);
     }
@@ -3271,6 +3297,7 @@ pub fn chat_rows(
         nicks,
         below,
         newest,
+        reacts,
     }
 }
 
@@ -3312,6 +3339,35 @@ fn fold_row(run: &[&model::Line], lead: &dyn Fn() -> Vec<Span<'static>>) -> Row 
         Style::new().fg(t().dim).italic(),
     ));
     Row::new(Line::from(spans))
+}
+
+// The reactions of a line as chips: the emoji and the count, in the accent when one is yours. A
+// click puts the same reaction in the input.
+fn react_row(
+    chips: &[crate::react::Reaction],
+    parent: &str,
+    lead: &dyn Fn() -> Vec<Span<'static>>,
+) -> Row {
+    let mut spans = lead();
+    let mut col: usize = spans.iter().map(|s| s.width()).sum();
+    let mut hits = Vec::new();
+    for r in chips {
+        let bg = if r.mine {
+            theme::mix(t().accent, t().bg, 0.3)
+        } else {
+            t().overlay
+        };
+        let c = chip(format!("{} {}", r.emoji, r.nicks.len()), t().bright, bg);
+        let w = c.width();
+        hits.push((col, w, format!("{parent}: {}", r.emoji)));
+        spans.push(c);
+        spans.push(Span::raw(" "));
+        col += w + 1;
+    }
+    Row {
+        reacts: hits,
+        ..Row::new(Line::from(spans))
+    }
 }
 
 // The rule above the first line that came after the last visit, as in Slack.
@@ -3364,6 +3420,7 @@ fn text_row(mut spans: Vec<Span<'static>>, text: (Vec<Span<'static>>, Vec<Link>)
         line: Line::from(spans),
         image: None,
         nick: None,
+        reacts: Vec::new(),
         links: text
             .1
             .into_iter()
@@ -4792,6 +4849,24 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(text(&chat.rows[5]), "       bob ▎yo");
+    }
+
+    #[test]
+    fn draws_reactions() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["hi", "ann: 👍"]);
+        for (l, n) in b.lines.iter_mut().zip(["ann", "bob"]) {
+            l.nick = Some(n.into());
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 4, 0, &ui, &Cache::default(), ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(!rows.iter().any(|r| r.contains("ann: 👍")));
+        assert!(rows[3].contains("👍 1"), "{rows:?}");
+        assert_eq!(chat.reacts[0].3, "ann: 👍");
     }
 
     #[test]

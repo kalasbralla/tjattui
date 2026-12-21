@@ -5,8 +5,9 @@ Date: 2026-12-21. Read the repo `CLAUDE.md` first.
 Status (2026-12-21): done are popups with `Shadow` and a dark backdrop, the chat scrollbar,
 tachyonfx (phase 7 effects), readable nick colors, `/me`, Nerd Font icons with a plain
 fallback and a nick mark per theme (6.1, part of 2), identicons on the profile page (part of
-6.2), the link popup and the page tabs. Open: phase 1 tokens, the rest of 2 and 3, 4
-reactions, 5 cards, 6.3 SVG, 8 tooling.
+6.2), the link popup, the page tabs, rounded chips and tabs, and reactions from the fallback
+grammar (4, without the tag form, the picker and the daily stats rule). Open: phase 1 tokens,
+the rest of 2, 3 and 4, 5 cards, 6.3 SVG, 8 tooling.
 
 The goal: message lines, nicks, reactions, `/me` lines and link cards get a clear look of
 their own in each theme, and the UI uses all that ratatui 0.30, ratatui-image and the terminal
