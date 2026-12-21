@@ -75,7 +75,9 @@ not a service.
 - A panel has a rounded box (`panel()`). The sidebar is one box with sections, as batikdruid
   drew it: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
   only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
-  the rest of its title row moves the edge above it.
+  the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
+  scrolls it (`scroll_of`, `↑n` in its title). The links panel leaves out the images. M-g or the
+  `▦` of the images panel opens the gallery page with all images.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

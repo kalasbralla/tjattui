@@ -216,6 +216,12 @@ pub struct App {
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
     pub profile: Option<Profile>,
+    // How many items each panel skips, and the areas where the wheel scrolls a panel (from the
+    // last draw).
+    pub panel_scroll: std::collections::HashMap<String, usize>,
+    pub scroll_rects: Vec<(Rect, String)>,
+    // The page with all images of the buffer.
+    pub gallery: bool,
     // The last drawn screen, the inner area of the chat, and the start and end of a text
     // selection that a drag makes there.
     pub screen: ratatui::buffer::Buffer,
@@ -307,6 +313,9 @@ impl App {
             nick_filter: None,
             nick_hits: Vec::new(),
             profile: None,
+            panel_scroll: Default::default(),
+            scroll_rects: Vec::new(),
+            gallery: false,
             screen: Default::default(),
             chat_rect: Rect::default(),
             selection: None,
@@ -1471,6 +1480,28 @@ impl App {
         if self.daily.is_some() {
             return;
         }
+        // The wheel over a panel scrolls the panel, not the chat.
+        let up = m.kind == MouseEventKind::ScrollUp;
+        if (up || m.kind == MouseEventKind::ScrollDown)
+            && let Some(key) = find(&self.scroll_rects, pos)
+        {
+            let step = if key == "gallery" { 4 } else { 1 };
+            let v = self.panel_scroll.entry(key).or_insert(0);
+            *v = if up {
+                v.saturating_sub(step)
+            } else {
+                *v + step
+            };
+            return;
+        }
+        if self.gallery {
+            if m.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(t) = find(&self.hits, pos)
+            {
+                self.open_target(t, false);
+            }
+            return;
+        }
         if let Some(p) = self.profile.as_mut() {
             match m.kind {
                 MouseEventKind::ScrollUp => p.scroll += 3,
@@ -1564,6 +1595,14 @@ impl App {
     }
 
     fn close_panel(&mut self, name: &str) {
+        if name == "gallery:open" {
+            self.gallery = true;
+            return;
+        }
+        if name == "gallery" {
+            self.gallery = false;
+            return;
+        }
         if name == "profile" {
             self.profile = None;
             return;
@@ -1720,6 +1759,23 @@ impl App {
             }
             return;
         }
+        if self.gallery && self.hint.is_none() {
+            let v = self.panel_scroll.entry("gallery".to_string()).or_insert(0);
+            match k.code {
+                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+                KeyCode::Char('o') if ctrl_of(&k) => self.hint = Some(String::new()),
+                KeyCode::Esc | KeyCode::Char('q') => self.gallery = false,
+                KeyCode::Char('g') if k.modifiers.contains(KeyModifiers::ALT) => {
+                    self.gallery = false
+                }
+                KeyCode::Up => *v = v.saturating_sub(4),
+                KeyCode::Down => *v += 4,
+                KeyCode::PageUp => *v = v.saturating_sub(16),
+                KeyCode::PageDown => *v += 16,
+                _ => {}
+            }
+            return;
+        }
         if self.profile.is_some() && self.hint.is_none() {
             self.on_profile_key(k);
             return;
@@ -1750,6 +1806,7 @@ impl App {
             }
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::F(10) => self.menu = true,
+            KeyCode::Char('g') if alt => self.gallery = true,
             KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),
             KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
             KeyCode::Up if !alt => self.recall(true),

@@ -20,7 +20,7 @@ use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 37] = [
+pub const KEYS: [(&str, &str); 39] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
@@ -45,6 +45,8 @@ pub const KEYS: [(&str, &str); 37] = [
     ("click nick", "the page of the nick"),
     ("  Tab / l / m", "page: tabs / links / mention"),
     ("Esc", "all links again"),
+    ("M-g, ▦", "gallery of all images, Esc back"),
+    ("wheel", "over a panel scrolls the panel"),
     ("F1", "settings, panels and keys"),
     ("F2", "sidebar"),
     ("F3", "channel list"),
@@ -130,6 +132,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.spots.clear();
     app.nick_hits.clear();
     app.edges.clear();
+    app.scroll_rects.clear();
     app.panel_rects.clear();
     app.closers.clear();
     app.menu_rect = None;
@@ -488,8 +491,8 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         }
         match tab {
             0 => draw_messages(f, body),
-            1 => draw_link_cards(f, app, body, Some(&nick), false),
-            _ => draw_images(f, app, body, Some(&nick)),
+            1 => draw_link_cards(f, app, body, Some(&nick), false, "profile-links"),
+            _ => draw_images(f, app, body, Some(&nick), "profile-images"),
         }
     } else {
         let [m, l, i] = Layout::horizontal([
@@ -500,8 +503,8 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         .spacing(1)
         .areas(body);
         draw_messages(f, m);
-        draw_link_cards(f, app, l, Some(&nick), false);
-        draw_images(f, app, i, Some(&nick));
+        draw_link_cards(f, app, l, Some(&nick), false, "profile-links");
+        draw_images(f, app, i, Some(&nick), "profile-images");
     }
 }
 
@@ -1222,6 +1225,12 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         draw_daily(f, app, body);
         return;
     }
+    if app.gallery {
+        app.buffer_hits.clear();
+        draw_images(f, app, body, None, "gallery");
+        closer(f, app, body, "gallery");
+        return;
+    }
     if app.profile.is_some() {
         app.buffer_hits.clear();
         draw_profile(f, app, body);
@@ -1330,11 +1339,13 @@ fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
 
 // A dotted grip in the middle of an edge that a drag moves.
 fn grip(f: &mut Frame, app: &mut App, edge: Rect, d: Drag) {
-    let color = if app.drag.as_ref() == Some(&d) {
-        t().accent
-    } else {
-        t().line
-    };
+    let held = app.drag.as_ref() == Some(&d);
+    // The grip of a title row shows only while it is dragged.
+    if !held && matches!(d, Drag::Panel(_)) {
+        app.edges.push((edge, d));
+        return;
+    }
+    let color = if held { t().accent } else { t().line };
     let (x, y, g) = if edge.width == 1 {
         (edge.x, edge.y + edge.height / 2, "⋮")
     } else {
@@ -1390,8 +1401,10 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
             "links" => draw_links(f, app, *a),
             "mentions" => draw_mentions(f, app, *a),
             "nicks" => {
+                let len = app.buffer().map_or(0, |b| b.nicks.len());
+                let skip = scroll_of(app, "nicks", *a, len);
                 if let Some(b) = app.buffer() {
-                    let rows = draw_nicks(f, b, app.nick_filter.as_deref(), *a);
+                    let rows = draw_nicks(f, b, app.nick_filter.as_deref(), *a, skip);
                     app.nick_hits.extend(rows);
                 }
             }
@@ -1408,6 +1421,17 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
             f.render_widget(b, *a);
         }
         closer(f, app, *a, p);
+        if p == "images" && a.width >= 12 {
+            let r = Rect {
+                x: a.right() - 7,
+                y: a.y,
+                width: 3,
+                height: 1,
+            };
+            f.buffer_mut()
+                .set_string(r.x, r.y, " ▦ ", Style::new().fg(t().accent).bg(t().bg));
+            app.closers.push((r, "gallery:open".to_string()));
+        }
         app.panel_rects.push((*a, p.clone()));
     }
     SECTION.with(|s| s.set(false));
@@ -1627,16 +1651,43 @@ fn image_items(app: &App, nick: Option<&str>) -> Vec<(String, String, i64)> {
 }
 
 fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
-    draw_images(f, app, area, None);
+    draw_images(f, app, area, None, "images");
+}
+
+// The wheel over a panel scrolls it. Returns how many items it skips, at most len - 1.
+fn scroll_of(app: &mut App, key: &str, area: Rect, len: usize) -> usize {
+    app.scroll_rects.push((area, key.to_string()));
+    let skip = app
+        .panel_scroll
+        .get(key)
+        .copied()
+        .unwrap_or(0)
+        .min(len.saturating_sub(1));
+    app.panel_scroll.insert(key.to_string(), skip);
+    skip
+}
+
+fn skipped(skip: usize) -> Span<'static> {
+    if skip > 0 {
+        Span::styled(format!("↑{skip} "), Style::new().fg(t().warning))
+    } else {
+        Span::raw("")
+    }
 }
 
 // The images packed side by side, each with the cells of its small copy and a caption row. The
 // small copy has its own protocol, so the grid never resizes the image of the chat.
-fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>) {
+fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key: &str) {
     let items = image_items(app, nick);
+    let skip = scroll_of(app, key, area, items.len());
     let block = panel(Line::from(vec![
-        title("images"),
+        title(if key == "gallery" {
+            "gallery"
+        } else {
+            "images"
+        }),
         Span::styled(format!("{} ", items.len()), Style::new().fg(t().dim)),
+        skipped(skip),
     ]));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -1650,7 +1701,7 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>) {
     }
     let now = Local::now().timestamp();
     let (mut x, mut y, mut row_h) = (inner.x, inner.y, 0u16);
-    for (url, who, time) in items {
+    for (url, who, time) in items.into_iter().skip(skip) {
         let Some(m) = app
             .previews
             .get_mut(&url)
@@ -2877,7 +2928,13 @@ fn fit_left(s: &str, w: usize) -> String {
 }
 
 // The nicks in groups by their mode. Returns the area and the name of each nick row.
-fn draw_nicks(f: &mut Frame, b: &Buffer, filter: Option<&str>, area: Rect) -> Vec<(Rect, String)> {
+fn draw_nicks(
+    f: &mut Frame,
+    b: &Buffer,
+    filter: Option<&str>,
+    area: Rect,
+    skip: usize,
+) -> Vec<(Rect, String)> {
     let block = panel(Line::from(vec![
         title("nicks"),
         Span::styled(format!("{} ", b.nicks.len()), Style::new().fg(t().dim)),
@@ -2894,7 +2951,7 @@ fn draw_nicks(f: &mut Frame, b: &Buffer, filter: Option<&str>, area: Rect) -> Ve
     let mut hits = Vec::new();
     let mut y = inner.y;
     let mut last = "";
-    for n in &b.nicks {
+    for n in b.nicks.iter().skip(skip) {
         let (name, color) = group(&n.prefix);
         if name != last {
             if y >= inner.bottom() {
@@ -2985,7 +3042,19 @@ fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
     let width = inner.width as usize;
     let now = Local::now().timestamp();
     let mut y = inner.y;
-    for (time, full, name, nick, msg) in all {
+    let skip = scroll_of(app, "mentions", area, all.len());
+    if skip > 0 {
+        f.render_widget(
+            skipped(skip),
+            Rect {
+                x: area.right().saturating_sub(10),
+                width: 5,
+                height: 1,
+                ..area
+            },
+        );
+    }
+    for (time, full, name, nick, msg) in all.into_iter().skip(skip) {
         if y + 2 > inner.bottom() {
             break;
         }
@@ -3044,7 +3113,7 @@ fn card_meta(c: &Card) -> Vec<String> {
 // the nick and the age, the title, the facts and some text. A click opens it.
 fn draw_links(f: &mut Frame, app: &mut App, area: Rect) {
     let filter = app.nick_filter.clone();
-    draw_link_cards(f, app, area, filter.as_deref(), true);
+    draw_link_cards(f, app, area, filter.as_deref(), true, "links");
 }
 
 fn draw_link_cards(
@@ -3053,6 +3122,7 @@ fn draw_link_cards(
     area: Rect,
     filter: Option<&str>,
     clear_hint: bool,
+    key: &str,
 ) {
     let Some(b) = app.buffer() else { return };
     let block = panel(match filter {
@@ -3073,6 +3143,10 @@ fn draw_link_cards(
     }) {
         for r in l.urls.iter().rev() {
             let url = &l.message[r.clone()];
+            // An image is in the images panel.
+            if matches!(app.previews.get(url), Some(Preview::Image(_))) {
+                continue;
+            }
             if !cards.iter().any(|(u, _, _)| u == url) {
                 cards.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
             }
@@ -3080,7 +3154,19 @@ fn draw_link_cards(
     }
     let mut y = inner.y;
     let mut hits = Vec::new();
-    for (url, who, time) in cards {
+    let skip = scroll_of(app, key, area, cards.len());
+    if skip > 0 {
+        f.render_widget(
+            skipped(skip),
+            Rect {
+                x: area.right().saturating_sub(10),
+                width: 5,
+                height: 1,
+                ..area
+            },
+        );
+    }
+    for (url, who, time) in cards.into_iter().skip(skip) {
         let shown = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
         let shown = shown.strip_prefix("www.").unwrap_or(shown);
         let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
@@ -3818,10 +3904,12 @@ mod tests {
         let (spans, links) = styled_range(msg, 0..msg.len(), &urls, &paint, Style::new());
         let red_span = spans.iter().find(|s| s.content == "red").unwrap();
         assert_eq!(red_span.style.fg, Some(t().error));
-        assert!(spans
-            .iter()
-            .filter(|s| s.content.starts_with("http") || s.content.starts_with("/x"))
-            .all(|s| s.style.fg == Some(t().accent)));
+        assert!(
+            spans
+                .iter()
+                .filter(|s| s.content.starts_with("http") || s.content.starts_with("/x"))
+                .all(|s| s.style.fg == Some(t().accent))
+        );
         assert_eq!(links.len(), 1);
         assert_eq!((links[0].col, links[0].width), (7, 10));
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
