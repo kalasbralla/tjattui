@@ -3301,6 +3301,18 @@ pub fn chat_rows(
         if is(l, jump) {
             target = Some((start, rows.len()));
         }
+        // A little air: an empty row under a day rule and where the speaker changes.
+        let speaker = |x: &model::Line| {
+            matches!(x.kind, Kind::Msg | Kind::Action)
+                .then(|| x.nick.as_deref().map(str::to_lowercase))
+                .flatten()
+        };
+        if let Some(o) = older
+            && (day(o.time) != day(l.time)
+                || (speaker(o).is_some() && speaker(l).is_some() && speaker(o) != speaker(l)))
+        {
+            rows.push(Row::default());
+        }
         if let Some(m) = marker
             && l.time > m
             && older.is_none_or(|o| o.time <= m)
@@ -5069,27 +5081,28 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         let ui = style(MsgStyle::Rail);
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
+        let chat = chat_rows(&b, 60, 7, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(rows[0].starts_with("       ann ▎hi "));
         assert_eq!(rows[1], "           ▎see http://h/a");
         assert_eq!(rows[2].trim_end(), "           ▎▎ \u{f0ac} h");
         assert_eq!(rows[3].trim_end(), "           ▎▎ A page");
         assert_eq!(rows[4].trim_end(), "           ▎▎ About it");
-        assert!(rows[5].starts_with("       bob ▎yo "));
-        for r in [&rows[0], &rows[5]] {
+        assert_eq!(rows[5], "");
+        assert!(rows[6].starts_with("       bob ▎yo "));
+        for r in [&rows[0], &rows[6]] {
             assert_eq!(r.width(), 60);
         }
         assert_eq!(
             chat.nicks,
-            vec![(0, 7, 3, "ann".to_string()), (5, 7, 3, "bob".to_string())]
+            vec![(0, 7, 3, "ann".to_string()), (6, 7, 3, "bob".to_string())]
         );
         let ui = UiConfig {
             timestamps: false,
             ..ui
         };
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
-        assert_eq!(text(&chat.rows[5]), "       bob ▎yo");
+        let chat = chat_rows(&b, 60, 7, 0, &ui, &cache, ChatOpts::default());
+        assert_eq!(text(&chat.rows[6]), "       bob ▎yo");
     }
 
     #[test]
@@ -5140,18 +5153,19 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, ChatOpts::default());
+        let chat = chat_rows(&b, 60, 10, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " \u{f004}  \u{e0b6}ann\u{e0b4}");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    see http://h/a");
         assert_eq!(rows[3].trim_end(), "    ▎ \u{f0ac} h");
-        assert_eq!(rows[6], " \u{f004}  \u{e0b6}bob\u{e0b4}");
-        assert_eq!(rows[7], "    yo");
-        assert_eq!(rows[8], "  → --> ann joined");
+        assert_eq!(rows[6], "");
+        assert_eq!(rows[7], " \u{f004}  \u{e0b6}bob\u{e0b4}");
+        assert_eq!(rows[8], "    yo");
+        assert_eq!(rows[9], "  → --> ann joined");
         assert_eq!(
             chat.nicks,
-            vec![(0, 0, 9, "ann".to_string()), (6, 0, 9, "bob".to_string())]
+            vec![(0, 0, 9, "ann".to_string()), (7, 0, 9, "bob".to_string())]
         );
         assert_eq!(chat.links[0].1.col, 8);
     }

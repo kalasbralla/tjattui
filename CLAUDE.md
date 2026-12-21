@@ -143,6 +143,8 @@ not a service.
   variable `nick`): `tugg: hi` shows `hi`, in the chat and in the mentions panel. The mentions
   panel names the buffer only when it is not the open one. A video site keeps its thumbnail in
   a narrow links panel.
+- The chat has a little air: an empty row under each day rule and between two messages of
+  different speakers (in all three styles). Events do not get it.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
