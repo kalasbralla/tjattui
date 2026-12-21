@@ -135,7 +135,7 @@ fn ask_hidden(prompt: &str) -> Result<String> {
 pub async fn run(path: &Path) -> Result<()> {
     println!("tjattui setup: connect to a WeeChat relay.\n");
     print!("{WEECHAT_HELP}");
-    let default = match local_relay() {
+    let mut default = match local_relay() {
         Some((url, conf)) => {
             println!("\nFound a weechat relay in {}.", conf.display());
             url
@@ -170,6 +170,7 @@ pub async fn run(path: &Path) -> Result<()> {
                     );
                 }
                 println!("Try again, or press Ctrl-C to stop.");
+                default = url;
             }
         }
     }
