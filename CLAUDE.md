@@ -149,6 +149,10 @@ not a service.
 - `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles. A
   drag on the edge after the column changes it (`Drag::Gutter`, a `┊` shows while it moves).
   Below 10 the input prompt is an icon (`icons::talk`), not the channel name.
+  A narrow column (under 10) in the classic style shows the nick only on the first line of a
+  run, without its mode sign and cut with `…`, and the time only when it changes.
+- There are no badges (night owl and so on): they were noise. Minimal mode keeps an empty row
+  under the input, so it does not touch the bottom edge.
 - Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
   classic and rail styles a mention has its nick in the warning color and warm text.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a

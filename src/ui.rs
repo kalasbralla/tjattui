@@ -502,7 +502,7 @@ fn hover(f: &mut Frame, app: &mut App) {
     app.hover_nick = Some(name);
 }
 
-// A small card next to a hovered nick: its mode, place, numbers, badges and last message.
+// A small card next to a hovered nick: its mode, place, numbers and last message.
 fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: u16) {
     let Some(b) = app.buffer() else { return };
     let all: Vec<&Buffer> = app.state.buffers.iter().collect();
@@ -562,22 +562,6 @@ fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: u16) {
             ),
         ]),
     ];
-    let hues = rainbow_stops();
-    let badges: Vec<Span> = fx
-        .badges()
-        .into_iter()
-        .take(3)
-        .enumerate()
-        .flat_map(|(i, (b, _))| {
-            [
-                chip(b, t().bg, hues[(i * 3 + 1) % hues.len()]),
-                Span::raw(" "),
-            ]
-        })
-        .collect();
-    if !badges.is_empty() {
-        rows.push(Line::from(badges));
-    }
     if let Some(m) = last {
         rows.push(Line::from(Span::styled(
             fit_left(&format!("“{m}”"), iw),
@@ -759,7 +743,7 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
     ])
     .spacing(2)
     .areas(inner);
-    // The avatar, the name, the place and the badges.
+    // The avatar, the name and the place.
     let av_cols = 14u16.min(who.width);
     let av = app.avatar(&nick, av_cols);
     let av_rows = (av.rows as u16).min(who.height);
@@ -817,21 +801,7 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         ]),
     ];
     f.render_widget(Paragraph::new(rows), side);
-    let mut badges: Vec<Span> = Vec::new();
     let hues = rainbow_stops();
-    for (i, (b, _)) in fx.badges().into_iter().enumerate() {
-        let c = hues[(i * 3 + 1) % hues.len()];
-        badges.push(chip(b, t().bg, c));
-        badges.push(Span::raw(" "));
-    }
-    f.render_widget(
-        Paragraph::new(Line::from(badges)).wrap(ratatui::widgets::Wrap { trim: true }),
-        Rect {
-            y: side.y + 7,
-            height: side.height.saturating_sub(7),
-            ..side
-        },
-    );
     // The numbers as tiles, two rows of four.
     let tiles = [
         (fx.msgs.to_string(), "messages", t().accent),
@@ -1750,10 +1720,12 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
         // A row of air under the header, with a hairline in the color of the header as its edge.
         let head_h = u16::from(area.height >= 20);
-        let [head, air, body] = Layout::vertical([
+        // An empty row at the bottom, so the input does not touch the edge of the window.
+        let [head, air, body, _] = Layout::vertical([
             Constraint::Length(head_h),
             Constraint::Length(head_h),
             Constraint::Fill(1),
+            Constraint::Length(u16::from(area.height >= 12)),
         ])
         .areas(area);
         half(f, air, "▔", t().surface);
@@ -3305,7 +3277,7 @@ pub fn chat_rows(
         let body = match ui.style {
             MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse),
             MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps, nick_w(ui) - 1),
-            MsgStyle::Classic => line_rows(v, width, ui.timestamps, nick_w(ui)),
+            MsgStyle::Classic => line_rows(v, older, width, ui.timestamps, nick_w(ui)),
         };
         let body = if is(l, flash) {
             body.into_iter()
@@ -3800,13 +3772,39 @@ fn tint(l: &model::Line) -> Option<Color> {
     }
 }
 
-fn line_rows(l: &model::Line, width: usize, timestamps: bool, nick_w: usize) -> Vec<Row> {
-    let time = clock(l.time);
+// The classic style. A narrow nick column (under 10) is kept calm: the nick only on the first
+// line of a run, without its mode sign and cut with "…", and the time only when it changes.
+fn line_rows(
+    l: &model::Line,
+    older: Option<&model::Line>,
+    width: usize,
+    timestamps: bool,
+    nick_w: usize,
+) -> Vec<Row> {
+    let narrow = nick_w < 10;
     let (cell_style, text_style) = styles(l, nick_color(&nick_of(l)));
+    let cont = narrow
+        && l.kind == Kind::Msg
+        && l.nick.is_some()
+        && older.is_some_and(|o| {
+            o.kind == Kind::Msg
+                && o.nick == l.nick
+                && l.time - o.time < 600
+                && day(o.time) == day(l.time)
+        });
+    let same_time = narrow && older.is_some_and(|o| clock(o.time) == clock(l.time));
+    let time = if same_time {
+        " ".repeat(5)
+    } else {
+        clock(l.time)
+    };
+    let nick = nick_of(l);
     let cell = match l.kind {
         Kind::Action => "*",
         Kind::Event => event_icon(l).0,
         Kind::Other => other_cell(&l.prefix),
+        _ if cont => "",
+        _ if narrow => nick.as_str(),
         _ => l.prefix.as_str(),
     };
     let gutter = if timestamps {
@@ -3815,7 +3813,11 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool, nick_w: usize) -> 
         nick_w + 1
     };
     let text_w = width.saturating_sub(gutter).max(10);
-    let cell = fit_left(cell, nick_w);
+    let cell = if narrow && cell.width() > nick_w {
+        format!("{}…", fit_left(cell, nick_w).trim_end_matches('+'))
+    } else {
+        fit_left(cell, nick_w)
+    };
     let pad = nick_w - cell.width();
     let tint = tint(l);
     wrap(&l.message, text_w)
@@ -3840,7 +3842,7 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool, nick_w: usize) -> 
                 spans,
                 styled_range(&l.message, r, &l.urls, &l.paint, text_style),
             );
-            if i == 0 && matches!(l.kind, Kind::Msg | Kind::Action) {
+            if i == 0 && !cell.is_empty() && matches!(l.kind, Kind::Msg | Kind::Action) {
                 let col = if timestamps { 6 } else { 0 } + pad;
                 row.nick = Some((col, cell.width(), nick_of(l)));
             }

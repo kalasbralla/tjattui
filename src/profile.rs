@@ -37,39 +37,6 @@ impl Facts {
     pub fn avg_words(&self) -> usize {
         self.words.checked_div(self.msgs).unwrap_or(0)
     }
-
-    // Badges with a short reason, from the facts.
-    pub fn badges(&self) -> Vec<(&'static str, &'static str)> {
-        let mut v = Vec::new();
-        let pct = |n: usize| n * 100 / self.msgs.max(1);
-        let night: u64 = self.hours[0..5].iter().sum();
-        let morning: u64 = self.hours[5..9].iter().sum();
-        if self.rank == 1 && self.msgs >= 5 {
-            v.push(("chatterbox", "the most messages"));
-        }
-        if self.msgs >= 5 && pct(night as usize) >= 30 {
-            v.push(("night owl", "talks after midnight"));
-        }
-        if self.msgs >= 5 && pct(morning as usize) >= 30 {
-            v.push(("early bird", "talks in the morning"));
-        }
-        if self.msgs >= 5 && pct(self.links) >= 20 {
-            v.push(("link dropper", "shares many links"));
-        }
-        if self.msgs >= 5 && pct(self.questions) >= 20 {
-            v.push(("curious", "asks many questions"));
-        }
-        if self.msgs >= 5 && self.avg_words() >= 15 {
-            v.push(("novelist", "writes long messages"));
-        }
-        if self.days >= 5 {
-            v.push(("regular", "here on many days"));
-        }
-        if self.msgs > 0 && self.msgs <= 3 {
-            v.push(("lurker", "mostly reads"));
-        }
-        v
-    }
 }
 
 fn talk(l: &Line) -> bool {
@@ -230,6 +197,5 @@ mod tests {
         assert!(f.words_top.iter().any(|(w, _)| w == "wonderful"));
         assert_eq!(f.longest.as_deref(), Some("what is happening today?"));
         assert_eq!(f.week.iter().flatten().sum::<u64>(), 3);
-        assert!(f.badges().iter().any(|(b, _)| *b == "lurker"));
     }
 }
