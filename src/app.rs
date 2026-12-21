@@ -238,6 +238,11 @@ pub struct App {
     pub nick_filter: Option<String>,
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
+    // The mouse position, and the nick that glows under it.
+    pub hover: Option<Position>,
+    pub hover_nick: Option<String>,
+    // The pointer shape is a hand over a target (OSC 22).
+    pub pointer: bool,
     pub profile: Option<Profile>,
     // How many items each panel skips, and the areas where the wheel scrolls a panel (from the
     // last draw).
@@ -356,6 +361,9 @@ impl App {
             gallery: false,
             tile_cols: crate::preview::TILE_COLS,
             avatars: Default::default(),
+            hover: None,
+            hover_nick: None,
+            pointer: false,
             screen: Default::default(),
             fx: Default::default(),
             fx_last: std::time::Instant::now(),
@@ -1553,6 +1561,10 @@ impl App {
     }
 
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        if m.kind == MouseEventKind::Moved {
+            self.hover = Some(Position::new(m.column, m.row));
+            return;
+        }
         if self.settings.is_some() {
             return;
         }
@@ -2149,6 +2161,16 @@ pub fn selected_text(
 }
 
 // OSC 52 puts the text on the clipboard of the terminal: foot, kitty and tmux know it.
+// The mouse pointer of the terminal: a hand over a target, else the default (OSC 22, foot
+// and kitty, https://codeberg.org/dnkl/foot/src/branch/master/osc-22.md).
+pub fn set_pointer(hand: bool) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let shape = if hand { "pointer" } else { "default" };
+    let _ = write!(out, "\x1b]22;{shape}\x1b\\");
+    let _ = out.flush();
+}
+
 fn copy_osc52(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout();

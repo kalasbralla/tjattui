@@ -201,6 +201,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_switcher(f, app);
     draw_search(f, app);
     draw_viewer(f, app);
+    hover(f, app);
     effects(f, app);
 }
 
@@ -322,6 +323,84 @@ fn lift(f: &mut Frame, rect: Rect, dim: bool) {
     let shadow = Shadow::custom(ratatui::widgets::dimmed()).offset(Offset::new(2, 1));
     f.render_widget(&shadow, rect);
     f.render_widget(Clear, rect);
+}
+
+// A nick under the mouse glows as a button: a pill in its color with soft half block ends, and
+// it lights up when the mouse comes. Each target gets the hand pointer.
+fn hover(f: &mut Frame, app: &mut App) {
+    let Some(pos) = app.hover else {
+        return;
+    };
+    let popup = app.menu || app.topic_view || app.link_info.is_some() || app.switcher.is_some();
+    let nick = if popup {
+        None
+    } else {
+        app.nick_hits
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .cloned()
+            .or_else(|| {
+                app.hits.iter().find_map(|(r, t)| match t {
+                    Target::Nick(n) if r.contains(pos) => Some((*r, n.clone())),
+                    _ => None,
+                })
+            })
+    };
+    let target = nick.is_some()
+        || app.hits.iter().any(|(r, _)| r.contains(pos))
+        || app.closers.iter().any(|(r, _)| r.contains(pos))
+        || app.info_hits.iter().any(|(r, _)| r.contains(pos))
+        || app.tab_hits.iter().any(|(r, _)| r.contains(pos));
+    if target != app.pointer {
+        app.pointer = target;
+        crate::app::set_pointer(target);
+    }
+    let Some((r, name)) = nick else {
+        app.hover_nick = None;
+        app.fx.cancel_unique_effect("hover");
+        return;
+    };
+    // Only the cells of the name: a nick cell can have padding.
+    let buf = f.buffer_mut();
+    let row = r.y;
+    let cells: Vec<u16> = (r.x..r.right())
+        .filter(|&x| x < buf.area.right() && buf[(x, row)].symbol() != " ")
+        .collect();
+    let (Some(&a), Some(&b)) = (cells.first(), cells.last()) else {
+        return;
+    };
+    let color = nick_color(&name);
+    let glow = theme::mix(color, t().bg, 0.32);
+    for x in a..=b {
+        let c = &mut buf[(x, row)];
+        c.set_bg(glow);
+        c.set_fg(t().bright);
+        c.modifier.insert(Modifier::BOLD);
+    }
+    let area = buf.area;
+    for (x, edge) in [(a.checked_sub(1), "▐"), (Some(b + 1), "▌")] {
+        if let Some(x) = x
+            && x < area.right()
+            && buf[(x, row)].symbol() == " "
+        {
+            let c = &mut buf[(x, row)];
+            c.set_symbol(edge);
+            c.set_fg(glow);
+        }
+    }
+    let lit = Rect {
+        x: a.saturating_sub(1),
+        y: row,
+        width: (b + 2).min(area.right()) - a.saturating_sub(1),
+        height: 1,
+    };
+    if app.hover_nick.as_deref() != Some(name.as_str()) && app.ui.effects {
+        app.fx.add_unique_effect(
+            "hover",
+            fx::fade_from(color, t().bg, (260, Interpolation::QuadOut)).with_area(lit),
+        );
+    }
+    app.hover_nick = Some(name);
 }
 
 // The animations of tachyonfx run over the drawn buffer, at the end of each frame.

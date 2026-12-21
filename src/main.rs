@@ -106,6 +106,7 @@ async fn main() -> Result<()> {
         }
     }
     .await;
+    app::set_pointer(false);
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result

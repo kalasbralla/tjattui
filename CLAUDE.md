@@ -103,6 +103,9 @@ not a service.
   (`Target::View`, `App::go_view`). A click on the stats panel or the stat row opens daily. On
   the daily page a nick of the leaderboard or of who talks when opens its profile; on a profile
   a nick of talks with opens that profile, and a buffer of buffers opens that buffer.
+- Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a
+  pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui.rs).
+  Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
