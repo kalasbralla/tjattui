@@ -691,7 +691,8 @@ impl App {
 
     pub fn toggle_value(&self, i: usize) -> bool {
         let u = &self.ui;
-        [
+        // One value for each row of TOGGLES, checked by the compiler.
+        let v: [bool; TOGGLES.len()] = [
             u.minimal,
             u.buffer_list,
             u.side_panels,
@@ -699,12 +700,16 @@ impl App {
             u.timestamps,
             u.joins_parts,
             u.hide_image_urls,
-        ][i]
+            u.nerd_icons,
+            u.effects,
+            u.input_chip,
+        ];
+        v[i]
     }
 
     fn toggle(&mut self, i: usize) {
         let u = &mut self.ui;
-        let v = [
+        let v: [&mut bool; TOGGLES.len()] = [
             &mut u.minimal,
             &mut u.buffer_list,
             &mut u.side_panels,
@@ -715,11 +720,10 @@ impl App {
             &mut u.nerd_icons,
             &mut u.effects,
             &mut u.input_chip,
-        ]
-        .into_iter()
-        .nth(i)
-        .unwrap();
-        *v = !*v;
+        ];
+        if let Some(v) = v.into_iter().nth(i) {
+            *v = !*v;
+        }
         self.save();
     }
 
