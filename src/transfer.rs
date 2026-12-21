@@ -9,9 +9,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::model::Line;
 
-// Paused: the client neither sends nor reads offers. To turn it on again, set this to true and
-// put magic-wormhole-rs back on the PATH in package.nix.
-pub const ENABLED: bool = false;
+// Paused: the client neither sends nor reads offers. To turn it on, build with
+// `--features transfer` and put magic-wormhole-rs on the PATH in package.nix.
+pub const ENABLED: bool = cfg!(feature = "transfer");
 
 pub const CTCP: &str = "TJATTIS-FILE";
 // An offer older than this is history, not a new offer.

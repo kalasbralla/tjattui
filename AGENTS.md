@@ -409,7 +409,8 @@ must change one, change its line too.
 
 ### Paused features
 
-- File transfer is paused (`transfer::ENABLED = false`, and package.nix has no wormhole-rs).
+- File transfer is paused: `transfer::ENABLED` is true only with the Cargo feature `transfer`,
+  and package.nix has no wormhole-rs.
   When on: `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
   buffer (WeeChat shows an unknown CTCP in the server buffer, often hidden), only from the last 10
   minutes. A strip above the input has accept, no, open and dismiss, also M-y and M-n. Files go

@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["weechat", "irc", "tui", "ratatui", "chat"]
 categories = ["command-line-utilities"]
 
+[features]
+# The paused file transfer between tjattis users (src/transfer.rs).
+transfer = []
+
 [dependencies]
 anyhow = "1"
 chrono = "0.4"
