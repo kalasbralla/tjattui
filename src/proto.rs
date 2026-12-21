@@ -286,6 +286,20 @@ pub fn next_frame(acc: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
     }
     let len = u32::from_be_bytes(acc[..4].try_into()?) as usize;
     if !(5..=MAX_FRAME).contains(&len) {
+        if acc.starts_with(b"HTTP") {
+            bail!(
+                "the server answered with HTTP, not the weechat relay protocol: use ws:// or \
+                 wss:// for a web proxy, and make the relay with `/relay add weechat <port>`, \
+                 not `api`"
+            );
+        }
+        // A TLS record starts with its type (20 to 23) and the major version 3, RFC 8446 5.1.
+        if (0x14..=0x17).contains(&acc[0]) && acc[1] == 0x03 {
+            bail!(
+                "the relay uses TLS: tjattui has no TLS over tcp://, so put the relay behind a \
+                 TLS proxy and use wss://, or use a relay without tls."
+            );
+        }
         bail!("bad message length {len}");
     }
     if acc.len() < len {
@@ -520,6 +534,17 @@ pub fn find_urls(s: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_http_and_tls_answers() {
+        let mut http = b"HTTP/1.1 400 Bad Request\r\n".to_vec();
+        let e = next_frame(&mut http).unwrap_err().to_string();
+        assert!(e.contains("HTTP"), "{e}");
+        assert!(e.contains("/relay add weechat"), "{e}");
+        let mut tls = vec![0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x46];
+        let e = next_frame(&mut tls).unwrap_err().to_string();
+        assert!(e.contains("TLS"), "{e}");
+    }
 
     #[test]
     fn rejects_huge_frame() {

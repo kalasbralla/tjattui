@@ -142,7 +142,9 @@ async fn login(url: &str, password: &str) -> Result<(Rx, Tx, Vec<u8>, String)> {
         .await?;
     let hs = timeout(WAIT, read_message(&mut rx, &mut acc))
         .await
-        .context("handshake timed out")??;
+        .context(
+            "handshake timed out: is it a weechat relay? Make it with `/relay add weechat <port>`",
+        )??;
     let field = |key: &str| match hs.objects.first() {
         Some(Obj::Htb(pairs)) => pairs
             .iter()
