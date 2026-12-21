@@ -146,8 +146,10 @@ not a service.
   a narrow links panel.
 - The chat has a little air: an empty row under each day rule and between two messages of
   different speakers (in all three styles). Events do not get it.
-- `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles. A
-  drag on the edge after the column changes it (`Drag::Gutter`, a `┊` shows while it moves).
+- `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles
+  while the sidebar shows, `nick_width_full` while it does not (`SIDE`, `App::side_shown`). A
+  drag on the edge after the column changes the one in use (`Drag::Gutter`, a `┊` shows while
+  it moves).
   Below 10 the input prompt is an icon (`icons::talk`), not the channel name.
   A narrow column (under 10) in the classic style shows the nick only on the first line of a
   run, without its mode sign and cut with `…`, and the time only when it changes.

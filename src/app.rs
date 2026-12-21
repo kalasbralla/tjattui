@@ -274,6 +274,8 @@ pub struct App {
     // The mention bubbles glow until then.
     pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
+    // The sidebar was on screen in the last draw.
+    pub side_shown: bool,
     pub selection: Option<(Position, Position)>,
     pub search: Option<Search>,
     // The line that the next draw puts in the middle, and the one that it lights up.
@@ -383,6 +385,7 @@ impl App {
             fx_started: false,
             pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
+            side_shown: true,
             selection: None,
             search: None,
             jump: None,
@@ -1907,7 +1910,11 @@ impl App {
                     MsgStyle::Classic => x,
                     _ => x + 1,
                 };
-                self.ui.nick_width = w.clamp(3, 20);
+                if self.side_shown {
+                    self.ui.nick_width = w.clamp(3, 20);
+                } else {
+                    self.ui.nick_width_full = w.clamp(3, 20);
+                }
             }
         }
     }

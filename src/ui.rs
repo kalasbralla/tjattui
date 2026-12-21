@@ -117,6 +117,8 @@ fn nick_spans(nick: &str, color: Color) -> Vec<Span<'static>> {
 }
 
 thread_local! {
+    // True while the sidebar is on screen, for the width of the nick column.
+    static SIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     // The colors of the nicks of the open buffer, each one of its own (Theme::assign).
     static NICKS: std::cell::RefCell<HashMap<String, Color>> = std::cell::RefCell::new(HashMap::new());
     // The images of this frame. A popup removes the ones under it, as a sixel would cover it.
@@ -1818,6 +1820,8 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     let room = body.width.saturating_sub(list_w + min_chat);
     let side_w = side_w.min(room);
     let side = app.ui.side_panels && !app.ui.panels.is_empty() && side_w >= 28;
+    SIDE.set(side);
+    app.side_shown = side;
     let [list, center, right] = Layout::horizontal([
         Constraint::Length(list_w),
         Constraint::Fill(1),
@@ -3152,8 +3156,14 @@ fn lead_w(ui: &UiConfig) -> usize {
 }
 
 // The cells of the nick column of the classic and rail styles ([ui] nick_width).
+// The width with the sidebar on screen, or the full width without it.
 fn nick_w(ui: &UiConfig) -> usize {
-    (ui.nick_width as usize).clamp(3, 20)
+    let w = if SIDE.get() {
+        ui.nick_width
+    } else {
+        ui.nick_width_full
+    };
+    (w as usize).clamp(3, 20)
 }
 
 #[derive(Default, Clone, Copy)]
