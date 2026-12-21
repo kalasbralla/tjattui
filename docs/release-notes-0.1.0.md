@@ -28,7 +28,7 @@ layout, with link cards, images and themes.
 tjattui is made for Linux.
 
 ```sh
-cargo install --git https://github.com/kalasbralla/tjattui --tag v0.1.0
+cargo install --locked --git https://github.com/kalasbralla/tjattui --tag v0.1.0
 ```
 
 You need a recent stable Rust (tested with 1.98) and a C compiler. `ffmpeg`, `yt-dlp`, `mpv`

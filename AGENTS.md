@@ -191,7 +191,10 @@ must change one, change its line too.
   tick when its time changes. So an edit by hand applies at once and is never overwritten.
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
-  aws-lc-rs and its C build out of the package.
+  aws-lc-rs and its C build out of the package. rustls 0.23.48 deprecates the ring provider,
+  because ring has no post-quantum key exchange, and it has no ring replacement. So the call
+  has `#[allow(deprecated)]`. The install commands use `--locked`, so a user gets the tested
+  `Cargo.lock`.
 - The arguments are `setup`, `-h`/`--help` and `-V`/`--version` (`HELP` in main.rs). Each other
   argument gives the usage line and exit code 2, so a typo never starts the TUI.
 - After a failed try, the setup offers the address of that try as the next default.

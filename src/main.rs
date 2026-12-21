@@ -49,6 +49,8 @@ In the client, F1 shows the settings and the keys.
 #[tokio::main]
 async fn main() -> Result<()> {
     // reqwest is built with rustls-no-provider, so it needs a process default provider.
+    // rustls 0.23.48 deprecates ring for its lack of post-quantum key exchange, see AGENTS.md.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {

@@ -54,7 +54,7 @@ client. Thus you stay connected when you close tjattui.
 2. Install tjattui (see [Install](#install) for the details):
 
    ```sh
-   cargo install --git https://github.com/kalasbralla/tjattui
+   cargo install --locked --git https://github.com/kalasbralla/tjattui
    ```
 
    With Nix, you do not install it: `nix run github:kalasbralla/tjattui`.
@@ -111,7 +111,7 @@ You need a recent stable Rust (tested with 1.98, from [rustup](https://rustup.rs
 distribution) and a C compiler.
 
 ```sh
-cargo install --git https://github.com/kalasbralla/tjattui
+cargo install --locked --git https://github.com/kalasbralla/tjattui
 ```
 
 These tools are optional. When they are on the `PATH`, tjattui uses them:
