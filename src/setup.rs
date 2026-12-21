@@ -1,7 +1,8 @@
+use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, bail};
@@ -40,6 +41,46 @@ pub fn relay_url(input: &str) -> String {
     } else {
         format!("tcp://{s}:9000")
     }
+}
+
+// The port of the first plain weechat relay in the [port] section of a relay.conf.
+// A tls relay needs a TLS proxy, and api is another protocol, so both are left out.
+pub fn relay_port(conf: &str) -> Option<u16> {
+    let mut section = "";
+    for line in conf.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+            continue;
+        }
+        let Some((name, port)) = line.split_once('=') else {
+            continue;
+        };
+        let parts: Vec<&str> = name.trim().split('.').collect();
+        if section == "[port]"
+            && parts.last() == Some(&"weechat")
+            && !parts.iter().any(|p| *p == "tls" || *p == "unix")
+        {
+            return port.trim().parse().ok();
+        }
+    }
+    None
+}
+
+// The relay of a WeeChat on this machine, and the relay.conf where it was found.
+fn local_relay() -> Option<(String, PathBuf)> {
+    let home = PathBuf::from(env::var_os("HOME")?);
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    [
+        config.join("weechat/relay.conf"),
+        home.join(".weechat/relay.conf"),
+    ]
+    .into_iter()
+    .find_map(|p| {
+        let port = relay_port(&fs::read_to_string(&p).ok()?)?;
+        Some((format!("tcp://127.0.0.1:{port}"), p))
+    })
 }
 
 // Set url and password_command and keep the rest. A new file starts from the example.
@@ -94,10 +135,17 @@ fn ask_hidden(prompt: &str) -> Result<String> {
 pub async fn run(path: &Path) -> Result<()> {
     println!("tjattui setup: connect to a WeeChat relay.\n");
     print!("{WEECHAT_HELP}");
+    let default = match local_relay() {
+        Some((url, conf)) => {
+            println!("\nFound a weechat relay in {}.", conf.display());
+            url
+        }
+        None => DEFAULT.to_string(),
+    };
     loop {
-        let input = ask(&format!("\nRelay address [{DEFAULT}]: "))?;
+        let input = ask(&format!("\nRelay address [{default}]: "))?;
         let url = relay_url(if input.trim().is_empty() {
-            DEFAULT
+            &default
         } else {
             &input
         });
@@ -113,7 +161,93 @@ pub async fn run(path: &Path) -> Result<()> {
                 println!("Saved {} and {}.", path.display(), file.display());
                 return Ok(());
             }
-            Err(e) => println!("failed: {e:#}\nTry again, or press Ctrl-C to stop."),
+            Err(e) => {
+                let e = format!("{e:#}");
+                println!("failed: {e}");
+                if e.contains("Connection refused") {
+                    println!(
+                        "Is WeeChat running with a relay on that port? In WeeChat: /relay list"
+                    );
+                }
+                println!("Try again, or press Ctrl-C to stop.");
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn relay_port_of_weechat() {
+        let conf = "[network]\nbind_address = \"\"\n\n[port]\napi = 9003\ntls.weechat = 9001\nipv4.weechat = 9002\nweechat = 9000\n\n[path]\n";
+        assert_eq!(relay_port(conf), Some(9002));
+        assert_eq!(relay_port("[port]\napi = 9003\ntls.weechat = 9001\n"), None);
+        assert_eq!(relay_port("[look]\nweechat = 9000\n"), None);
+    }
+
+    #[test]
+    fn relay_urls() {
+        assert_eq!(relay_url("box"), "tcp://box:9000");
+        assert_eq!(relay_url(" box:9001 "), "tcp://box:9001");
+        assert_eq!(relay_url("tcp://box:9000"), "tcp://box:9000");
+        assert_eq!(relay_url("ws://box/weechat"), "ws://box/weechat");
+        assert_eq!(relay_url("wss://box/weechat"), "wss://box/weechat");
+        assert_eq!(relay_url("http://box/weechat"), "ws://box/weechat");
+        assert_eq!(relay_url("https://box/weechat"), "wss://box/weechat");
+    }
+
+    #[test]
+    fn new_config_from_example() {
+        let dir = env::temp_dir().join(format!("tjattui-setup-new-{}", std::process::id()));
+        let path = dir.join("tjattui").join("config.toml");
+        let pw = dir.join("tjattui").join("password");
+        write_config(&path, "tcp://box:9000", &pw).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(doc["url"].as_str(), Some("tcp://box:9000"));
+        assert_eq!(
+            doc["password_command"].as_str(),
+            Some(format!("cat '{}'", pw.display()).as_str())
+        );
+        assert!(text.contains("# [ui]"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn existing_config_keeps_the_rest() {
+        let dir = env::temp_dir().join(format!("tjattui-setup-old-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            &path,
+            "# mine\nurl = \"tcp://old:1\"\n\n[ui]\nstyle = \"rail\"\n",
+        )
+        .unwrap();
+        write_config(&path, "wss://new/weechat", &dir.join("password")).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# mine\n"));
+        assert!(text.contains("url = \"wss://new/weechat\""));
+        assert!(text.contains("style = \"rail\""));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn password_file_is_private() {
+        let dir = env::temp_dir().join(format!("tjattui-setup-pw-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("password");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        save_password(&path, "s3cret").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "s3cret\n");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
