@@ -138,6 +138,11 @@ not a service.
   row uses it.
 - The channel name before the input is plain bold text in the color of the connection;
   `[ui] input_chip = true` (F1) puts it on a chip.
+- The chat is always a box titled with the buffer, its members and its lines, also in minimal
+  mode. A mention drops your nick at its start (`model::strip_me`, `Buffer::me` from the local
+  variable `nick`): `tugg: hi` shows `hi`, in the chat and in the mentions panel. The mentions
+  panel names the buffer only when it is not the open one. A video site keeps its thumbnail in
+  a narrow links panel.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

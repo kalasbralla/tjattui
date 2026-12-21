@@ -37,6 +37,8 @@ pub struct Nick {
 #[derive(Debug, Clone, Default)]
 pub struct Buffer {
     pub ptr: String,
+    // Your nick in this buffer (local variable "nick").
+    pub me: String,
     pub number: i64,
     pub full_name: String,
     pub short_name: String,
@@ -247,7 +249,28 @@ impl State {
         }
         if let Some(vars) = item.map("local_variables") {
             b.kind = vars.get("type").cloned().unwrap_or_default();
+            if let Some(n) = vars.get("nick") {
+                b.me = n.clone();
+            }
         }
+    }
+}
+
+// The text after a leading "<me>:" or "<me>," (also "@<me>"), else the whole text.
+pub fn strip_me<'a>(msg: &'a str, me: &str) -> &'a str {
+    if me.is_empty() {
+        return msg;
+    }
+    let s = msg.strip_prefix('@').unwrap_or(msg);
+    match s.get(..me.len()) {
+        Some(head) if head.eq_ignore_ascii_case(me) => {
+            let rest = &s[me.len()..];
+            match rest.strip_prefix([':', ',']) {
+                Some(r) if !r.trim().is_empty() => r.trim_start(),
+                _ => msg,
+            }
+        }
+        _ => msg,
     }
 }
 
@@ -316,6 +339,17 @@ fn parse_nick(item: &Item) -> Option<Nick> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_my_nick() {
+        assert_eq!(strip_me("tugg: exakt!", "tugg"), "exakt!");
+        assert_eq!(strip_me("Tugg, hej", "tugg"), "hej");
+        assert_eq!(strip_me("@tugg: ok", "tugg"), "ok");
+        assert_eq!(strip_me("tuggare: ok", "tugg"), "tuggare: ok");
+        assert_eq!(strip_me("tugg:", "tugg"), "tugg:");
+        assert_eq!(strip_me("hej tugg", "tugg"), "hej tugg");
+        assert_eq!(strip_me("åäö", "tuggg"), "åäö");
+    }
 
     #[test]
     fn ignores_nicks() {

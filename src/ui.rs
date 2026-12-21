@@ -2940,23 +2940,18 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(p.block(panel(title("chat"))), area);
         return;
     };
-    let block = if app.compact {
-        Block::new()
-            .padding(Padding::horizontal(2))
-            .style(Style::new().bg(t().bg).fg(t().fg))
-    } else {
-        let glyph = if b.kind == "private" { "@" } else { "" };
-        panel(Line::from(vec![
-            Span::styled(
-                format!(" {glyph}{} ", b.name()),
-                Style::new().fg(t().bright).bold(),
-            ),
-            Span::styled(
-                format!("{} members · {} lines ", b.nicks.len(), b.lines.len()),
-                Style::new().fg(t().dim),
-            ),
-        ]))
-    };
+    // The chat is a box with the name of the buffer and its numbers, also in minimal mode.
+    let glyph = if b.kind == "private" { "@" } else { "" };
+    let block = panel(Line::from(vec![
+        Span::styled(
+            format!(" {glyph}{} ", b.name()),
+            Style::new().fg(t().bright).bold(),
+        ),
+        Span::styled(
+            format!("{} members · {} lines ", b.nicks.len(), b.lines.len()),
+            Style::new().fg(t().dim),
+        ),
+    ]));
     let inner = block.inner(area);
     let playing = app
         .player
@@ -3008,18 +3003,10 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             .thumb_symbol("┃")
             .track_style(Style::new().fg(t().line))
             .thumb_style(Style::new().fg(t().accent));
-        let r = if app.compact {
-            Rect {
-                x: area.right().saturating_sub(1),
-                width: 1,
-                ..area
-            }
-        } else {
-            Rect {
-                y: area.y + 1,
-                height: area.height.saturating_sub(2),
-                ..area
-            }
+        let r = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(2),
+            ..area
         };
         f.render_stateful_widget(bar, r, &mut state);
     }
@@ -3282,6 +3269,13 @@ pub fn chat_rows(
             None
         };
         let v = shown.as_ref().unwrap_or(l);
+        // A mention drops your nick at its start: "tugg: hi" shows "hi".
+        let short = if v.highlight {
+            without_me(v, &b.me)
+        } else {
+            None
+        };
+        let v = short.as_ref().unwrap_or(v);
         let body = match ui.style {
             MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse),
             MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps),
@@ -3467,6 +3461,26 @@ fn new_rule(width: usize) -> Row {
         Span::styled(label, Style::new().fg(t().error).bold()),
         Span::styled("──", Style::new().fg(t().error)),
     ]))
+}
+
+// The line without "<me>:" at its start, or None when it has no such start.
+fn without_me(l: &model::Line, me: &str) -> Option<model::Line> {
+    let rest = model::strip_me(&l.message, me);
+    if rest.len() == l.message.len() {
+        return None;
+    }
+    let cut = l.message.len() - rest.len();
+    Some(model::Line {
+        message: rest.to_string(),
+        urls: crate::proto::find_urls(rest),
+        paint: l
+            .paint
+            .iter()
+            .filter(|(r, _)| r.start >= cut)
+            .map(|(r, p)| (r.start - cut..r.end - cut, *p))
+            .collect(),
+        ..l.clone()
+    })
 }
 
 // The line without the links that have an image preview, or None when it has none.
@@ -4338,11 +4352,12 @@ fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
                 b.full_name.clone(),
                 b.name().to_string(),
                 l.nick.clone().unwrap_or_default(),
-                l.message.clone(),
+                model::strip_me(&l.message, &b.me).to_string(),
             ));
         }
     }
     all.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let current = app.current.clone();
     let block = panel(Line::from(vec![
         ititle(crate::icons::at(), "mentions"),
         Span::styled(format!("{} ", all.len()), Style::new().fg(t().dim)),
@@ -4376,11 +4391,19 @@ fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
         if y + 2 > inner.bottom() {
             break;
         }
-        let head = Line::from(vec![
-            Span::styled(format!("{name} "), Style::new().fg(t().accent2).bold()),
+        // The buffer shows only when it is not the open one, and your nick at the start goes.
+        let mut head = Vec::new();
+        if Some(full.as_str()) != current.as_deref() {
+            head.push(Span::styled(
+                format!("{name} "),
+                Style::new().fg(t().accent2).bold(),
+            ));
+        }
+        head.extend([
             Span::styled(nick.clone(), Style::new().fg(nick_color(&nick))),
             Span::styled(format!(" · {}", age(now - time)), Style::new().fg(t().dim)),
         ]);
+        let head = Line::from(head);
         let text = Line::from(Span::styled(fit_left(&msg, width), Style::new().fg(t().fg)));
         let r = Rect {
             y,
@@ -4500,7 +4523,8 @@ fn draw_link_cards(
         };
         let image = matches!(app.previews.get(&url), Some(Preview::Image(_)));
         // A narrow panel keeps its columns for the text.
-        let small = small.filter(|_| width >= 40);
+        // A video site keeps its thumbnail also in a narrow panel.
+        let small = small.filter(|_| width >= 40 || preview::is_video_site(&url));
         let gap = small.map_or(0, |(c, _)| c as usize + 1);
         let tw = width.saturating_sub(gap);
         let mut rows: Vec<Line> = Vec::new();
