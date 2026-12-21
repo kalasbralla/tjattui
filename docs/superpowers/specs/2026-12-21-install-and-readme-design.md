@@ -9,8 +9,9 @@ their WeeChat, and see from the README what it looks like.
 
 ## Scope
 
-In scope: Linux, install from source (cargo) and with Nix. Not in scope: crates.io, release
-binaries, macOS, Windows, AUR, nixpkgs, a `--demo` flag.
+In scope: Linux, install from source (cargo) and with Nix, and an easy way to connect a relay.
+A macOS user can try to build it alone; the README says that it is not tested. Not in scope:
+crates.io, release binaries, macOS, Windows, AUR, nixpkgs, a `--demo` flag.
 
 ## 1. README
 
@@ -19,16 +20,34 @@ binaries, macOS, Windows, AUR, nixpkgs, a `--demo` flag.
   `yt-dlp`, `mpv`, `xdg-open`.
 - Nix: `nix run github:kalasbralla/tjattui`, the flake as an input of a NixOS config, and the
   home-manager example that is in the README now.
-- WeeChat side: the commands that add a `weechat` relay with a password and
-  `relay.network.password_hash_algo` set to `plain`, and one line about wss behind a proxy.
+- WeeChat side: the commands that add a `weechat` relay with a password, a note that
+  `relay.network.password_hash_algo` must allow `plain` (the default `*` does), one line about
+  wss behind a proxy, and `tjattui setup`.
 - Screenshots from `docs/screens/` at the top and in a short tour.
 
-## 2. First run
+## 2. Connect a relay: `tjattui setup`
 
-`src/config.rs`: when the config file does not exist, write `config.example.toml` (embedded
-with `include_str!`) to the config path, print that path and "set `url` and
-`password_command`", and exit with code 1. `TJATTUI_URL` and `TJATTUI_PASSWORD` still work
-without a file: when both are set, no file is written. One unit test.
+A new user must not have to write a config by hand.
+
+- `tjattui setup` asks for the relay address and the password, tests them, and saves them.
+  It runs by itself at start when there is no config file, `TJATTUI_URL` and
+  `TJATTUI_PASSWORD` are not both set, and stdin is a terminal.
+- Before the questions it prints the WeeChat commands that make a relay:
+  `/secure set relay <password>`, `/set relay.network.password "${sec.data.relay}"`,
+  `/relay add weechat 9000`.
+- The address can be `host`, `host:port`, `tcp://`, `ws://`, `wss://`, `http://` or
+  `https://` (`relay_url` in `src/setup.rs`). A bare host gets port 9000; `http` becomes `ws`
+  and `https` becomes `wss`.
+- The password is read with the echo off (`stty -echo`).
+- The test is the real login of `src/relay.rs` (`relay::check`: connect, handshake, init, `info
+  version`). On success it prints the WeeChat version. On failure it prints the error and asks
+  again.
+- The password goes to `$XDG_CONFIG_HOME/tjattui/password` with mode 600. The config gets `url`
+  and `password_command = "cat '<that file>'"`, so the password is still never in
+  `config.toml`. A new config starts from `config.example.toml`; an existing one keeps its
+  other keys and comments (`toml_edit`).
+- Unit tests: `relay_url`, the config for a new and for an existing file, the mode of the
+  password file.
 
 ## 3. Screenshots
 
@@ -36,16 +55,17 @@ without a file: when both are set, no file is written. One unit test.
 (`weechat-headless`), `tmux`, `charm-freeze`, `librsvg` (`rsvg-convert`).
 
 1. Start `weechat-headless` with `--dir` in a temp folder. It loads a relay on `127.0.0.1` with
-   a fixed test password and `password_hash_algo` `plain`.
+   a fixed test password. The default `password_hash_algo` `*` accepts plain.
 2. A seed script (WeeChat Python) makes 3 or 4 made-up channels with topics, about 15 nicks in
-   the nicklists, messages over the fixed day 2026-12-10, a mention of the own nick, reactions
+   the nicklists, messages of the last 5 hours (F7 shows today), a mention of the own nick, reactions
    in the form `nick: emoji`, and a few links to public images so that cards and thumbnails
    show. All names are made up.
 3. Build tjattui (`cargo build --release`) and run it in `tmux -L tjt-screens` with its own
    `XDG_CONFIG_HOME` and `XDG_STATE_HOME` in the temp folder. The config sets
    `effects = false`.
 4. For each shot, send its keys and wait until the screen does not change: chat at 160x45
-   (sidebar) and 100x30 (minimal), F6 theme picker, a profile, F7 daily stats, Alt-G gallery.
+   (sidebar) and 100x30 (minimal), F6 theme picker, F7 daily stats, Alt-G gallery. A profile
+   needs a mouse click, so it has no picture.
 5. `tmux capture-pane -e`, then `freeze` to SVG with `-b` set to the theme bg, then
    `rsvg-convert` to `docs/screens/<name>.png`. The PNGs are committed.
 6. Stop tmux and WeeChat and delete the temp folder.
@@ -55,7 +75,8 @@ drops the color of bold text after a color code (see `CLAUDE.md`), which is acce
 
 ## Testing
 
-- `nix develop -c cargo test` covers the first run.
+- `nix develop -c cargo test` covers `relay_url` and the files that the setup writes.
+- `tjattui setup` against the WeeChat of the screenshot run connects and writes both files.
 - `scripts/screens.sh` makes all PNGs with no error, and a look at each PNG shows the made-up
   data, not an error screen.
 - `nix flake check` passes.
