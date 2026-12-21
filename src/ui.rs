@@ -122,8 +122,64 @@ fn ititle(icon: &str, s: &str) -> Span<'static> {
     Span::styled(format!(" {icon} {s} "), Style::new().fg(t().accent).bold())
 }
 
+// A rounded chip: with Nerd Fonts its ends are half circles, which round_caps colors.
 fn chip(s: impl Into<String>, fg: Color, bg: Color) -> Span<'static> {
-    Span::styled(format!(" {} ", s.into()), Style::new().fg(fg).bg(bg).bold())
+    let (l, r) = caps();
+    Span::styled(
+        format!("{l}{}{r}", s.into()),
+        Style::new().fg(fg).bg(bg).bold(),
+    )
+}
+
+fn caps() -> (&'static str, &'static str) {
+    if crate::icons::nerd() {
+        (CAP_L, CAP_R)
+    } else {
+        (" ", " ")
+    }
+}
+
+// Powerline extra glyphs of Nerd Fonts: left and right half circle.
+const CAP_L: &str = "\u{e0b6}";
+const CAP_R: &str = "\u{e0b4}";
+
+// A tab: the active one has the color of the page under it.
+fn tab(label: &str, active: bool) -> Span<'static> {
+    let (l, r) = caps();
+    let style = if active {
+        Style::new().fg(t().accent).bg(t().bg).bold()
+    } else {
+        Style::new().fg(t().soft).bg(t().overlay)
+    };
+    Span::styled(format!("{l}{label}{r}"), style)
+}
+
+// The ends of each chip get the color of the chip in front and of the cell next to them behind.
+fn round_caps(f: &mut Frame) {
+    let buf = f.buffer_mut();
+    let area = buf.area;
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let sym = buf[(x, y)].symbol().to_string();
+            let left = sym == CAP_L;
+            if !left && sym != CAP_R {
+                continue;
+            }
+            let own = buf[(x, y)].bg;
+            let side = if left {
+                x.checked_sub(1).filter(|&n| n >= area.left())
+            } else {
+                Some(x + 1).filter(|&n| n < area.right())
+            };
+            let behind = side
+                .map(|n| &buf[(n, y)])
+                .filter(|c| c.symbol() != CAP_L && c.symbol() != CAP_R)
+                .map_or(t().bg, |c| if c.bg == Color::Reset { t().bg } else { c.bg });
+            let c = &mut buf[(x, y)];
+            c.set_fg(own);
+            c.set_bg(behind);
+        }
+    }
 }
 
 // Each character gets a color between a and b.
@@ -202,6 +258,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_search(f, app);
     draw_viewer(f, app);
     hover(f, app);
+    round_caps(f);
     effects(f, app);
 }
 
@@ -378,14 +435,14 @@ fn hover(f: &mut Frame, app: &mut App) {
         c.modifier.insert(Modifier::BOLD);
     }
     let area = buf.area;
-    for (x, edge) in [(a.checked_sub(1), "▐"), (Some(b + 1), "▌")] {
+    for (x, edge) in [(a.checked_sub(1), caps().0), (Some(b + 1), caps().1)] {
         if let Some(x) = x
             && x < area.right()
             && buf[(x, row)].symbol() == " "
         {
             let c = &mut buf[(x, row)];
             c.set_symbol(edge);
-            c.set_fg(glow);
+            c.set_bg(glow);
         }
     }
     let lit = Rect {
@@ -603,6 +660,26 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|l| (l.time, l.message.clone()))
         .collect();
     let chan = b.name().to_string();
+    // The lines of the nick as a buffer of their own, drawn as the chat draws a log.
+    let log = Buffer {
+        lines: b
+            .lines
+            .iter()
+            .filter(|l| matches!(l.kind, Kind::Msg | Kind::Action))
+            .filter(|l| {
+                l.nick
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&nick))
+            })
+            .cloned()
+            .collect(),
+        nicks: b.nicks.clone(),
+        ..Default::default()
+    };
+    let log_ui = UiConfig {
+        hide_image_urls: false,
+        ..app.ui.clone()
+    };
     let wide = area.width >= 120;
     let band_h = if wide && area.height >= 34 { 8 } else { 0 };
     let [head, band, tabs, body] = Layout::vertical([
@@ -903,27 +980,6 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
             .collect();
         f.render_widget(Paragraph::new(rows), inner);
     }
-    // The messages, with the day when it is not today.
-    let today = day(now);
-    let msg_lines = |w: usize| -> Vec<Line<'static>> {
-        let mut out = Vec::new();
-        for (time, message) in &mine {
-            let when = match Local.timestamp_opt(*time, 0).single() {
-                Some(t) if Some(t.date_naive()) == today => t.format("%H:%M").to_string(),
-                Some(t) => t.format("%-d %b %H:%M").to_string(),
-                None => String::new(),
-            };
-            out.push(Line::from(Span::styled(when, Style::new().fg(t().dim))));
-            for r in wrap(message, w.max(10)) {
-                out.push(Line::from(Span::styled(
-                    message[r].to_string(),
-                    Style::new().fg(t().fg),
-                )));
-            }
-            out.push(Line::default());
-        }
-        out
-    };
     let draw_messages = |f: &mut Frame, a: Rect| {
         let block = panel(Line::from(vec![
             title("messages"),
@@ -931,27 +987,28 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         ]));
         let inner = block.inner(a);
         f.render_widget(block, a);
-        let lines = msg_lines(inner.width as usize);
-        let skip = scroll.min(lines.len().saturating_sub(1));
-        f.render_widget(Paragraph::new(lines[skip..].to_vec()), inner);
+        let chat = chat_rows(
+            &log,
+            inner.width as usize,
+            inner.height as usize,
+            scroll,
+            &log_ui,
+            &Cache::default(),
+            ChatOpts::default(),
+        );
+        f.render_widget(Paragraph::new(chat.rows), inner);
     };
     app.tab_hits.clear();
     if tabs.height > 0 {
         let mut x = tabs.x + 1;
         for (i, name) in PROFILE_TABS.iter().enumerate() {
-            let label = format!(" {name} ");
-            let w = label.width() as u16;
-            let style = if i == tab {
-                Style::new().fg(t().bg).bg(t().accent).bold()
-            } else {
-                Style::new().fg(t().soft).bg(t().overlay)
-            };
+            let w = name.width() as u16 + 2;
             let r = Rect {
                 x,
                 width: w,
                 ..tabs
             };
-            f.render_widget(Line::from(Span::styled(label, style)), r);
+            f.render_widget(Line::from(self::tab(name, i == tab)), r);
             app.tab_hits.push((r, i));
             x += w + 1;
         }
@@ -2026,14 +2083,18 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         let mut x = tb.x;
         for (label, v) in tabs {
             let w = label.width() as u16 + 2;
-            let style = if v == now {
-                Style::new().fg(t().bg).bg(t().accent).bold()
-            } else {
-                Style::new().fg(t().soft).bg(t().overlay)
-            };
             let r = Rect { x, width: w, ..tb };
-            f.render_widget(Line::from(Span::styled(format!(" {label} "), style)), r);
+            f.render_widget(Line::from(tab(&label, v == now)), r);
             app.hits.push((r, Target::View(v)));
+            // In minimal mode the active tab runs into the page under it.
+            if v == now && app.compact && r.bottom() < f.area().bottom() {
+                let buf = f.buffer_mut();
+                for cx in r.left()..r.right() {
+                    let c = &mut buf[(cx, r.y + 1)];
+                    c.set_symbol(" ");
+                    c.set_bg(t().bg);
+                }
+            }
             x += w + 1;
         }
     }

@@ -110,6 +110,12 @@ not a service.
   and its last message.
 - Images have rounded corners in their pixels (`preview::round`, blended into the bg of the
   theme, or the card tint for card thumbnails): chat images, tiles, card thumbnails, avatars.
+- Chips and tabs are rounded: `chip()` and `tab()` put the Nerd Font half circles U+E0B6 and
+  U+E0B4 at their ends, and `round_caps` gives each end the chip color in front and the color
+  of the cell next to it behind. An active tab has the bg of the page; in minimal mode it runs
+  into the row under it. The hover pill uses the same ends.
+- The messages of a profile are drawn by `chat_rows` from a buffer with only the lines of the
+  nick, so they look like the chat log, with day rules.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

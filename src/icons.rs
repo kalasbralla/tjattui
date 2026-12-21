@@ -8,6 +8,10 @@ pub fn set_nerd(on: bool) {
     NERD.store(on, Ordering::Relaxed);
 }
 
+pub fn nerd() -> bool {
+    NERD.load(Ordering::Relaxed)
+}
+
 fn pick(nerd: &'static str, plain: &'static str) -> &'static str {
     if NERD.load(Ordering::Relaxed) {
         nerd
