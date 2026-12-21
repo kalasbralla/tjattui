@@ -68,6 +68,19 @@ struct Spec {
 // rosepinetheme.com/palette, github.com/morhetz/gruvbox, nordtheme.com, draculatheme.com/spec,
 // and grafana/packages/grafana-data/src/themes/createColors.ts. sakura and bubblegum are ours.
 const SPECS: &[Spec] = &[
+    // The default: a cute neon night with hearts, hot pink and cyber cyan. Ours.
+    Spec {
+        name: "tjattis",
+        glyph: "♥",
+        c: [
+            0x160a24, 0x0f0618, 0x2a1640, 0x5c3d7a, 0xa787c4, 0xffe3f6, 0xffffff, 0xff4d6d,
+            0xffe066, 0x6dffb0, 0xff4fa3, 0x3ef0ff,
+        ],
+        nicks: &[
+            0xff4fa3, 0x3ef0ff, 0xc792ff, 0x6dffb0, 0xffe066, 0xff8fd1, 0x7ab8ff, 0xffa36b,
+            0xb3ffec, 0xff6bd5,
+        ],
+    },
     Spec {
         name: "catppuccin-macchiato",
         glyph: "✦",
@@ -126,6 +139,63 @@ const SPECS: &[Spec] = &[
         nicks: &[
             0xff79c6, 0xff9ec7, 0xc3a6ff, 0x9ad1ff, 0x8fe3b0, 0xffc56e, 0xffb38a, 0xf7a8ff,
             0x7ee0e0, 0xff8fa3, 0xd6b4ff, 0xffd6e8,
+        ],
+    },
+    // Five cyberspace themes, ours.
+    Spec {
+        name: "neonwire",
+        glyph: "⌁",
+        c: [
+            0x0d0b1a, 0x08061a, 0x1c1836, 0x4b4670, 0x8a84b8, 0xe6e1ff, 0xffffff, 0xff3c6e,
+            0xffd23c, 0x3cffb4, 0x00e5ff, 0xff2bd6,
+        ],
+        nicks: &[
+            0x00e5ff, 0xff2bd6, 0x3cffb4, 0xffd23c, 0x9d7bff, 0xff6b3c, 0x5cffef, 0xff7ad9,
+            0xb8ff3c, 0x7aa8ff,
+        ],
+    },
+    Spec {
+        name: "ghostmesh",
+        glyph: "◈",
+        c: [
+            0x050c07, 0x020603, 0x0f2116, 0x2f5a3d, 0x5f9a70, 0xa8f5bd, 0xe0ffe8, 0xff5f56,
+            0xe8d44d, 0x4dff88, 0x39ff7a, 0x9dffb8,
+        ],
+        nicks: &[
+            0x39ff7a, 0x9dffb8, 0x4de8ff, 0xe8d44d, 0x7affd4, 0xc4ff4d, 0x4dffc3, 0xb8f5a8,
+        ],
+    },
+    Spec {
+        name: "datahaven",
+        glyph: "▲",
+        c: [
+            0x1a1030, 0x140c26, 0x2a1d48, 0x5a4a80, 0x9b8cc4, 0xf0e6ff, 0xffffff, 0xff6b9d,
+            0xffcc66, 0x7dffcf, 0xff71ce, 0x01cdfe,
+        ],
+        nicks: &[
+            0xff71ce, 0x01cdfe, 0x05ffa1, 0xb967ff, 0xfffb96, 0xff9e7a, 0x7ae0ff, 0xd9a6ff,
+        ],
+    },
+    Spec {
+        name: "koinull",
+        glyph: "◉",
+        c: [
+            0x120c02, 0x0b0701, 0x2a1c06, 0x5c4417, 0xa07a35, 0xffcc66, 0xffe9b3, 0xff5a36,
+            0xffb000, 0xc8e65a, 0xffb000, 0xff7a1a,
+        ],
+        nicks: &[
+            0xffb000, 0xff7a1a, 0xffd480, 0xe6a23c, 0xc8e65a, 0xff9a5c, 0xffe066,
+        ],
+    },
+    Spec {
+        name: "synapse",
+        glyph: "✶",
+        c: [
+            0x0a1220, 0x060c16, 0x16243a, 0x3b5170, 0x7d93b5, 0xd6e4ff, 0xffffff, 0xff5c7a,
+            0xffd166, 0x5ef2c6, 0x5cc8ff, 0xa78bfa,
+        ],
+        nicks: &[
+            0x5cc8ff, 0xa78bfa, 0x5ef2c6, 0xffd166, 0xff8fab, 0x8fb8ff, 0x7ee8ff, 0xc9b6ff,
         ],
     },
     Spec {
@@ -361,14 +431,15 @@ impl Theme {
 static THEMES: OnceLock<Vec<Theme>> = OnceLock::new();
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-// The theme of the config comes first. pick is the name saved in [ui] theme.
+// The theme of the config comes first. pick is the name saved in [ui] theme, else tjattis.
 pub fn init(config: Option<Theme>, pick: Option<&str>) {
     let all: Vec<Theme> = config
         .into_iter()
         .chain(SPECS.iter().map(Spec::theme))
         .collect();
-    let i = pick
-        .and_then(|p| all.iter().position(|t| t.name == p))
+    let i = all
+        .iter()
+        .position(|t| t.name == pick.unwrap_or("tjattis"))
         .unwrap_or(0);
     let _ = THEMES.set(all);
     CURRENT.store(i, Ordering::Relaxed);
@@ -380,6 +451,20 @@ pub fn all() -> &'static [Theme] {
 
 pub fn index() -> usize {
     CURRENT.load(Ordering::Relaxed)
+}
+
+pub fn position(name: &str) -> Option<usize> {
+    all().iter().position(|t| t.name == name)
+}
+
+// Another theme than the current one. The clock is random enough for this.
+pub fn random_other() -> usize {
+    let n = all().len();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize);
+    let i = now % n;
+    if i == index() { (i + 1) % n } else { i }
 }
 
 pub fn select(i: usize) {

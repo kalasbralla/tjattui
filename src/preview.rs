@@ -12,6 +12,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 
+use crate::config::ImageSize;
 use crate::model::Buffer;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -65,6 +66,36 @@ pub struct Thumb {
     pub cols: u16,
     // The image for the big view, at most MAX_VIEW px.
     pub full: DynamicImage,
+    // A small copy, sized to its own cells, for the images grid, the link cards and the
+    // profile. It has its own protocol, so neither copy is resized at each draw.
+    pub mini: Option<Mini>,
+}
+
+pub struct Mini {
+    pub proto: StatefulProtocol,
+    pub rows: usize,
+    pub cols: u16,
+}
+
+// The box of the small copy of an image, and of the thumbnail of a card.
+pub const GRID_BOX: (u16, usize) = (24, 6);
+pub const CARD_BOX: (u16, usize) = (14, 3);
+
+// The image fits into cols x rows cells. Mini keeps the cells that it fills, so the images can
+// sit side by side with no space.
+pub fn mini(picker: &Picker, img: &DynamicImage, (cols, rows): (u16, usize)) -> Mini {
+    let f = picker.font_size();
+    let (fw, fh) = (f.width.max(1) as f64, f.height.max(1) as f64);
+    let (w, h) = (img.width().max(1) as f64, img.height().max(1) as f64);
+    let s = (cols as f64 * fw / w).min(rows as f64 * fh / h).min(1.0);
+    let c = ((w * s / fw).ceil() as u16).clamp(1, cols);
+    let r = ((h * s / fh).ceil() as usize).clamp(1, rows);
+    let side = (cols as f64 * fw).max(rows as f64 * fh).ceil() as u32;
+    Mini {
+        proto: picker.new_resize_protocol(shrink(img.clone(), side.max(1))),
+        rows: r,
+        cols: c,
+    }
 }
 
 pub struct CardView {
@@ -123,11 +154,28 @@ pub fn make_thumb(picker: &Picker, p: Pics, video: bool) -> Thumb {
         cols,
         max,
     );
+    let small = mini(picker, &p.full, CARD_BOX);
     Thumb {
         proto: picker.new_resize_protocol(p.thumb),
         rows,
         cols,
         full: p.full,
+        mini: Some(small),
+    }
+}
+
+// The thumbnail of an image link, in the size of [ui] image_size.
+pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thumb {
+    let font = picker.font_size();
+    let img = shrink(full.clone(), size.side());
+    let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
+    let small = mini(picker, &full, GRID_BOX);
+    Thumb {
+        proto: picker.new_resize_protocol(img),
+        rows,
+        cols: size.cols(),
+        full,
+        mini: Some(small),
     }
 }
 
@@ -148,6 +196,13 @@ impl Cache {
 
     pub fn get_mut(&mut self, url: &str) -> Option<&mut Preview> {
         self.map.get_mut(url)
+    }
+
+    pub fn images_mut(&mut self) -> impl Iterator<Item = &mut Box<Thumb>> {
+        self.map.values_mut().filter_map(|p| match p {
+            Preview::Image(t) => Some(t),
+            _ => None,
+        })
     }
 
     // Only MAX_READY previews keep an image. An image pushed out becomes Failed, so it is not
@@ -630,6 +685,11 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
     Ok(Fetch::Image(read_image(&mut resp, false).await?))
 }
 
+// A received image file, at most MAX_VIEW px, for the big view.
+pub fn load_local(path: &std::path::Path) -> Option<DynamicImage> {
+    Some(shrink(image::open(path).ok()?, MAX_VIEW))
+}
+
 fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
     if img.width() > max || img.height() > max {
         img.thumbnail(max, max)
@@ -657,6 +717,7 @@ pub mod tests {
             nick: None,
             message: message.to_string(),
             urls: crate::proto::find_urls(message),
+            paint: Vec::new(),
             kind: Kind::Msg,
             highlight: false,
             own: false,
@@ -677,6 +738,7 @@ pub mod tests {
             rows: IMAGE_ROWS,
             cols: IMAGE_COLS,
             full: img,
+            mini: None,
         }))
     }
 

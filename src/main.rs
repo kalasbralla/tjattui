@@ -1,10 +1,13 @@
 mod app;
 mod config;
+mod daily;
+mod emoji;
 mod model;
 mod preview;
 mod proto;
 mod relay;
 mod theme;
+mod transfer;
 mod ui;
 mod video;
 
@@ -37,6 +40,7 @@ async fn main() -> Result<()> {
         .build()?;
     let (img_tx, mut img_rx) = unbounded_channel();
     let (vid_tx, mut vid_rx) = unbounded_channel();
+    let (xfer_tx, mut xfer_rx) = unbounded_channel();
 
     let mut terminal = ratatui::init();
     // ratatui-image docs: query after the alternate screen and before the event stream starts.
@@ -47,12 +51,13 @@ async fn main() -> Result<()> {
     })
     .unwrap_or_else(|_| Picker::halfblocks());
     execute!(std::io::stdout(), EnableMouseCapture)?;
-    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx);
+    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx, xfer_tx);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let result: Result<()> = async {
         loop {
-            terminal.draw(|f| ui::draw(f, &mut app))?;
+            let frame = terminal.draw(|f| ui::draw(f, &mut app))?;
+            app.screen = frame.buffer.clone();
             app.request_previews();
             tokio::select! {
                 Some(Ok(ev)) = events.next() => {
@@ -69,6 +74,7 @@ async fn main() -> Result<()> {
                     }
                 }
                 Some((url, res)) = img_rx.recv() => app.on_preview(url, res),
+                Some((id, res)) = xfer_rx.recv() => app.on_transfer(id, res),
                 // Only the newest frame is drawn when the draws fall behind.
                 Some((id, ev)) = vid_rx.recv() => {
                     let mut last = Some((id, ev));
@@ -87,9 +93,10 @@ async fn main() -> Result<()> {
                         app.on_video(id, ev);
                     }
                 }
-                _ = tick.tick() => {}
+                _ = tick.tick() => app.on_tick(),
             }
             if app.quit {
+                app.save_marks();
                 return Ok(());
             }
         }

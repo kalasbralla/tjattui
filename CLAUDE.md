@@ -17,12 +17,15 @@ not a service.
 - `src/main.rs` has the event loop: terminal keys, relay events and a 1 s tick.
 - `src/relay.rs` connects over `tcp://`, `ws://` or `wss://`, does the handshake and the sync. It
   connects again 5 s after a disconnect.
-- `src/proto.rs` decodes the WeeChat binary messages. `src/model.rs` holds the buffers, lines
+- `src/proto.rs` decodes the WeeChat binary messages and their color codes (`parse_colors`). `src/model.rs` holds the buffers, lines
   and nicks.
 - `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
 - `src/preview.rs` downloads links, reads the og tags of web pages and holds the preview cache.
+- `src/emoji.rs` has the emoji shortcodes and the commands for Tab.
+- `src/transfer.rs` sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code>
+  <size> <name>`, and wormhole-rs (magic-wormhole) moves the file, end to end encrypted.
 - `src/video.rs` plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg
   for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user.
 
@@ -38,21 +41,58 @@ not a service.
   attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
+- The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
+  to colors of the theme (`ink()` in ui.rs), so bots fit the theme; extended colors stay 256
+  colors. A link is drawn over its color.
 - Inline previews: the 30 newest links of the open buffer and the links on the screen are
   downloaded automatically. A card is a Slack unfurl: site and facts (author, length, views,
   date), title, up to 3 rows of text, then the og:image as a thumbnail. Video sites (YouTube,
   Vimeo and more in `is_video_site`) get the card from `yt-dlp -j`, YouTube falls back to
   oEmbed. A `video/*` link gets its length from ffprobe and a poster frame from ffmpeg.
-  `image/*` gives a 160 px thumbnail, at most 6 rows high, a video poster 48 columns and 12
-  rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
+  `image/*` gives a thumbnail in the size of `[ui] image_size`: small 24 x 6 cells (160 px),
+  medium 40 x 12 (320 px, the default) or large 64 x 20 (512 px). F1 changes it, and the
+  thumbnails are made again from the 1024 px copy. Bigger sizes keep a small second protocol for
+  the images grid. `[ui] hide_image_urls` (on by default) hides the link of an image preview in
+  the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
   `docs/superpowers/specs/`.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
 - The shell is Slack-like: channel list with sections (F3), the chat with its composer, and a
-  sidebar of `[ui] panels` (images grid, link cards, nicks, stats; F2). A panel has a `×` that
-  hides it, a title that a drag moves onto another panel, and a grip under it for its height.
+  sidebar of `[ui] panels` (images grid, link cards, mentions, nicks, stats; F2). A panel has a
+  `×` that hides it.
   The grips between the columns set `list_width` and `side_width`. A drag saves on release.
-- C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
+- File transfer is paused (`transfer::ENABLED = false`, and package.nix has no wormhole-rs).
+  When on: `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
+  buffer (WeeChat shows an unknown CTCP in the server buffer, often hidden), only from the last 10
+  minutes. A strip above the input has accept, no, open and dismiss, also M-y and M-n. Files go
+  to `~/Downloads/tjattis`. The code is a random nameplate and 80 random bits; the IRC server sees
+  it, so a quick third party could take the file. Without wormhole-rs on the PATH the client runs
+  it with `nix run nixpkgs#magic-wormhole-rs`.
+- C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
+  the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
+- Minimal mode has a row of air under the header, with a `▔` hairline in the color of the header,
+  and an empty row above the input.
+- A panel has a rounded box (`panel()`). The sidebar is one box with sections, as batikdruid
+  drew it: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
+  only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
+  the rest of its title row moves the edge above it.
+- C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
+  command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
+  else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
+- From tjatt and Slack: a red "new messages" rule above the lines that came after the last
+  visit of a buffer (the marks are in `$XDG_STATE_HOME/tjattui/marks.json`, saved at each
+  change of buffer and at exit), three or more events in a row fold into
+  one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
+- F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who
+  talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,
+  novelist), top words and the most mentioned nicks. Left and Right go to the other days. A day
+  rule in the chat says the messages and people of its day.
+- `[ui] app_name` and `app_icon` set the name and the icon of the header, default `tjattis`
+  and `♥` with the theme `tjattis` (neon pink and cyan with hearts). F1 has rows to edit them.
+  F8 picks a random theme. The cyberspace themes neonwire, ghostmesh, datahaven, koinull and
+  synapse are in the F6 picker.
+- The client saves only the `[ui]` keys that it changed, and it reads the file again on each
+  tick when its time changes. So an edit by hand applies at once and is never overwritten.
 - Minimal mode (F4) grew from design 2d of the Claude Design project "Tjattui UI Design Request":
   the nick right aligned once per run of the same nick, a `▎` rail in the nick color (dimmer on
   the next rows), and the time at the right edge when it changes. The full layout keeps the time
@@ -64,8 +104,14 @@ not a service.
   text colors from `dim`, `soft`, `line` and the tints, which `finish()` mixes from `fg`, `bg` and
   the accents, so dark `subtle` and `muted` tokens stay readable. A theme without `nicks` gives
   each nick a hue from its hash.
-- A click on a nick, in the chat or the nick list, opens a card with the stats of the nick.
-  `l` shows the links of the nick, `m` puts the nick in the input.
+- A click on a nick, in the chat or the nick list, opens the page of the nick in place of the
+  chat, as the profile of tjatt: stats and activity at the top, then its messages, links and
+  images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
+  puts the nick in the input, Esc goes back.
+- Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
+  24 x 6 for the images grid, 14 x 3 for cards. Cards in the chat and in the links panel show it
+  at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
+  card.
 - Check the look without a window: run the client in tmux, `capture-pane -e`, then charm-freeze
   to SVG with `-b` set to the theme bg, and `rsvg-convert` to PNG. freeze drops the color of
   bold text that follows a color code, so faint bold text in the PNG is not a bug.
@@ -75,14 +121,18 @@ not a service.
   resized again.
 - C-o puts hint labels on the menu button, the links and the images on the screen. A click does
   the same. An image opens a lightbox (Left and Right for the other images of the buffer) from a
-  copy of at most 1024 px, kept in the cache. A video plays in its slot, the second time full
-  screen (M-v); Space pauses with SIGSTOP, `m` opens mpv with sound, Esc stops it. The
+  copy of at most 1024 px, kept in the cache. A link of a video site (YouTube and the others of
+  `is_video_site`) keeps its thumbnail and opens in mpv, with xdg-open as the fallback. A video
+  file plays in its slot, the second time full screen (M-v); Space pauses with SIGSTOP, `m`
+  opens mpv with sound, Esc stops it. The
   menu (F10 or the `≡` button) has a letter for each item.
 - A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
 - The picker probes kitty for shared memory transmission (ratatui-image 12).
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
   On `elf` it holds `dubotnik`, the channel bot that posted link titles.
-- Mouse capture is on for wheel scroll, so text selection needs Shift.
+- Mouse capture is on for clicks and the wheel. A drag in the chat, on no link, image or nick,
+  selects text like a terminal and copies it with OSC 52 when the button goes up (the client
+  keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package.
 
@@ -90,10 +140,12 @@ not a service.
 
 - Only on `elf`. The NixOS repo installs it in `modules/elf/tjattui.nix`, as a niri scratchpad
   on Mod+I in a foot window with the app-id `tjattui`. foot shows images with sixel.
-- Develop locally. Do not update the NixOS input or rebuild during development. The operator
-  installs with NixOS when the work is done. Mod+I toggles each window with the app-id
-  `tjattui`, so start the local build with `footclient --app-id tjattui --title tjattui
-  target/release/tjattui`.
+- Develop locally. Do not update the NixOS input during development. Mod+I starts
+  `target/release/tjattui` of this checkout when it is there (NixOS repo commit 19deda7), else
+  the package of the flake input. So after `nix develop -c cargo build --release`, close the
+  window and press Mod+I to run the new build.
+- WeeChat on fraktal loads 4096 lines of each log into a new buffer (`logger.look.backlog`). The
+  NixOS repo has it in `modules/server/weechat.nix`, and it was set live through the relay.
 - The relay is WeeChat on `fraktal`, behind Caddy at `wss://weechat.ganska.lat/weechat`
   (`modules/server/weechat-relay.nix` in the NixOS repo).
 - `~/.config/tjattui/config.toml` on `elf` is written by hand. Nix does not make it.

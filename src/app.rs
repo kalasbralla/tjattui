@@ -12,23 +12,25 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, MsgStyle, PANELS, UiConfig};
+use crate::config::{self, ImageSize, MsgStyle, PANELS, UiConfig};
 use crate::model::{Buffer, Effect, State};
 use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
 use crate::theme;
+use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 6] = [
+pub const TOGGLES: [(&str, &str); 7] = [
     ("minimal: chat and input only", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
     ("dashboard: stat row", "F5"),
     ("timestamps", ""),
     ("joins, parts and quits", ""),
+    ("hide the links of images", ""),
 ];
 
-pub const MENU: [(&str, &str); 8] = [
+pub const MENU: [(&str, &str); 10] = [
     ("settings and keys", "F1"),
     ("sidebar", "F2"),
     ("channel list", "F3"),
@@ -36,6 +38,8 @@ pub const MENU: [(&str, &str); 8] = [
     ("dashboard", "F5"),
     ("hints on links", "C-o"),
     ("theme", "F6"),
+    ("random theme", "F8"),
+    ("daily stats", "F7"),
     ("quit", "C-c"),
 ];
 
@@ -83,9 +87,52 @@ pub enum Drag {
 pub fn panel_size(ui: &UiConfig, name: &str) -> u16 {
     ui.panel_sizes.get(name).copied().unwrap_or(match name {
         "stats" => 9,
-        "nicks" => 20,
+        "nicks" | "mentions" => 20,
         _ => 30,
     })
+}
+
+// The page of a nick: its stats, messages, links and images. A narrow window shows one tab.
+pub struct Profile {
+    pub nick: String,
+    pub tab: usize,
+    // The rows that the messages are scrolled up.
+    pub scroll: usize,
+}
+
+pub const PROFILE_TABS: [&str; 3] = ["messages", "links", "images"];
+
+// What a click on the transfer strip does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum XAct {
+    Accept,
+    Decline,
+    Open,
+    Dismiss,
+}
+
+// C-f: a text in the lines of this buffer, or of all buffers.
+#[derive(Default)]
+pub struct Search {
+    pub query: String,
+    pub all: bool,
+    pub sel: usize,
+}
+
+pub struct SearchHit {
+    pub full: String,
+    pub name: String,
+    pub time: i64,
+    pub nick: String,
+    pub message: String,
+}
+
+// The matches of the last Tab: where they start in the input, the length of the one there now.
+pub struct Completion {
+    start: usize,
+    len: usize,
+    choices: Vec<String>,
+    idx: usize,
 }
 
 #[derive(Default)]
@@ -96,7 +143,10 @@ pub struct Switcher {
 
 // The rows of the settings page after the toggles: the message style, then one row per panel.
 pub const STYLE_ROW: usize = TOGGLES.len();
-pub const PANEL_ROW: usize = STYLE_ROW + 1;
+pub const IMAGE_ROW: usize = STYLE_ROW + 1;
+pub const NAME_ROW: usize = IMAGE_ROW + 1;
+pub const ICON_ROW: usize = NAME_ROW + 1;
+pub const PANEL_ROW: usize = ICON_ROW + 1;
 
 // A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
 pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
@@ -165,8 +215,35 @@ pub struct App {
     pub nick_filter: Option<String>,
     // The screen areas of the nicks in the chat and the nick list, from the last draw.
     pub nick_hits: Vec<(Rect, String)>,
-    pub nick_card: Option<String>,
-    pub card_rect: Option<Rect>,
+    pub profile: Option<Profile>,
+    // The last drawn screen, the inner area of the chat, and the start and end of a text
+    // selection that a drag makes there.
+    pub screen: ratatui::buffer::Buffer,
+    pub chat_rect: Rect,
+    pub selection: Option<(Position, Position)>,
+    pub search: Option<Search>,
+    // The line that the next draw puts in the middle, and the one that it lights up.
+    pub jump: Option<(i64, String)>,
+    pub flash: Option<(i64, String, std::time::Instant)>,
+    // File transfers between tjattis users, oldest first, and the clicks of the strip.
+    pub transfers: Vec<Transfer>,
+    pub xfer_hits: Vec<(Rect, (u64, XAct))>,
+    xfers: UnboundedSender<transfer::Finished>,
+    seen_codes: std::collections::HashSet<String>,
+    next_xfer: u64,
+    // The text of the settings row that is in edit.
+    pub editing: Option<String>,
+    // The [ui] that the file has, and the time the file changed, to see edits by hand.
+    saved: UiConfig,
+    config_mtime: Option<std::time::SystemTime>,
+    // The time of the last line read in each buffer, and the one of the open buffer.
+    read_marks: std::collections::HashMap<String, i64>,
+    pub marker: Option<i64>,
+    comp: Option<Completion>,
+    ticks: u64,
+    // The daily stats page: how many days back from the newest day.
+    pub daily: Option<usize>,
+    pub tab_hits: Vec<(Rect, usize)>,
     // The index of the theme before the picker opened.
     pub theme_picker: Option<usize>,
     // Minimal mode is on, or the window is too small for the full layout. Set by each draw.
@@ -179,6 +256,7 @@ pub struct App {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cmd: UnboundedSender<String>,
         ui: UiConfig,
@@ -187,7 +265,9 @@ impl App {
         http: reqwest::Client,
         images: UnboundedSender<Fetched>,
         videos: UnboundedSender<VideoMsg>,
+        xfers: UnboundedSender<transfer::Finished>,
     ) -> Self {
+        let saved = ui.clone();
         Self {
             state: State::default(),
             current: None,
@@ -226,8 +306,27 @@ impl App {
             toast: None,
             nick_filter: None,
             nick_hits: Vec::new(),
-            nick_card: None,
-            card_rect: None,
+            profile: None,
+            screen: Default::default(),
+            chat_rect: Rect::default(),
+            selection: None,
+            search: None,
+            jump: None,
+            flash: None,
+            transfers: Vec::new(),
+            xfer_hits: Vec::new(),
+            xfers,
+            seen_codes: Default::default(),
+            next_xfer: 0,
+            editing: None,
+            saved,
+            config_mtime: mtime(&config_path),
+            read_marks: config::load_marks(&config::marks_path()),
+            marker: None,
+            comp: None,
+            ticks: 0,
+            daily: None,
+            tab_hits: Vec::new(),
             theme_picker: None,
             compact: false,
             config_path,
@@ -274,6 +373,7 @@ impl App {
                             .for_each(|c| self.send(c));
                     }
                 }
+                self.scan_offers();
                 if self.buffer().is_none() {
                     let pick = self
                         .shown()
@@ -292,7 +392,20 @@ impl App {
         let Some(b) = self.buffer() else {
             return;
         };
-        for url in preview::wanted(b, &self.visible_urls, &self.previews) {
+        // An open profile wants the 60 newest links of its nick too.
+        let mut want = self.visible_urls.clone();
+        if let Some(p) = &self.profile {
+            let mine = b.lines.iter().rev().filter(|l| {
+                l.nick
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&p.nick))
+            });
+            want.extend(
+                mine.flat_map(|l| l.urls.iter().map(|r| l.message[r.clone()].to_string()))
+                    .take(60),
+            );
+        }
+        for url in preview::wanted(b, &want, &self.previews) {
             self.previews.insert(url.clone(), Preview::Loading);
             preview::spawn(self.http.clone(), url, self.images.clone());
         }
@@ -300,22 +413,26 @@ impl App {
 
     pub fn on_preview(&mut self, url: String, res: Result<Fetch>) {
         let p = match res {
-            Ok(Fetch::Image(p)) => {
-                Preview::Image(Box::new(preview::make_thumb(&self.picker, p, false)))
-            }
+            Ok(Fetch::Image(p)) => Preview::Image(Box::new(preview::image_thumb(
+                &self.picker,
+                p.full,
+                self.ui.image_size,
+            ))),
             Ok(Fetch::Card(card, pics)) => {
-                let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, card.video));
-                // A video without a poster still gets a 16:9 slot for the player.
+                // Only a video file has a big slot under its card, for the poster and the player.
+                // Each other card shows the small copy of its image beside its text.
+                let file = card.video && !preview::is_video_site(&url);
+                let thumb = pics.map(|p| preview::make_thumb(&self.picker, p, file));
                 let rows = match &thumb {
+                    _ if !file => 0,
                     Some(t) => t.rows,
-                    None if card.video => preview::fit_rows(
+                    None => preview::fit_rows(
                         FRAME_W,
                         FRAME_H,
                         self.picker.font_size(),
                         VIDEO_COLS,
                         VIDEO_ROWS,
                     ),
-                    None => 0,
                 };
                 Preview::Card(Box::new(CardView { card, thumb, rows }))
             }
@@ -326,6 +443,22 @@ impl App {
     }
 
     fn select(&mut self, full_name: String) {
+        // The buffer that we leave is read up to its last line. The marker of the new one is
+        // where we left it, if lines came after that.
+        if let Some(b) = self.buffer()
+            && let Some(last) = b.lines.last()
+        {
+            let (name, time) = (b.full_name.clone(), last.time);
+            self.read_marks.insert(name, time);
+            let _ = config::save_marks(&config::marks_path(), &self.read_marks);
+        }
+        self.marker = self.read_marks.get(&full_name).copied().filter(|m| {
+            self.state
+                .buffers
+                .iter()
+                .find(|b| b.full_name == full_name)
+                .is_some_and(|b| b.lines.last().is_some_and(|l| l.time > *m))
+        });
         if let Some(b) = self
             .state
             .buffers
@@ -339,6 +472,17 @@ impl App {
         self.scroll = 0;
         self.hint = None;
         self.nick_filter = None;
+    }
+
+    // At exit the open buffer counts as read up to its last line.
+    pub fn save_marks(&mut self) {
+        if let Some(b) = self.buffer()
+            && let Some(last) = b.lines.last()
+        {
+            let (name, time) = (b.full_name.clone(), last.time);
+            self.read_marks.insert(name, time);
+        }
+        let _ = config::save_marks(&config::marks_path(), &self.read_marks);
     }
 
     pub fn font_size(&self) -> FontSize {
@@ -377,8 +521,52 @@ impl App {
         }
     }
 
+    // Each second. A closed window kills the client without an exit, so the read marks are also
+    // saved each 30 seconds.
+    pub fn on_tick(&mut self) {
+        self.check_config();
+        self.ticks += 1;
+        if self.ticks.is_multiple_of(30) {
+            self.save_marks();
+        }
+    }
+
+    // A change of the file by hand applies at once. The check runs on each tick.
+    pub fn check_config(&mut self) {
+        let now = mtime(&self.config_path);
+        if now == self.config_mtime {
+            return;
+        }
+        self.config_mtime = now;
+        let Ok(ui) = config::load_ui(&self.config_path) else {
+            return;
+        };
+        if ui == self.saved {
+            return;
+        }
+        if ui.theme != self.saved.theme
+            && let Some(i) = ui.theme.as_deref().and_then(theme::position)
+        {
+            theme::select(i);
+        }
+        let size = ui.image_size != self.ui.image_size;
+        self.ui = ui.clone();
+        self.saved = ui;
+        if size {
+            for th in self.previews.images_mut() {
+                **th = preview::image_thumb(&self.picker, th.full.clone(), self.ui.image_size);
+            }
+        }
+        self.toast("config changed, applied");
+    }
+
     fn save(&mut self) {
-        self.notice = Some(match config::save_ui(&self.config_path, &self.ui) {
+        let res = config::save_ui(&self.config_path, &self.saved, &self.ui);
+        if res.is_ok() {
+            self.saved = self.ui.clone();
+            self.config_mtime = mtime(&self.config_path);
+        }
+        self.notice = Some(match res {
             Ok(()) => format!("saved to {}", self.config_path.display()),
             // A config generated by Nix is a read-only file in the store.
             Err(e)
@@ -404,6 +592,7 @@ impl App {
             u.stats,
             u.timestamps,
             u.joins_parts,
+            u.hide_image_urls,
         ][i]
     }
 
@@ -416,6 +605,7 @@ impl App {
             &mut u.stats,
             &mut u.timestamps,
             &mut u.joins_parts,
+            &mut u.hide_image_urls,
         ]
         .into_iter()
         .nth(i)
@@ -469,6 +659,57 @@ impl App {
         self.save();
     }
 
+    // The name and the icon of the header.
+    pub fn identity(&self) -> (String, String) {
+        (self.ui.app_name.clone(), self.ui.app_icon.clone())
+    }
+
+    fn random_theme(&mut self) {
+        theme::select(theme::random_other());
+        let name = theme::get().name.clone();
+        self.toast(format!("theme {name}"));
+        self.ui.theme = Some(name);
+        self.save();
+    }
+
+    // The settings row of the name or the icon takes the typed text.
+    fn on_edit_key(&mut self, k: KeyEvent, cursor: usize) {
+        let Some(text) = self.editing.as_mut() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => text.push(c),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Esc => self.editing = None,
+            KeyCode::Enter => {
+                let v = text.trim().to_string();
+                self.editing = None;
+                if !v.is_empty() {
+                    if cursor == NAME_ROW {
+                        self.ui.app_name = v;
+                    } else {
+                        self.ui.app_icon = v;
+                    }
+                    self.save();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The thumbnails are made again from the copy for the big view.
+    fn cycle_image_size(&mut self) {
+        let i = self.ui.image_size as usize;
+        let size = ImageSize::ALL[(i + 1) % ImageSize::ALL.len()];
+        self.ui.image_size = size;
+        for th in self.previews.images_mut() {
+            **th = preview::image_thumb(&self.picker, th.full.clone(), size);
+        }
+        self.save();
+    }
+
     fn on_settings_key(&mut self, k: KeyEvent, cursor: usize) {
         let rows = PANEL_ROW + PANELS.len() + self.settings_buffers().len();
         match k.code {
@@ -479,6 +720,9 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char(' ') if cursor < TOGGLES.len() => self.toggle(cursor),
             KeyCode::Enter | KeyCode::Char(' ') if cursor == STYLE_ROW => self.cycle_style(),
+            KeyCode::Enter | KeyCode::Char(' ') if cursor == IMAGE_ROW => self.cycle_image_size(),
+            KeyCode::Enter if cursor == NAME_ROW => self.editing = Some(self.ui.app_name.clone()),
+            KeyCode::Enter if cursor == ICON_ROW => self.editing = Some(self.ui.app_icon.clone()),
             KeyCode::Enter | KeyCode::Char(' ') if cursor < PANEL_ROW + PANELS.len() => {
                 self.toggle_panel(PANELS[cursor - PANEL_ROW])
             }
@@ -510,6 +754,21 @@ impl App {
             self.quit = true;
             return;
         }
+        // /send <nick> <path> offers a file to a tjattis user. It does not go to WeeChat.
+        if let Some(rest) = text.trim().strip_prefix("/send ") {
+            if !transfer::ENABLED {
+                self.toast("file transfer is paused");
+                return;
+            }
+            if self.history.last() != Some(&text) {
+                self.history.push(text.clone());
+            }
+            match rest.trim().split_once(' ') {
+                Some((nick, path)) => self.send_file(nick, path.trim()),
+                None => self.toast("use: /send <nick> <path>"),
+            }
+            return;
+        }
         if self.history.last() != Some(&text) {
             self.history.push(text.clone());
         }
@@ -519,28 +778,224 @@ impl App {
         }
     }
 
+    // The new offers of the last lines of each buffer, also the hidden server buffers, where
+    // WeeChat shows an unknown CTCP.
+    fn scan_offers(&mut self) {
+        if !transfer::ENABLED {
+            return;
+        }
+        let now = chrono::Local::now().timestamp();
+        let mut new = Vec::new();
+        for b in &self.state.buffers {
+            for l in b.lines.iter().rev().take(5) {
+                if now - l.time < transfer::FRESH
+                    && let Some(o) = transfer::parse_offer(l)
+                    && !self.seen_codes.contains(&o.code)
+                {
+                    new.push(o);
+                }
+            }
+        }
+        for o in new {
+            self.seen_codes.insert(o.code.clone());
+            self.next_xfer += 1;
+            self.toast(format!(
+                "{} sends you {} ({}): M-y accept, M-n no",
+                o.nick,
+                o.name,
+                transfer::human(o.size)
+            ));
+            self.transfers.push(Transfer {
+                id: self.next_xfer,
+                incoming: true,
+                nick: o.nick,
+                name: o.name,
+                size: o.size,
+                code: o.code,
+                state: transfer::State::Offered,
+            });
+        }
+    }
+
+    fn send_file(&mut self, nick: &str, path: &str) {
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => {
+                std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest)
+            }
+            None => std::path::PathBuf::from(path),
+        };
+        let size = match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => m.len(),
+            _ => {
+                self.toast(format!("no file {}", path.display()));
+                return;
+            }
+        };
+        let Some(ptr) = self.buffer().map(|b| b.ptr.clone()) else {
+            return;
+        };
+        let name = transfer::safe_name(
+            &path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        );
+        let code = transfer::new_code();
+        self.next_xfer += 1;
+        let id = self.next_xfer;
+        transfer::send(id, &path, &code, &name, self.xfers.clone());
+        self.send(format!(
+            "input {ptr} /ctcp {nick} {} {code} {size} {name}",
+            transfer::CTCP
+        ));
+        self.seen_codes.insert(code.clone());
+        self.transfers.push(Transfer {
+            id,
+            incoming: false,
+            nick: nick.to_string(),
+            name,
+            size,
+            code,
+            state: transfer::State::Running,
+        });
+        self.toast(format!("offered to {nick}, waiting"));
+    }
+
+    pub fn on_transfer(&mut self, id: u64, res: Result<std::path::PathBuf, String>) {
+        let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let msg = match &res {
+            Ok(p) if t.incoming => format!("saved {}", p.display()),
+            Ok(_) => format!("{} has {}", t.nick, t.name),
+            Err(e) => format!("{}: {e}", t.name),
+        };
+        t.state = match res {
+            Ok(p) => transfer::State::Done(p),
+            Err(e) => transfer::State::Failed(e),
+        };
+        self.toast(msg);
+    }
+
+    // The newest offer that waits, for M-y and M-n.
+    fn pending(&self) -> Option<u64> {
+        self.transfers
+            .iter()
+            .rev()
+            .find(|t| t.state == transfer::State::Offered)
+            .map(|t| t.id)
+    }
+
+    pub fn xfer_act(&mut self, id: u64, act: XAct) {
+        let Some(i) = self.transfers.iter().position(|t| t.id == id) else {
+            return;
+        };
+        match act {
+            XAct::Accept if self.transfers[i].state == transfer::State::Offered => {
+                let t = &mut self.transfers[i];
+                t.state = transfer::State::Running;
+                transfer::receive(id, &t.code, &t.name, self.xfers.clone());
+            }
+            XAct::Decline if self.transfers[i].state == transfer::State::Offered => {
+                self.transfers[i].state = transfer::State::Declined;
+            }
+            XAct::Open => {
+                if let transfer::State::Done(p) = self.transfers[i].state.clone() {
+                    self.open_file(&p);
+                }
+            }
+            XAct::Dismiss => {
+                self.transfers.remove(i);
+            }
+            _ => {}
+        }
+    }
+
+    // An image opens in the big view, each other file with xdg-open.
+    fn open_file(&mut self, path: &std::path::Path) {
+        let key = format!("file://{}", path.display());
+        if !self.previews.contains(&key)
+            && let Some(img) = preview::load_local(path)
+        {
+            let th = preview::image_thumb(&self.picker, img, self.ui.image_size);
+            self.previews
+                .insert(key.clone(), Preview::Image(Box::new(th)));
+        }
+        if matches!(self.previews.get(&key), Some(Preview::Image(_))) {
+            self.show_image(vec![key], 0);
+        } else {
+            xdg_open(&path.to_string_lossy());
+        }
+    }
+
+    // Tab: a command at the start, :name for an emoji, else a nick. Tab again gives the next
+    // match in place of the last one.
     fn complete(&mut self) {
         let end = self.byte_at(self.cursor);
+        if let Some(c) = self.comp.as_mut()
+            && c.start + c.len == end
+            && c.choices.len() > 1
+        {
+            c.idx = (c.idx + 1) % c.choices.len();
+            let next = c.choices[c.idx].clone();
+            let (start, len) = (c.start, c.len);
+            c.len = next.len();
+            self.input.replace_range(start..start + len, &next);
+            self.cursor = self.input[..start + next.len()].chars().count();
+            return;
+        }
         let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
         let word = self.input[start..end].to_lowercase();
         if word.is_empty() {
             return;
         }
-        let Some(nick) = self
-            .buffer()
-            .and_then(|b| {
-                b.nicks
-                    .iter()
-                    .find(|n| n.name.to_lowercase().starts_with(&word))
-            })
-            .map(|n| n.name.clone())
-        else {
+        let choices: Vec<String> = if start == 0 && word.starts_with('/') {
+            crate::emoji::COMMANDS
+                .iter()
+                .filter(|c| c.starts_with(&word))
+                .map(|c| format!("{c} "))
+                .collect()
+        } else if let Some(name) = word.strip_prefix(':') {
+            crate::emoji::starting(name)
+                .into_iter()
+                .map(String::from)
+                .collect()
+        } else {
+            let suffix = if start == 0 { ": " } else { " " };
+            self.buffer()
+                .map(|b| {
+                    b.nicks
+                        .iter()
+                        .filter(|n| n.name.to_lowercase().starts_with(&word))
+                        .map(|n| format!("{}{suffix}", n.name))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let Some(first) = choices.first().cloned() else {
             return;
         };
-        let suffix = if start == 0 { ": " } else { " " };
-        self.input
-            .replace_range(start..end, &format!("{nick}{suffix}"));
-        self.cursor = self.input[..start].chars().count() + nick.chars().count() + suffix.len();
+        self.input.replace_range(start..end, &first);
+        self.cursor = self.input[..start + first.len()].chars().count();
+        self.comp = Some(Completion {
+            start,
+            len: first.len(),
+            choices,
+            idx: 0,
+        });
+    }
+
+    // A typed ":name:" becomes its emoji.
+    fn emoji_code(&mut self) {
+        let end = self.byte_at(self.cursor);
+        let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
+        let word = &self.input[start..end];
+        if let Some(name) = word.strip_prefix(':').and_then(|w| w.strip_suffix(':'))
+            && let Some(e) = crate::emoji::get(&name.to_lowercase())
+        {
+            self.input.replace_range(start..end, e);
+            self.cursor = self.input[..start + e.len()].chars().count();
+        }
     }
 
     fn open_link(&self) {
@@ -633,7 +1088,14 @@ impl App {
     // the browser.
     fn open_url(&mut self, url: &str, browser: bool) {
         if !browser && self.is_video(url) {
-            self.play(url);
+            // A video site opens in mpv, which gets the stream with yt-dlp. A video file plays
+            // in its slot.
+            if preview::is_video_site(url) {
+                video::open_mpv(url);
+                self.toast("opening the video in mpv");
+            } else {
+                self.play(url);
+            }
             return;
         }
         if !browser && matches!(self.previews.get(url), Some(Preview::Image(_))) {
@@ -712,6 +1174,8 @@ impl App {
             4 => self.toggle(3),
             5 => self.hint = Some(String::new()),
             6 => self.theme_picker = Some(theme::index()),
+            7 => self.random_theme(),
+            8 => self.daily = Some(0),
             _ => self.quit = true,
         }
     }
@@ -730,15 +1194,33 @@ impl App {
         }
     }
 
-    fn on_card_key(&mut self, k: KeyEvent) {
-        let Some(nick) = self.nick_card.clone() else {
+    pub fn open_profile(&mut self, nick: String) {
+        self.profile = Some(Profile {
+            nick,
+            tab: 0,
+            scroll: 0,
+        });
+    }
+
+    fn on_profile_key(&mut self, k: KeyEvent) {
+        let Some(p) = self.profile.as_mut() else {
             return;
         };
+        let nick = p.nick.clone();
+        let n = PROFILE_TABS.len();
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match k.code {
-            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
+            KeyCode::Tab | KeyCode::Right => p.tab = (p.tab + 1) % n,
+            KeyCode::BackTab | KeyCode::Left => p.tab = (p.tab + n - 1) % n,
+            KeyCode::Up => p.scroll += 1,
+            KeyCode::Down => p.scroll = p.scroll.saturating_sub(1),
+            KeyCode::PageUp => p.scroll += 10,
+            KeyCode::PageDown => p.scroll = p.scroll.saturating_sub(10),
             KeyCode::Char('l') => {
                 self.nick_filter = Some(nick);
-                self.nick_card = None;
+                self.profile = None;
             }
             KeyCode::Char('m') => {
                 let text = if self.input.is_empty() {
@@ -749,9 +1231,9 @@ impl App {
                 let at = self.byte_at(self.cursor);
                 self.input.insert_str(at, &text);
                 self.cursor += text.chars().count();
-                self.nick_card = None;
+                self.profile = None;
             }
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => self.nick_card = None,
+            KeyCode::Esc | KeyCode::Char('q') => self.profile = None,
             _ => {}
         }
     }
@@ -804,6 +1286,80 @@ impl App {
         self.hist = next;
         self.input = next.map_or_else(String::new, |i| self.history[i].clone());
         self.cursor = self.input.chars().count();
+    }
+
+    // The newest 40 lines with the text of the search, without case.
+    pub fn search_hits(&self) -> Vec<SearchHit> {
+        let Some(s) = &self.search else {
+            return Vec::new();
+        };
+        let q = s.query.to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<SearchHit> = Vec::new();
+        for b in self.shown() {
+            if !s.all && Some(b.full_name.as_str()) != self.current.as_deref() {
+                continue;
+            }
+            for l in &b.lines {
+                if l.message.to_lowercase().contains(&q) {
+                    hits.push(SearchHit {
+                        full: b.full_name.clone(),
+                        name: b.name().to_string(),
+                        time: l.time,
+                        nick: l.nick.clone().unwrap_or_default(),
+                        message: l.message.clone(),
+                    });
+                }
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.time));
+        hits.truncate(40);
+        hits
+    }
+
+    fn go_hit(&mut self, i: usize) {
+        let Some(h) = self.search_hits().into_iter().nth(i) else {
+            return;
+        };
+        self.search = None;
+        if self.current.as_deref() != Some(h.full.as_str()) {
+            self.select(h.full);
+        }
+        self.jump = Some((h.time, h.message.clone()));
+        self.flash = Some((h.time, h.message, std::time::Instant::now()));
+    }
+
+    fn on_search_key(&mut self, k: KeyEvent) {
+        let n = self.search_hits().len().max(1);
+        let Some(s) = self.search.as_mut() else {
+            return;
+        };
+        match k.code {
+            KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+            KeyCode::Esc => self.search = None,
+            KeyCode::Char('f') if ctrl_of(&k) => self.search = None,
+            KeyCode::Tab => {
+                s.all = !s.all;
+                s.sel = 0;
+            }
+            KeyCode::Up => s.sel = (s.sel + n - 1) % n,
+            KeyCode::Down => s.sel = (s.sel + 1) % n,
+            KeyCode::Backspace => {
+                s.query.pop();
+                s.sel = 0;
+            }
+            KeyCode::Char(c) => {
+                s.query.push(c);
+                s.sel = 0;
+            }
+            KeyCode::Enter => {
+                let sel = s.sel;
+                self.go_hit(sel);
+            }
+            _ => {}
+        }
     }
 
     // The buffers that match the query of the switcher. With no query, the active ones first.
@@ -873,6 +1429,8 @@ impl App {
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(d) = self.drag.clone() {
                     self.drag_to(&d, pos);
+                } else if let Some((a, _)) = self.selection {
+                    self.selection = Some((a, clamp_to(self.chat_rect, pos)));
                 }
                 return;
             }
@@ -882,6 +1440,14 @@ impl App {
                         self.drop_panel(&name, pos);
                     }
                     self.save();
+                } else if let Some((a, b)) = self.selection.take()
+                    && a != b
+                {
+                    let text = selected_text(&self.screen, self.chat_rect, a, b);
+                    if !text.trim().is_empty() {
+                        copy_osc52(&text);
+                        self.toast(format!("copied {} characters", text.chars().count()));
+                    }
                 }
                 return;
             }
@@ -891,7 +1457,7 @@ impl App {
             && !self.menu
             && self.switcher.is_none()
             && self.theme_picker.is_none()
-            && self.nick_card.is_none()
+            && self.search.is_none()
         {
             if let Some(name) = find(&self.closers, pos) {
                 self.close_panel(&name);
@@ -902,11 +1468,36 @@ impl App {
                 return;
             }
         }
+        if self.daily.is_some() {
+            return;
+        }
+        if let Some(p) = self.profile.as_mut() {
+            match m.kind {
+                MouseEventKind::ScrollUp => p.scroll += 3,
+                MouseEventKind::ScrollDown => p.scroll = p.scroll.saturating_sub(3),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some(tab) = find(&self.tab_hits, pos) {
+                        p.tab = tab;
+                    } else if let Some(t) = find(&self.hits, pos) {
+                        self.open_target(t, false);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.hint = None;
+                if self.search.is_some() {
+                    match self.menu_rect {
+                        Some(r) if r.contains(pos) => self.go_hit(((m.row - r.y) / 2) as usize),
+                        _ => self.search = None,
+                    }
+                    return;
+                }
                 if self.switcher.is_some() {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => {
@@ -930,12 +1521,6 @@ impl App {
                     }
                     return;
                 }
-                if self.nick_card.is_some() {
-                    if !self.card_rect.is_some_and(|r| r.contains(pos)) {
-                        self.nick_card = None;
-                    }
-                    return;
-                }
                 if self.menu {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
@@ -953,6 +1538,10 @@ impl App {
                     .iter()
                     .find(|(r, _)| r.contains(pos))
                     .map(|(_, n)| n.clone());
+                if let Some((id, act)) = find(&self.xfer_hits, pos) {
+                    self.xfer_act(id, act);
+                    return;
+                }
                 let buffer = self
                     .buffer_hits
                     .iter()
@@ -961,11 +1550,13 @@ impl App {
                 if let Some(t) = target {
                     self.open_target(t, false);
                 } else if let Some(n) = nick {
-                    self.nick_card = Some(n);
+                    self.open_profile(n);
                 } else if let Some(name) = buffer {
                     self.select(name);
                 } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
                     self.scroll = 0;
+                } else if self.chat_rect.contains(pos) {
+                    self.selection = Some((pos, pos));
                 }
             }
             _ => {}
@@ -973,6 +1564,14 @@ impl App {
     }
 
     fn close_panel(&mut self, name: &str) {
+        if name == "profile" {
+            self.profile = None;
+            return;
+        }
+        if name == "daily" {
+            self.daily = None;
+            return;
+        }
         if name == "list" {
             self.ui.buffer_list = false;
         } else {
@@ -1075,6 +1674,12 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
+        if let Some(cursor) = self.settings
+            && self.editing.is_some()
+        {
+            self.on_edit_key(k, cursor);
+            return;
+        }
         if let Some(cursor) = self.settings {
             if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                 self.quit = true;
@@ -1094,12 +1699,29 @@ impl App {
             self.on_switcher_key(k);
             return;
         }
+        if self.search.is_some() {
+            self.on_search_key(k);
+            return;
+        }
         if let Some(original) = self.theme_picker {
             self.on_picker_key(k, original);
             return;
         }
-        if self.nick_card.is_some() {
-            self.on_card_key(k);
+        if let Some(back) = self.daily {
+            let n = self.buffer().map_or(0, |b| crate::daily::days(b).len());
+            match k.code {
+                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+                KeyCode::Left | KeyCode::Char('h') => {
+                    self.daily = Some((back + 1).min(n.saturating_sub(1)))
+                }
+                KeyCode::Right | KeyCode::Char('l') => self.daily = Some(back.saturating_sub(1)),
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(7) => self.daily = None,
+                _ => {}
+            }
+            return;
+        }
+        if self.profile.is_some() && self.hint.is_none() {
+            self.on_profile_key(k);
             return;
         }
         if self.menu {
@@ -1113,6 +1735,9 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let page = (self.chat_height / 2).max(1);
+        if k.code != KeyCode::Tab {
+            self.comp = None;
+        }
         match k.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('n') if ctrl => self.step(1),
@@ -1126,15 +1751,28 @@ impl App {
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::F(10) => self.menu = true,
             KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),
+            KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
             KeyCode::Up if !alt => self.recall(true),
             KeyCode::Down if !alt => self.recall(false),
             KeyCode::F(6) => self.theme_picker = Some(theme::index()),
+            KeyCode::F(8) => self.random_theme(),
+            KeyCode::F(7) => self.daily = Some(0),
             KeyCode::Char('u') if alt => self.filter_word(),
             KeyCode::Esc if self.player.is_some() => self.stop_video(),
             KeyCode::Esc => self.nick_filter = None,
             KeyCode::Char('v') if alt => {
                 if let Some(url) = self.player.as_ref().map(|p| p.url.clone()) {
                     self.play(&url);
+                }
+            }
+            KeyCode::Char('y') if alt => {
+                if let Some(id) = self.pending() {
+                    self.xfer_act(id, XAct::Accept);
+                }
+            }
+            KeyCode::Char('n') if alt => {
+                if let Some(id) = self.pending() {
+                    self.xfer_act(id, XAct::Decline);
                 }
             }
             KeyCode::Char('p') if alt => {
@@ -1185,10 +1823,82 @@ impl App {
                 let at = self.byte_at(self.cursor);
                 self.input.insert(at, c);
                 self.cursor += 1;
+                if c == ':' {
+                    self.emoji_code();
+                }
             }
             _ => {}
         }
     }
+}
+
+fn clamp_to(r: Rect, p: Position) -> Position {
+    Position::new(
+        p.x.clamp(r.x, r.right().saturating_sub(1)),
+        p.y.clamp(r.y, r.bottom().saturating_sub(1)),
+    )
+}
+
+// The cells from a to b in reading order, inside area, as a terminal selects: the first row from
+// a, the full rows between, the last row up to b. The ends of the rows lose their spaces.
+pub fn selected_text(
+    screen: &ratatui::buffer::Buffer,
+    area: Rect,
+    a: Position,
+    b: Position,
+) -> String {
+    let (a, b) = if (a.y, a.x) <= (b.y, b.x) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut rows = Vec::new();
+    for y in a.y..=b.y {
+        let x0 = if y == a.y { a.x } else { area.x };
+        let x1 = if y == b.y { b.x + 1 } else { area.right() };
+        let mut row = String::new();
+        for x in x0..x1 {
+            if let Some(c) = screen.cell(Position::new(x, y)) {
+                row.push_str(c.symbol());
+            }
+        }
+        rows.push(row.trim_end().to_string());
+    }
+    rows.join("\n")
+}
+
+// OSC 52 puts the text on the clipboard of the terminal: foot, kitty and tmux know it.
+fn copy_osc52(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn ctrl_of(k: &KeyEvent) -> bool {
+    k.modifiers.contains(KeyModifiers::CONTROL)
 }
 
 fn find<T: Clone>(list: &[(Rect, T)], pos: Position) -> Option<T> {
@@ -1216,6 +1926,28 @@ mod tests {
         assert!(fuzzy("srm", "#styrelserummet").is_some());
         assert!(fuzzy("xyz", "#styrelserummet").is_none());
         assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
+    }
+
+    #[test]
+    fn encodes_base64() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64("hej ♥".as_bytes()), "aGVqIOKZpQ==");
+    }
+
+    #[test]
+    fn selects_like_a_terminal() {
+        let area = Rect::new(0, 0, 6, 3);
+        let mut b = ratatui::buffer::Buffer::empty(area);
+        b.set_string(0, 0, "abc", ratatui::style::Style::new());
+        b.set_string(0, 1, "defgh", ratatui::style::Style::new());
+        b.set_string(0, 2, "ij", ratatui::style::Style::new());
+        let t = selected_text(&b, area, Position::new(1, 0), Position::new(0, 2));
+        assert_eq!(t, "bc\ndefgh\ni");
+        let back = selected_text(&b, area, Position::new(0, 2), Position::new(1, 0));
+        assert_eq!(back, t);
     }
 
     #[test]

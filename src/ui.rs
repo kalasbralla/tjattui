@@ -7,26 +7,29 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
 };
 use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Conn, Drag, MENU, PANEL_ROW, STYLE_ROW, TOGGLES, Target, hint_label, panel_size,
+    App, Conn, Drag, ICON_ROW, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
+    hint_label, panel_size,
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
-use crate::preview::{Cache, Card, IMAGE_COLS, Preview, VIDEO_COLS};
+use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
-pub const KEYS: [(&str, &str); 32] = [
+pub const KEYS: [(&str, &str); 37] = [
     ("C-k", "jump to a buffer, fuzzy"),
+    ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
     ("M-1 .. M-0", "buffer 1 to 10"),
     ("M-a", "next buffer with activity"),
     ("M-h", "hide the buffer"),
     ("click", "a buffer, link, image, video or nick"),
+    ("drag", "select text in the chat, it is copied"),
     ("PgUp / PgDn", "scroll, also the wheel"),
     ("Up / Down", "your earlier messages"),
     ("Tab", "complete a nick"),
@@ -34,12 +37,13 @@ pub const KEYS: [(&str, &str); 32] = [
     ("  a-z / A-Z", "open / open in the browser"),
     ("  Enter", "open the newest link"),
     ("image", "Left/Right more, o browser, Esc close"),
-    ("video", "plays muted in the chat"),
+    ("video site", "opens in mpv, with sound"),
+    ("video file", "plays muted in the chat"),
     ("  M-v", "full screen, Space pause, m mpv"),
     ("  M-p / Esc", "pause / stop"),
     ("M-u", "links of the nick at the cursor"),
-    ("click nick", "card with the stats of the nick"),
-    ("  l / m", "card: links / mention"),
+    ("click nick", "the page of the nick"),
+    ("  Tab / l / m", "page: tabs / links / mention"),
     ("Esc", "all links again"),
     ("F1", "settings, panels and keys"),
     ("F2", "sidebar"),
@@ -47,13 +51,18 @@ pub const KEYS: [(&str, &str); 32] = [
     ("F4", "minimal mode"),
     ("F5", "dashboard: stat row"),
     ("F6", "themes, with a live preview"),
+    ("F7", "daily stats, ←/→ for other days"),
+    ("F8", "a random theme"),
     ("F10, click ≡", "open the menu"),
     ("C-c, /quit", "quit"),
     ("", ""),
     ("style", "F1: slack, rail or classic"),
     ("panels", "F1: images, links, nicks, stats"),
 ];
+use crate::app::XAct;
+use crate::daily;
 use crate::theme::{self, Theme};
+use crate::transfer;
 use crate::video;
 
 const NICK_W: usize = 12;
@@ -74,9 +83,22 @@ fn nick_color(nick: &str) -> Color {
     t().nick(nick)
 }
 
+thread_local! {
+    // True while the sidebar draws its panels as sections of one box.
+    static SECTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// A panel has a rounded box. In the sidebar it is a section of one box: it has no bottom, and
+// draw_sidebar turns the top corners of the later sections into joints and draws the bottom.
 fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
+    let block = if SECTION.with(|s| s.get()) {
+        Block::new()
+            .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
+            .border_type(BorderType::Rounded)
+    } else {
+        Block::bordered().border_type(BorderType::Rounded)
+    };
+    block
         .border_style(Style::new().fg(t().line))
         .title(title)
         .padding(Padding::horizontal(1))
@@ -111,7 +133,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.panel_rects.clear();
     app.closers.clear();
     app.menu_rect = None;
-    app.card_rect = None;
+
     draw_main(f, app);
     let mut urls: Vec<(u16, Target)> = app
         .hits
@@ -129,11 +151,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             app.hint_targets.push(t);
         }
     }
+    draw_selection(f, app);
     draw_hints(f, app);
     draw_menu(f, app);
-    draw_nick_card(f, app);
     draw_picker(f, app);
     draw_switcher(f, app);
+    draw_search(f, app);
     draw_viewer(f, app);
 }
 
@@ -224,8 +247,6 @@ pub struct NickStats {
     pub last: Option<i64>,
     // The messages by the local hour of the day.
     pub hours: [u64; 24],
-    pub links: Vec<String>,
-    pub recent: Vec<String>,
 }
 
 pub fn nick_stats(b: &Buffer, nick: &str) -> NickStats {
@@ -253,23 +274,6 @@ pub fn nick_stats(b: &Buffer, nick: &str) -> NickStats {
         first: mine.first().map(|l| l.time),
         last: mine.last().map(|l| l.time),
         hours,
-        links: mine
-            .iter()
-            .rev()
-            .flat_map(|l| {
-                l.urls
-                    .iter()
-                    .rev()
-                    .map(|r| l.message[r.clone()].to_string())
-            })
-            .take(3)
-            .collect(),
-        recent: mine
-            .iter()
-            .rev()
-            .take(3)
-            .map(|l| l.message.clone())
-            .collect(),
     }
 }
 
@@ -284,12 +288,16 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
     }
 }
 
-fn draw_nick_card(f: &mut Frame, app: &mut App) {
-    let Some(nick) = app.nick_card.clone() else {
+// The page of a nick, as the profile of tjatt: the stats at the top, then its messages, links and
+// images side by side. A narrow window shows one of them, with tabs.
+fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(p) = app.profile.as_ref() else {
         return;
     };
+    let (nick, tab, scroll) = (p.nick.clone(), p.tab, p.scroll);
     let Some(b) = app.buffer() else { return };
     let s = nick_stats(b, &nick);
+    let images = image_items(app, Some(&nick)).len();
     let color = nick_color(&nick);
     let now = Local::now().timestamp();
     let mode = b
@@ -300,16 +308,51 @@ fn draw_nick_card(f: &mut Frame, app: &mut App) {
             Some('~' | '&' | '@') => ("operator", t().success),
             Some('%') => ("half-op", t().accent),
             Some('+') => ("voiced", t().warning),
-            _ => ("in channel", t().soft),
+            _ => ("in the channel", t().soft),
         })
-        .unwrap_or(("not in channel", t().dim));
+        .unwrap_or(("not in the channel", t().dim));
+    let since = |t: Option<i64>| t.map_or_else(|| "-".to_string(), |t| age(now - t));
+    let stat = |v: String, label: &str, c: Color| {
+        vec![
+            Span::styled(v, Style::new().fg(c).bold()),
+            Span::styled(format!(" {label}   "), Style::new().fg(t().dim)),
+        ]
+    };
+    let mine: Vec<(i64, String)> = b
+        .lines
+        .iter()
+        .rev()
+        .filter(|l| matches!(l.kind, Kind::Msg | Kind::Action))
+        .filter(|l| {
+            l.nick
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&nick))
+        })
+        .map(|l| (l.time, l.message.clone()))
+        .collect();
+    let links = b
+        .lines
+        .iter()
+        .filter(|l| {
+            l.nick
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(&nick))
+        })
+        .map(|l| l.urls.len())
+        .sum::<usize>();
+    let chan = b.name().to_string();
+    let [head, tabs, body] = Layout::vertical([
+        Constraint::Length(8),
+        Constraint::Length(u16::from(area.width < 120)),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
     let initial = nick
         .chars()
         .next()
         .unwrap_or('?')
         .to_uppercase()
         .to_string();
-    let rect = centered(f.area(), 60, 23);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(color))
@@ -320,107 +363,434 @@ fn draw_nick_card(f: &mut Frame, app: &mut App) {
         ]))
         .title_bottom(Line::from(vec![
             Span::raw(" "),
-            chip("l", t().accent, t().overlay),
-            Span::styled(" links  ", Style::new().fg(t().dim)),
             chip("m", t().accent, t().overlay),
             Span::styled(" mention  ", Style::new().fg(t().dim)),
+            chip("l", t().accent, t().overlay),
+            Span::styled(" links in the sidebar  ", Style::new().fg(t().dim)),
+            chip("Tab", t().accent, t().overlay),
+            Span::styled(" tabs  ", Style::new().fg(t().dim)),
             chip("Esc", t().accent, t().overlay),
-            Span::styled(" close ", Style::new().fg(t().dim)),
+            Span::styled(" back ", Style::new().fg(t().dim)),
         ]))
-        .padding(Padding::new(2, 2, 1, 0))
-        .style(Style::new().bg(t().surface).fg(t().fg));
-    let inner = block.inner(rect);
-    f.render_widget(Clear, rect);
-    f.render_widget(block, rect);
-    let w = inner.width as usize;
-    let stat = |v: String, label: &str, c: Color| {
-        vec![
-            Span::styled(v, Style::new().fg(c).bold()),
-            Span::styled(format!(" {label}   "), Style::new().fg(t().dim)),
-        ]
-    };
-    let since = |t: Option<i64>| t.map_or_else(|| "-".to_string(), |t| age(now - t));
-    let mut rows = vec![
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t().bg).fg(t().fg));
+    let inner = block.inner(head);
+    f.render_widget(block, head);
+    let [info, chart] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(50)]).areas(inner);
+    let rows = vec![
         Line::from(vec![
             Span::styled("● ", Style::new().fg(mode.1)),
             Span::styled(mode.0, Style::new().fg(mode.1).bold()),
-            Span::styled(
-                format!("  {} {}", t().glyph, b.name()),
-                Style::new().fg(t().dim),
-            ),
+            Span::styled(format!("  {} {chan}", t().glyph), Style::new().fg(t().dim)),
         ]),
         Line::default(),
         Line::from(
             [
-                stat(s.msgs.to_string(), "msgs", t().accent),
+                stat(s.msgs.to_string(), "messages", t().accent),
                 stat(format!("{}%", s.share), "of the talk", t().accent2),
-                stat(s.links.len().to_string(), "links", t().success),
             ]
             .concat(),
         ),
         Line::from(
             [
-                stat(since(s.last), "since last", t().warning),
-                stat(since(s.first), "since first in backlog", t().soft),
+                stat(links.to_string(), "links", t().success),
+                stat(images.to_string(), "images", t().warning),
             ]
             .concat(),
         ),
-        Line::default(),
-        Line::from(Span::styled(
-            "activity by hour",
-            Style::new().fg(t().accent2).bold(),
-        )),
+        Line::from(
+            [
+                stat(since(s.last), "since last", t().soft),
+                stat(since(s.first), "since first in the backlog", t().soft),
+            ]
+            .concat(),
+        ),
     ];
-    let head = rows.len() as u16;
-    rows.extend([Line::default(), Line::default(), Line::default()]);
+    f.render_widget(Paragraph::new(rows), info);
     let mut axis = String::new();
     for (col, label) in [(0, "0"), (12, "6"), (24, "12"), (36, "18"), (46, "23")] {
         axis.push_str(&" ".repeat(col - axis.len()));
         axis.push_str(label);
     }
-    rows.push(Line::from(Span::styled(axis, Style::new().fg(t().dim))));
-    rows.push(Line::default());
-    if !s.recent.is_empty() {
-        rows.push(Line::from(Span::styled(
-            "recent",
+    let [ct, cs, ca] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(chart);
+    f.render_widget(
+        Line::from(Span::styled(
+            "activity by hour",
             Style::new().fg(t().accent2).bold(),
-        )));
-        for m in &s.recent {
-            rows.push(Line::from(vec![
-                Span::styled("› ", Style::new().fg(color)),
-                Span::styled(fit_left(m, w.saturating_sub(2)), Style::new().fg(t().fg)),
-            ]));
-        }
-    }
-    if !s.links.is_empty() {
-        rows.push(Line::default());
-        rows.push(Line::from(Span::styled(
-            "links",
-            Style::new().fg(t().accent2).bold(),
-        )));
-        for u in &s.links {
-            let shown = u.split_once("://").map_or(u.as_str(), |(_, r)| r);
-            rows.push(Line::from(Span::styled(
-                fit_left(shown, w),
-                Style::new().fg(t().accent).underlined(),
-            )));
-        }
-    }
-    f.render_widget(Paragraph::new(rows), inner);
-    // Each hour gets two columns, so the labels under it line up.
-    let spark = Rect {
-        y: inner.y + head,
-        height: 3,
-        width: 48.min(inner.width),
-        ..inner
-    };
+        )),
+        ct,
+    );
     f.render_widget(
         Sparkline::default()
             .data(s.hours.iter().flat_map(|&h| [h, h]).collect::<Vec<_>>())
             .style(Style::new().fg(color)),
-        spark,
+        cs,
     );
-    app.card_rect = Some(rect);
+    f.render_widget(Line::from(Span::styled(axis, Style::new().fg(t().dim))), ca);
+    closer(f, app, head, "profile");
+    // The messages, with the day when it is not today.
+    let today = day(now);
+    let msg_lines = |w: usize| -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        for (time, message) in &mine {
+            let when = match Local.timestamp_opt(*time, 0).single() {
+                Some(t) if Some(t.date_naive()) == today => t.format("%H:%M").to_string(),
+                Some(t) => t.format("%-d %b %H:%M").to_string(),
+                None => String::new(),
+            };
+            out.push(Line::from(Span::styled(when, Style::new().fg(t().dim))));
+            for r in wrap(message, w.max(10)) {
+                out.push(Line::from(Span::styled(
+                    message[r].to_string(),
+                    Style::new().fg(t().fg),
+                )));
+            }
+            out.push(Line::default());
+        }
+        out
+    };
+    let draw_messages = |f: &mut Frame, a: Rect| {
+        let block = panel(Line::from(vec![
+            title("messages"),
+            Span::styled(format!("{} ", mine.len()), Style::new().fg(t().dim)),
+        ]));
+        let inner = block.inner(a);
+        f.render_widget(block, a);
+        let lines = msg_lines(inner.width as usize);
+        let skip = scroll.min(lines.len().saturating_sub(1));
+        f.render_widget(Paragraph::new(lines[skip..].to_vec()), inner);
+    };
+    app.tab_hits.clear();
+    if tabs.height > 0 {
+        let mut x = tabs.x + 1;
+        for (i, name) in PROFILE_TABS.iter().enumerate() {
+            let label = format!(" {name} ");
+            let w = label.width() as u16;
+            let style = if i == tab {
+                Style::new().fg(t().bg).bg(t().accent).bold()
+            } else {
+                Style::new().fg(t().soft).bg(t().overlay)
+            };
+            let r = Rect {
+                x,
+                width: w,
+                ..tabs
+            };
+            f.render_widget(Line::from(Span::styled(label, style)), r);
+            app.tab_hits.push((r, i));
+            x += w + 1;
+        }
+        match tab {
+            0 => draw_messages(f, body),
+            1 => draw_link_cards(f, app, body, Some(&nick), false),
+            _ => draw_images(f, app, body, Some(&nick)),
+        }
+    } else {
+        let [m, l, i] = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+        ])
+        .spacing(1)
+        .areas(body);
+        draw_messages(f, m);
+        draw_link_cards(f, app, l, Some(&nick), false);
+        draw_images(f, app, i, Some(&nick));
+    }
+}
+
+fn axis(cols_per_hour: usize) -> String {
+    let mut out = String::new();
+    for h in [0usize, 6, 12, 18, 23] {
+        let col = h * cols_per_hour;
+        out.push_str(&" ".repeat(col.saturating_sub(out.width())));
+        out.push_str(&h.to_string());
+    }
+    out
+}
+
+// The shade of a count in a heatmap cell.
+fn shade(n: u64, max: u64) -> &'static str {
+    match (n * 4).div_ceil(max.max(1)) {
+        0 => "·",
+        1 => "░",
+        2 => "▒",
+        3 => "▓",
+        _ => "█",
+    }
+}
+
+// The stats of one day: the numbers, the hours, a leaderboard, who talks when, awards, words and
+// mentions. Left and Right go to the other days.
+fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
+    let back = app.daily.unwrap_or(0);
+    let Some(b) = app.buffer() else { return };
+    let all = daily::days(b);
+    let Some(date) = all.iter().rev().nth(back).copied() else {
+        let p = Paragraph::new(Span::styled(
+            "no messages yet",
+            Style::new().fg(t().dim).italic(),
+        ))
+        .block(panel(title("daily")));
+        f.render_widget(p, area);
+        closer(f, app, area, "daily");
+        return;
+    };
+    let d = daily::day(b, date);
+    let chan = b.name().to_string();
+    let [head, top, bottom] = Layout::vertical([
+        Constraint::Length(7),
+        Constraint::Fill(1),
+        Constraint::Length(10),
+    ])
+    .spacing(1)
+    .areas(area);
+    // The head: the date, the numbers and the hours.
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t().accent2))
+        .title(Line::from(vec![
+            Span::raw(" "),
+            chip(t().glyph, t().bg, t().accent2),
+            Span::styled(
+                format!(" {chan} · {} ", date.format("%A %-d %B %Y")),
+                Style::new().fg(t().bright).bold(),
+            ),
+            Span::styled(
+                format!("day {} of {} ", all.len() - back, all.len()),
+                Style::new().fg(t().dim),
+            ),
+        ]))
+        .title_bottom(Line::from(vec![
+            Span::raw(" "),
+            chip("←/→", t().accent, t().overlay),
+            Span::styled(" other days  ", Style::new().fg(t().dim)),
+            chip("Esc", t().accent, t().overlay),
+            Span::styled(" back ", Style::new().fg(t().dim)),
+        ]))
+        .padding(Padding::horizontal(1))
+        .style(Style::new().bg(t().bg).fg(t().fg));
+    let inner = block.inner(head);
+    f.render_widget(block, head);
+    closer(f, app, head, "daily");
+    let big = |v: String, label: &str, c: Color| {
+        vec![
+            Span::styled(v, Style::new().fg(c).bold()),
+            Span::styled(format!(" {label}   "), Style::new().fg(t().dim)),
+        ]
+    };
+    let mut numbers = [
+        big(d.msgs.to_string(), "messages", t().accent),
+        big(d.board.len().to_string(), "people", t().accent2),
+        big(d.words.to_string(), "words", t().success),
+        big(d.links.to_string(), "links", t().warning),
+        big(format!("{}/{}", d.joins, d.parts), "joins/parts", t().soft),
+    ]
+    .concat();
+    if let Some((h, n)) = d.busiest() {
+        numbers.extend(big(
+            format!("{h:02}:00"),
+            &format!("busiest ({n})"),
+            t().error,
+        ));
+    }
+    let [nums, spark, ax] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    f.render_widget(Line::from(numbers), nums);
+    let per = (inner.width as usize / 24).clamp(1, 6);
+    f.render_widget(
+        Sparkline::default()
+            .data(
+                d.hours
+                    .iter()
+                    .flat_map(|&h| std::iter::repeat_n(h, per))
+                    .collect::<Vec<_>>(),
+            )
+            .style(Style::new().fg(t().accent)),
+        Rect {
+            width: (24 * per) as u16,
+            ..spark
+        },
+    );
+    f.render_widget(
+        Line::from(Span::styled(axis(per), Style::new().fg(t().dim))),
+        ax,
+    );
+    // The leaderboard and who talks when.
+    let [board, when] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
+        .spacing(1)
+        .areas(top);
+    let block = panel(title("leaderboard"));
+    let inner = block.inner(board);
+    f.render_widget(block, board);
+    let max = d.board.first().map_or(1, |t| t.msgs.max(1));
+    let bar_w = (inner.width as usize).saturating_sub(36).max(4);
+    let mut rows = Vec::new();
+    for (i, tk) in d.board.iter().enumerate().take(inner.height as usize) {
+        let medal = match i {
+            0 => Span::styled("◆ ", Style::new().fg(t().warning).bold()),
+            1 => Span::styled("◆ ", Style::new().fg(t().soft).bold()),
+            2 => Span::styled("◆ ", Style::new().fg(t().accent2).bold()),
+            _ => Span::raw("  "),
+        };
+        let c = nick_color(&tk.nick);
+        let n = (tk.msgs * bar_w).div_ceil(max);
+        rows.push(Line::from(vec![
+            Span::styled(format!("{:>2} ", i + 1), Style::new().fg(t().dim)),
+            medal,
+            Span::styled(
+                format!("{:<14}", fit_left(&tk.nick, 14)),
+                Style::new().fg(c).bold(),
+            ),
+            Span::styled("█".repeat(n), Style::new().fg(c)),
+            Span::styled("░".repeat(bar_w - n), Style::new().fg(t().line)),
+            Span::styled(
+                format!(" {:>4}", tk.msgs),
+                Style::new().fg(t().bright).bold(),
+            ),
+            Span::styled(
+                format!(" {:>3}%", tk.msgs * 100 / d.msgs.max(1)),
+                Style::new().fg(t().dim),
+            ),
+            Span::styled(format!(" {:>5}w", tk.words), Style::new().fg(t().dim)),
+        ]));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    let block = panel(title("who talks when"));
+    let inner = block.inner(when);
+    f.render_widget(block, when);
+    let per = ((inner.width as usize).saturating_sub(15) / 24).clamp(1, 3);
+    let hmax = d
+        .board
+        .iter()
+        .flat_map(|t| t.hours.iter().copied())
+        .max()
+        .unwrap_or(1);
+    let mut rows = vec![Line::from(Span::styled(
+        format!("{:15}{}", "", axis(per)),
+        Style::new().fg(t().dim),
+    ))];
+    for tk in d.board.iter().take(inner.height.saturating_sub(1) as usize) {
+        let c = nick_color(&tk.nick);
+        let mut spans = vec![Span::styled(
+            format!("{:<14} ", fit_left(&tk.nick, 14)),
+            Style::new().fg(c),
+        )];
+        for &n in &tk.hours {
+            let g = shade(n, hmax);
+            let col = if n == 0 { t().line } else { c };
+            spans.push(Span::styled(g.repeat(per), Style::new().fg(col)));
+        }
+        rows.push(Line::from(spans));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    // Awards, words and mentions.
+    let [awards, words, ment] = Layout::horizontal([
+        Constraint::Fill(2),
+        Constraint::Fill(1),
+        Constraint::Fill(1),
+    ])
+    .spacing(1)
+    .areas(bottom);
+    let block = panel(title("awards"));
+    let inner = block.inner(awards);
+    f.render_widget(block, awards);
+    let award = |icon: &str, name: &str, who: Option<&daily::Talker>, what: String| {
+        Line::from(vec![
+            Span::styled(format!("{icon} "), Style::new().fg(t().warning).bold()),
+            Span::styled(format!("{name:<14}"), Style::new().fg(t().soft)),
+            match who {
+                Some(tk) => Span::styled(
+                    format!("{:<14}", fit_left(&tk.nick, 14)),
+                    Style::new().fg(nick_color(&tk.nick)).bold(),
+                ),
+                None => Span::styled("-", Style::new().fg(t().dim)),
+            },
+            Span::styled(what, Style::new().fg(t().dim)),
+        ])
+    };
+    let mut rows = vec![
+        award(
+            "✎",
+            "chatterbox",
+            d.board.first(),
+            d.board
+                .first()
+                .map_or(String::new(), |t| format!("{} messages", t.msgs)),
+        ),
+        award(
+            "☀",
+            "early bird",
+            d.early(),
+            d.early().map_or(String::new(), |t| clock(t.first)),
+        ),
+        award(
+            "☾",
+            "night owl",
+            d.late(),
+            d.late().map_or(String::new(), |t| clock(t.last)),
+        ),
+        award(
+            "↗",
+            "link dropper",
+            d.most(|t| t.links),
+            d.most(|t| t.links)
+                .map_or(String::new(), |t| format!("{} links", t.links)),
+        ),
+        award(
+            "?",
+            "curious",
+            d.most(|t| t.questions),
+            d.most(|t| t.questions)
+                .map_or(String::new(), |t| format!("{} questions", t.questions)),
+        ),
+    ];
+    if let Some((nick, text)) = &d.longest {
+        let tk = d.board.iter().find(|t| &t.nick == nick);
+        rows.push(award(
+            "¶",
+            "novelist",
+            tk,
+            format!("{} chars", text.chars().count()),
+        ));
+        rows.push(Line::from(Span::styled(
+            fit_left(&format!("  “{text}”"), inner.width as usize),
+            Style::new().fg(t().soft).italic(),
+        )));
+    }
+    f.render_widget(Paragraph::new(rows), inner);
+    let list = |f: &mut Frame, a: Rect, name: &str, items: &[(String, usize)], nicks: bool| {
+        let block = panel(title(name));
+        let inner = block.inner(a);
+        f.render_widget(block, a);
+        let rows: Vec<Line> = items
+            .iter()
+            .take(inner.height as usize)
+            .map(|(w, n)| {
+                let c = if nicks { nick_color(w) } else { t().fg };
+                Line::from(vec![
+                    Span::styled(format!("{n:>3} "), Style::new().fg(t().dim)),
+                    Span::styled(
+                        fit_left(w, (inner.width as usize).saturating_sub(4)),
+                        Style::new().fg(c),
+                    ),
+                ])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(rows), inner);
+    };
+    list(f, words, "top words", &d.words_top, false);
+    list(f, ment, "most mentioned", &d.mentioned, true);
 }
 
 fn draw_picker(f: &mut Frame, app: &mut App) {
@@ -566,6 +936,119 @@ fn draw_viewer(f: &mut Frame, app: &mut App) {
     );
 }
 
+// The text with the query marked, when lowercase keeps the byte positions.
+fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
+    let text = fit_left(text, w);
+    let lower = text.to_lowercase();
+    let at = (lower.len() == text.len() && !q.is_empty())
+        .then(|| lower.find(&q.to_lowercase()))
+        .flatten();
+    match at {
+        Some(i) => vec![
+            Span::styled(text[..i].to_string(), Style::new().fg(t().fg)),
+            Span::styled(
+                text[i..i + q.len()].to_string(),
+                Style::new().fg(t().bg).bg(t().warning).bold(),
+            ),
+            Span::styled(text[i + q.len()..].to_string(), Style::new().fg(t().fg)),
+        ],
+        None => vec![Span::styled(text, Style::new().fg(t().fg))],
+    }
+}
+
+// C-f: the hits, newest first, two rows each. Enter or a click jumps to the line.
+fn draw_search(f: &mut Frame, app: &mut App) {
+    let Some(s) = &app.search else { return };
+    let (query, all, sel) = (s.query.clone(), s.all, s.sel);
+    let hits = app.search_hits();
+    let area = f.area();
+    let h = (hits.len() as u16 * 2 + 6).clamp(8, area.height.saturating_sub(4));
+    let rect = centered(area, 96, h);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t().accent2))
+        .title(Line::from(vec![Span::raw(" "), title("search")]))
+        .title_bottom(Line::from(vec![
+            Span::raw(" "),
+            chip("Tab", t().accent, t().overlay),
+            Span::styled(
+                if all {
+                    " all buffers  "
+                } else {
+                    " this buffer  "
+                },
+                Style::new().fg(t().dim),
+            ),
+            chip("Enter", t().accent, t().overlay),
+            Span::styled(" jump  ", Style::new().fg(t().dim)),
+            chip("Esc", t().accent, t().overlay),
+            Span::styled(" close ", Style::new().fg(t().dim)),
+        ]))
+        .padding(Padding::new(1, 1, 1, 0))
+        .style(Style::new().bg(t().surface).fg(t().fg));
+    let inner = block.inner(rect);
+    f.render_widget(Clear, rect);
+    f.render_widget(block, rect);
+    let input = Line::from(vec![
+        Span::styled("⌕ ", Style::new().fg(t().accent2).bold()),
+        if query.is_empty() {
+            Span::styled("type to search", Style::new().fg(t().dim).italic())
+        } else {
+            Span::styled(query.clone(), Style::new().fg(t().bright).bold())
+        },
+        Span::styled(format!("   {} hits", hits.len()), Style::new().fg(t().dim)),
+    ]);
+    f.render_widget(input, Rect { height: 1, ..inner });
+    let x = inner.x + 2 + query.width() as u16;
+    f.set_cursor_position((x.min(inner.right()), inner.y));
+    let list = Rect {
+        y: inner.y + 2,
+        height: inner.height.saturating_sub(2),
+        ..inner
+    };
+    let width = list.width as usize;
+    let now = Local::now().timestamp();
+    for (i, hit) in hits.iter().enumerate() {
+        let y = list.y + i as u16 * 2;
+        if y + 1 >= list.bottom() {
+            break;
+        }
+        let on = i == sel;
+        let head = Line::from(vec![
+            Span::styled(if on { "▶ " } else { "  " }, Style::new().fg(t().accent)),
+            Span::styled(
+                format!("{} ", hit.name),
+                Style::new().fg(t().accent2).bold(),
+            ),
+            Span::styled(hit.nick.clone(), Style::new().fg(nick_color(&hit.nick))),
+            Span::styled(
+                format!(" · {}", age(now - hit.time)),
+                Style::new().fg(t().dim),
+            ),
+        ]);
+        let mut text = vec![Span::raw("  ")];
+        text.extend(marked(&hit.message, &query, width.saturating_sub(2)));
+        let rows = Paragraph::new(vec![head, Line::from(text)]);
+        let rows = if on {
+            rows.style(Style::new().bg(t().overlay))
+        } else {
+            rows
+        };
+        f.render_widget(
+            rows,
+            Rect {
+                y,
+                height: 2,
+                ..list
+            },
+        );
+    }
+    app.menu_rect = Some(Rect {
+        height: (hits.len() as u16 * 2).min(list.height),
+        ..list
+    });
+}
+
 fn draw_switcher(f: &mut Frame, app: &mut App) {
     let Some(sw) = &app.switcher else { return };
     let hits = app.switcher_hits();
@@ -677,9 +1160,15 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     let compact = app.compact && app.settings.is_none();
     let (head, stats, body, footer) = if compact {
         f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
+        // A row of air under the header, with a hairline in the color of the header as its edge.
         let head_h = u16::from(area.height >= 20);
-        let [head, body] =
-            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        let [head, air, body] = Layout::vertical([
+            Constraint::Length(head_h),
+            Constraint::Length(head_h),
+            Constraint::Fill(1),
+        ])
+        .areas(area);
+        half(f, air, "▔", t().surface);
         (head, Rect::default(), body, Rect::default())
     } else {
         f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
@@ -728,6 +1217,24 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         draw_settings(f, app, body);
         return;
     }
+    if app.daily.is_some() {
+        app.buffer_hits.clear();
+        draw_daily(f, app, body);
+        return;
+    }
+    if app.profile.is_some() {
+        app.buffer_hits.clear();
+        draw_profile(f, app, body);
+        if head.height == 0 {
+            menu_button(
+                f,
+                app,
+                body.right().saturating_sub(2),
+                body.bottom().saturating_sub(1),
+            );
+        }
+        return;
+    }
     app.body = body;
     let list_w = if app.ui.buffer_list && !compact {
         app.ui.list_width.clamp(16, body.width / 3)
@@ -749,12 +1256,15 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     ])
     .spacing(if compact { 2 } else { 1 })
     .areas(body);
-    let [chat, gap, input] = Layout::vertical([
+    let [chat, gap, strip, input] = Layout::vertical([
         Constraint::Fill(1),
-        Constraint::Length(u16::from(!compact)),
+        Constraint::Length(1),
+        Constraint::Length(u16::from(!app.transfers.is_empty())),
         Constraint::Length(1),
     ])
     .areas(center);
+    let _ = gap;
+    draw_transfers(f, app, strip);
     let _ = gap;
     if list_w > 0 {
         let hits = draw_buffers(f, app, list);
@@ -785,6 +1295,37 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     if head.height == 0 {
         menu_button(f, app, input.right().saturating_sub(2), input.y);
     }
+}
+
+// The cells of a drag selection, in reverse colors.
+fn draw_selection(f: &mut Frame, app: &App) {
+    let Some((a, b)) = app.selection else { return };
+    let (a, b) = if (a.y, a.x) <= (b.y, b.x) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let area = app.chat_rect;
+    let style = Style::new().fg(t().bg).bg(t().accent2);
+    for y in a.y..=b.y {
+        let x0 = if y == a.y { a.x } else { area.x };
+        let x1 = if y == b.y { b.x + 1 } else { area.right() };
+        for x in x0..x1 {
+            if let Some(c) = f.buffer_mut().cell_mut((x, y)) {
+                c.set_style(style);
+            }
+        }
+    }
+}
+
+// A row of one block glyph in color c on the chat background, as an edge or a padding.
+fn half(f: &mut Frame, area: Rect, glyph: &str, c: Color) {
+    if area.height == 0 {
+        return;
+    }
+    let row = glyph.repeat(area.width as usize);
+    f.buffer_mut()
+        .set_string(area.x, area.y, row, Style::new().fg(c).bg(t().bg));
 }
 
 // A dotted grip in the middle of an edge that a drag moves.
@@ -836,11 +1377,18 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|p| Constraint::Fill(panel_size(&app.ui, p)))
         .collect();
-    let areas = Layout::vertical(constraints).spacing(1).split(area);
+    // The sections share one box: the last row is its bottom border.
+    let stack = Rect {
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let areas = Layout::vertical(constraints).split(stack);
+    SECTION.with(|s| s.set(true));
     for (p, a) in panels.iter().zip(areas.iter()) {
         match p.as_str() {
             "images" => draw_gallery(f, app, *a),
             "links" => draw_links(f, app, *a),
+            "mentions" => draw_mentions(f, app, *a),
             "nicks" => {
                 if let Some(b) = app.buffer() {
                     let rows = draw_nicks(f, b, app.nick_filter.as_deref(), *a);
@@ -854,35 +1402,62 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
         if app.drag == Some(Drag::Move(p.clone())) {
-            let b = Block::bordered()
-                .border_type(BorderType::Rounded)
+            let b = Block::new()
+                .borders(Borders::TOP)
                 .border_style(Style::new().fg(t().accent).bold());
             f.render_widget(b, *a);
         }
         closer(f, app, *a, p);
-        let title = Rect {
-            height: 1,
-            width: a.width.saturating_sub(4),
-            ..*a
-        };
-        app.edges.push((title, Drag::Move(p.clone())));
         app.panel_rects.push((*a, p.clone()));
     }
-    for i in 1..areas.len() {
-        let gap = Rect {
-            y: areas[i].y.saturating_sub(1),
+    SECTION.with(|s| s.set(false));
+    // A joint where a section starts under another, and the bottom of the box.
+    let line = Style::new().fg(t().line);
+    let buf = f.buffer_mut();
+    let right = area.right().saturating_sub(1);
+    for a in areas.iter().skip(1) {
+        buf.set_string(area.x, a.y, "├", line);
+        buf.set_string(right, a.y, "┤", line);
+    }
+    let bottom = area.bottom().saturating_sub(1);
+    buf.set_string(area.x, bottom, "╰", line);
+    buf.set_string(right, bottom, "╯", line);
+    for x in area.x + 1..right {
+        buf.set_string(x, bottom, "─", line);
+    }
+    // The title row of a panel: a drag on the name moves the panel, a drag on the rest of the
+    // row moves the edge above it. The first panel has no edge above it.
+    const NAME_W: u16 = 14;
+    for (i, a) in areas.iter().enumerate() {
+        let name = &panels[i];
+        let title = Rect {
             height: 1,
-            ..area
+            width: if i == 0 {
+                a.width.saturating_sub(4)
+            } else {
+                NAME_W.min(a.width)
+            },
+            ..*a
         };
-        grip(f, app, gap, Drag::Panel(i - 1));
+        app.edges.push((title, Drag::Move(name.clone())));
+        if i > 0 {
+            let edge = Rect {
+                x: a.x + NAME_W,
+                width: a.width.saturating_sub(NAME_W + 4),
+                height: 1,
+                ..*a
+            };
+            grip(f, app, edge, Drag::Panel(i - 1));
+        }
     }
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    let (name, icon) = app.identity();
     let mut left = vec![Span::raw("   ")];
-    left.extend(gradient("tjattui", t().accent, t().accent2));
+    left.extend(gradient(&name, t().accent, t().accent2));
     left.push(Span::styled(
-        format!(" {} ", t().glyph),
+        format!(" {icon} "),
         Style::new().fg(t().accent2),
     ));
     if let Some(b) = app.buffer() {
@@ -1028,12 +1603,17 @@ fn draw_side_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     );
 }
 
-// The newest images of the buffer in a grid, each under a row with the nick and the age. The
-// cells have the size of the chat thumbnail, so the protocol is not resized again.
-fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(b) = app.buffer() else { return };
+// The images of the buffer, newest first, and only those of nick when it is set: the URL, the
+// nick and the time.
+fn image_items(app: &App, nick: Option<&str>) -> Vec<(String, String, i64)> {
     let mut items: Vec<(String, String, i64)> = Vec::new();
+    let Some(b) = app.buffer() else {
+        return items;
+    };
     for l in b.lines.iter().rev() {
+        if nick.is_some_and(|n| !l.nick.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n))) {
+            continue;
+        }
         for r in l.urls.iter().rev() {
             let url = &l.message[r.clone()];
             if matches!(app.previews.get(url), Some(Preview::Image(_)))
@@ -1043,6 +1623,17 @@ fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
     }
+    items
+}
+
+fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
+    draw_images(f, app, area, None);
+}
+
+// The images packed side by side, each with the cells of its small copy and a caption row. The
+// small copy has its own protocol, so the grid never resizes the image of the chat.
+fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>) {
+    let items = image_items(app, nick);
     let block = panel(Line::from(vec![
         title("images"),
         Span::styled(format!("{} ", items.len()), Style::new().fg(t().dim)),
@@ -1057,53 +1648,60 @@ fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(p, inner);
         return;
     }
-    let cols = ((inner.width + 1) / (IMAGE_COLS + 1)).max(1) as usize;
     let now = Local::now().timestamp();
-    let mut y = inner.y;
-    for chunk in items.chunks(cols) {
-        let rows = chunk
-            .iter()
-            .filter_map(|(u, _, _)| app.previews.get(u).and_then(Preview::thumb))
-            .map(|t| t.rows as u16)
-            .max()
-            .unwrap_or(1);
-        if y + 1 + rows > inner.bottom() {
+    let (mut x, mut y, mut row_h) = (inner.x, inner.y, 0u16);
+    for (url, who, time) in items {
+        let Some(m) = app
+            .previews
+            .get_mut(&url)
+            .and_then(Preview::thumb_mut)
+            .and_then(|t| t.mini.as_mut())
+        else {
+            continue;
+        };
+        let w = m.cols.min(inner.width);
+        if x > inner.x && x + w > inner.right() {
+            x = inner.x;
+            y += row_h;
+            row_h = 0;
+        }
+        let h = m.rows as u16;
+        if y + 1 + h > inner.bottom() {
             break;
         }
-        for (i, (url, nick, time)) in chunk.iter().enumerate() {
-            let x = inner.x + i as u16 * (IMAGE_COLS + 1);
-            let Some(Preview::Image(th)) = app.previews.get_mut(url) else {
-                continue;
-            };
-            let caption = Line::from(vec![
-                Span::styled(fit_left(nick, 14), Style::new().fg(nick_color(nick)).bold()),
-                Span::styled(format!(" {}", age(now - time)), Style::new().fg(t().dim)),
-            ]);
-            f.render_widget(
-                caption,
-                Rect {
-                    x,
-                    y,
-                    width: IMAGE_COLS,
-                    height: 1,
-                },
-            );
-            let slot = Rect {
+        let shown = if nick.is_some() {
+            age(now - time)
+        } else {
+            who.clone()
+        };
+        f.render_widget(
+            Line::from(Span::styled(
+                fit_left(&shown, w as usize),
+                Style::new().fg(nick_color(&who)).bold(),
+            )),
+            Rect {
                 x,
-                y: y + 1,
-                width: IMAGE_COLS.min(inner.right() - x),
-                height: th.rows as u16,
-            };
-            f.render_stateful_widget(StatefulImage::default(), slot, &mut th.proto);
-            let hit = Rect {
                 y,
-                height: slot.height + 1,
-                ..slot
-            };
-            app.hits.push((hit, Target::Url(url.clone())));
-            app.spots.push((x, y, Target::Url(url.clone())));
-        }
-        y += rows + 2;
+                width: w,
+                height: 1,
+            },
+        );
+        let slot = Rect {
+            x,
+            y: y + 1,
+            width: w,
+            height: h,
+        };
+        f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+        let hit = Rect {
+            y,
+            height: h + 1,
+            ..slot
+        };
+        app.hits.push((hit, Target::Url(url.clone())));
+        app.spots.push((x, y, Target::Url(url)));
+        x += w + 1;
+        row_h = row_h.max(h + 1);
     }
 }
 
@@ -1241,7 +1839,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let block = if app.compact {
         Block::new()
-            .padding(Padding::horizontal(1))
+            .padding(Padding::horizontal(2))
             .style(Style::new().bg(t().bg).fg(t().fg))
     } else {
         let glyph = if b.kind == "private" { "@" } else { "" };
@@ -1262,6 +1860,11 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         .as_ref()
         .filter(|_| !app.video_full)
         .map(|p| (p.url.clone(), p.paused));
+    let flash = app
+        .flash
+        .as_ref()
+        .filter(|(_, _, at)| at.elapsed().as_secs() < 4)
+        .map(|(t, m, _)| (*t, m.as_str()));
     let chat = chat_rows(
         b,
         inner.width as usize,
@@ -1269,11 +1872,17 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         app.scroll,
         &app.ui,
         &app.previews,
-        playing.as_ref().map(|(u, p)| (u.as_str(), *p)),
+        ChatOpts {
+            playing: playing.as_ref().map(|(u, p)| (u.as_str(), *p)),
+            marker: app.marker,
+            jump: app.jump.as_ref().map(|(t, m)| (*t, m.as_str())),
+            flash,
+        },
     );
+    app.jump = None;
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
     let x = (lead_w(&app.ui) + 2) as u16;
-    for (row, url, rows, cols) in chat.slots {
+    for (row, url, rows, cols, small) in chat.slots {
         let slot = Rect {
             x: inner.x + x,
             y: inner.y + row as u16,
@@ -1285,10 +1894,15 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             .as_mut()
             .filter(|p| p.url == url && !app.video_full)
             .and_then(|p| p.frame.as_mut());
+        let thumb = app.previews.get_mut(&url).and_then(Preview::thumb_mut);
         if let Some(frame) = frame {
             f.render_stateful_widget(StatefulImage::default(), slot, frame);
-        } else if let Some(th) = app.previews.get_mut(&url).and_then(Preview::thumb_mut) {
-            f.render_stateful_widget(StatefulImage::default(), slot, &mut th.proto);
+        } else if let Some(th) = thumb {
+            let proto = match th.mini.as_mut() {
+                Some(m) if small => &mut m.proto,
+                _ => &mut th.proto,
+            };
+            f.render_stateful_widget(StatefulImage::default(), slot, proto);
         }
         app.hits.push((slot, Target::Url(url.clone())));
         // The label goes on the bar before the image, so it does not cover the image.
@@ -1332,6 +1946,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     }
     app.scroll = chat.scroll;
     app.chat_height = inner.height as usize;
+    app.chat_rect = inner;
     app.visible_urls = chat.urls;
 }
 
@@ -1340,7 +1955,7 @@ pub struct Chat {
     pub scroll: usize,
     // The first screen row, the URL and the cells of each image slot that is fully on the
     // screen.
-    pub slots: Vec<(usize, String, usize, u16)>,
+    pub slots: Vec<(usize, String, usize, u16, bool)>,
     // The URLs of the lines that are on the screen.
     pub urls: Vec<String>,
     // The screen row and the cells of each part of a link.
@@ -1361,8 +1976,9 @@ pub struct Link {
 #[derive(Clone, Default)]
 struct Row {
     line: Line<'static>,
-    // The URL and the rows and columns of an image slot that starts on this row.
-    image: Option<(String, usize, u16)>,
+    // The URL, the rows and columns of an image slot that starts on this row, and true when
+    // it shows the small copy.
+    image: Option<(String, usize, u16, bool)>,
     links: Vec<Link>,
     nick: Option<(usize, usize, String)>,
 }
@@ -1386,7 +2002,18 @@ fn lead_w(ui: &UiConfig) -> usize {
     }
 }
 
-// playing is the URL of the video that plays in its slot, and true when it is paused.
+#[derive(Default, Clone, Copy)]
+pub struct ChatOpts<'a> {
+    // The URL of the video that plays in its slot, and true when it is paused.
+    pub playing: Option<(&'a str, bool)>,
+    // The time of the last line that was read: a "new messages" rule goes above the lines after it.
+    pub marker: Option<i64>,
+    // A line, by its time and text, to put in the middle of the chat.
+    pub jump: Option<(i64, &'a str)>,
+    // A line to light up, a hit of the search.
+    pub flash: Option<(i64, &'a str)>,
+}
+
 pub fn chat_rows(
     b: &Buffer,
     width: usize,
@@ -1394,8 +2021,24 @@ pub fn chat_rows(
     scroll: usize,
     ui: &UiConfig,
     previews: &Cache,
-    playing: Option<(&str, bool)>,
+    opts: ChatOpts,
 ) -> Chat {
+    let ChatOpts {
+        playing,
+        marker,
+        jump,
+        flash,
+    } = opts;
+    let is = |l: &model::Line, t: Option<(i64, &str)>| {
+        t.is_some_and(|(time, msg)| l.time == time && l.message == msg)
+    };
+    // The rows of the jump target, from the bottom, once the loop has passed it.
+    let mut target: Option<(usize, usize)> = None;
+    let enough = |n: usize, target: Option<(usize, usize)>| match (jump, target) {
+        (Some(_), None) => false,
+        (_, Some((s, e))) => n > (s + e) / 2 + height / 2,
+        _ => n >= height + scroll,
+    };
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let mut iter = b
@@ -1418,27 +2061,88 @@ pub fn chat_rows(
         0
     };
     let w = width.saturating_sub(lead_n + time_cols);
-    while let Some(l) = iter.next() {
+    // Lines that a run of events gave back, because the run was too short to fold.
+    let mut pending: std::collections::VecDeque<&model::Line> = Default::default();
+    while let Some(l) = pending.pop_front().or_else(|| iter.next()) {
         let start = rows.len();
-        let older = iter.peek().copied();
+        if l.kind == Kind::Event && pending.is_empty() {
+            let mut run = vec![l];
+            while let Some(o) = iter.peek()
+                && o.kind == Kind::Event
+                && day(o.time) == day(l.time)
+            {
+                run.push(iter.next().unwrap());
+            }
+            if run.len() >= 3 {
+                rows.push(fold_row(&run, &lead));
+                let older = iter.peek().copied();
+                spans.push((start, rows.len(), l));
+                if let Some(m) = marker
+                    && l.time > m
+                    && older.is_none_or(|o| o.time <= m)
+                {
+                    rows.push(new_rule(width));
+                }
+                if let Some(o) = older
+                    && day(o.time) != day(l.time)
+                {
+                    rows.push(day_rule(b, l.time, width));
+                }
+                if enough(rows.len(), target) {
+                    break;
+                }
+                continue;
+            }
+            pending.extend(run.into_iter().skip(1));
+        }
+        let older = pending.front().copied().or_else(|| iter.peek().copied());
+        let shown = if ui.hide_image_urls {
+            without_images(l, previews)
+        } else {
+            None
+        };
+        let v = shown.as_ref().unwrap_or(l);
         let body = match ui.style {
-            MsgStyle::Slack => slack_rows(l, older, width, ui.timestamps),
-            MsgStyle::Rail => rail_rows(l, older, width, ui.timestamps),
-            MsgStyle::Classic => line_rows(l, width, ui.timestamps),
+            MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps),
+            MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps),
+            MsgStyle::Classic => line_rows(v, width, ui.timestamps),
+        };
+        let body = if is(l, flash) {
+            body.into_iter()
+                .map(|mut r| {
+                    r.line = std::mem::take(&mut r.line).style(Style::new().bg(t().mention));
+                    r
+                })
+                .collect()
+        } else {
+            body
         };
         let extra = preview_rows(l, &lead, w, previews, playing);
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
         spans.push((start, rows.len(), l));
+        if is(l, jump) {
+            target = Some((start, rows.len()));
+        }
+        if let Some(m) = marker
+            && l.time > m
+            && older.is_none_or(|o| o.time <= m)
+        {
+            rows.push(new_rule(width));
+        }
         if let Some(o) = older
             && day(o.time) != day(l.time)
         {
-            rows.push(day_rule(l.time, width));
+            rows.push(day_rule(b, l.time, width));
         }
-        if rows.len() >= height + scroll {
+        if enough(rows.len(), target) {
             break;
         }
     }
+    let scroll = match target {
+        Some((s, e)) => ((s + e) / 2).saturating_sub(height / 2),
+        None => scroll,
+    };
     let scroll = scroll.min(rows.len().saturating_sub(height));
     let urls = spans
         .into_iter()
@@ -1457,10 +2161,10 @@ pub fn chat_rows(
         if let Some((col, w, nick)) = row.nick {
             nicks.push((i, col, w, nick));
         }
-        if let Some((url, n, cols)) = row.image
+        if let Some((url, n, cols, small)) = row.image
             && i + n <= height
         {
-            slots.push((i, url, n, cols));
+            slots.push((i, url, n, cols, small));
         }
         links.extend(row.links.into_iter().map(|l| (i, l)));
         lines.push(row.line);
@@ -1473,6 +2177,88 @@ pub fn chat_rows(
         links,
         nicks,
     }
+}
+
+// A run of joins, parts and other events in one dim row, as the folded lines of tjatt.
+fn fold_row(run: &[&model::Line], lead: &dyn Fn() -> Vec<Span<'static>>) -> Row {
+    let (mut joined, mut left, mut other) = (0, 0, 0);
+    let mut names: Vec<&str> = Vec::new();
+    // The run is newest first. The names go in the order of time.
+    for l in run.iter().rev() {
+        match l.prefix.trim() {
+            "-->" => joined += 1,
+            "<--" => left += 1,
+            _ => other += 1,
+        }
+        if let Some(n) = l.message.split_whitespace().next()
+            && !names.contains(&n)
+        {
+            names.push(n);
+        }
+    }
+    let mut parts = Vec::new();
+    if joined > 0 {
+        parts.push(format!("{joined} joined"));
+    }
+    if left > 0 {
+        parts.push(format!("{left} left"));
+    }
+    if other > 0 {
+        parts.push(format!("{other} more"));
+    }
+    let mut who = names.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+    if names.len() > 4 {
+        who.push_str(&format!(" +{}", names.len() - 4));
+    }
+    let mut spans = lead();
+    spans.push(Span::styled("⇄ ", Style::new().fg(t().accent2)));
+    spans.push(Span::styled(
+        format!("{}: {who}", parts.join(", ")),
+        Style::new().fg(t().dim).italic(),
+    ));
+    Row::new(Line::from(spans))
+}
+
+// The rule above the first line that came after the last visit, as in Slack.
+fn new_rule(width: usize) -> Row {
+    let label = " new messages ";
+    let left = width.saturating_sub(label.width() + 2);
+    Row::new(Line::from(vec![
+        Span::styled("─".repeat(left), Style::new().fg(t().error)),
+        Span::styled(label, Style::new().fg(t().error).bold()),
+        Span::styled("──", Style::new().fg(t().error)),
+    ]))
+}
+
+// The line without the links that have an image preview, or None when it has none.
+fn without_images(l: &model::Line, previews: &Cache) -> Option<model::Line> {
+    let hide: Vec<&Range<usize>> = l
+        .urls
+        .iter()
+        .filter(|r| {
+            matches!(
+                previews.get(&l.message[(*r).clone()]),
+                Some(Preview::Image(_))
+            )
+        })
+        .collect();
+    if hide.is_empty() {
+        return None;
+    }
+    let mut msg = String::new();
+    let mut at = 0;
+    for r in hide {
+        msg.push_str(&l.message[at..r.start]);
+        at = r.end;
+    }
+    msg.push_str(&l.message[at..]);
+    let message = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(model::Line {
+        urls: crate::proto::find_urls(&message),
+        message,
+        paint: Vec::new(),
+        ..l.clone()
+    })
 }
 
 // The spans of the line start with a prefix. The links get the width of the prefix.
@@ -1494,9 +2280,10 @@ fn text_row(mut spans: Vec<Span<'static>>, text: (Vec<Span<'static>>, Vec<Link>)
     }
 }
 
-// The card and image rows under a line, as a Slack unfurl: the site and the facts, the title,
-// the text, then the thumbnail or the video. lead is the gutter before them. An image slot is
-// marked on its first row, two cells after the lead.
+// The card and image rows under a line, as a compact Slack unfurl: the small copy of the image
+// at the left, then the site and the facts, the title and one more row. A video file has its
+// poster and player under the card. lead is the gutter before them. An image slot is marked on
+// its first row, two cells after the lead.
 fn preview_rows(
     l: &model::Line,
     lead: &dyn Fn() -> Vec<Span<'static>>,
@@ -1505,7 +2292,6 @@ fn preview_rows(
     playing: Option<(&str, bool)>,
 ) -> Vec<Row> {
     let cw = w.clamp(8, 84);
-    let room = cw.saturating_sub(3);
     let row = |mut spans: Vec<Span<'static>>, tint: bool| {
         let mut v = lead();
         if tint {
@@ -1527,7 +2313,7 @@ fn preview_rows(
     };
     let slot = |url: &str, rows: usize, cols: u16| {
         let mut out = vec![Row {
-            image: Some((url.to_string(), rows, cols)),
+            image: Some((url.to_string(), rows, cols, false)),
             ..row(vec![], false)
         }];
         out.extend((1..rows).map(|_| row(vec![], false)));
@@ -1539,52 +2325,65 @@ fn preview_rows(
         match previews.get(url) {
             Some(Preview::Card(cv)) => {
                 let c = &cv.card;
+                let small = cv
+                    .thumb
+                    .as_ref()
+                    .and_then(|t| t.mini.as_ref())
+                    .filter(|_| cv.rows == 0);
+                let gap = small.map_or(0, |m| m.cols as usize + 1);
+                let room = cw.saturating_sub(3 + gap);
+                let mut text: Vec<Vec<Span<'static>>> = Vec::new();
+                let site = fit_left(&c.site, room / 2);
+                let meta = card_meta(c);
                 let mut head = vec![Span::styled(
-                    fit_left(&c.site, room / 2),
+                    site.clone(),
                     Style::new().fg(t().accent2).bold(),
                 )];
-                let meta = card_meta(c);
                 if !meta.is_empty() {
-                    let used = head[0].width();
                     head.push(Span::styled(
                         fit_left(
                             &format!("  {}", meta.join(" · ")),
-                            room.saturating_sub(used),
+                            room.saturating_sub(site.width()),
                         ),
                         Style::new().fg(t().dim),
                     ));
                 }
-                out.push(row(head, true));
-                for r in wrap(&c.title, room).into_iter().take(2) {
-                    out.push(row(
-                        vec![Span::styled(
-                            c.title[r].to_string(),
-                            Style::new().fg(t().bright).bold(),
-                        )],
-                        true,
-                    ));
-                }
-                for r in wrap(&c.text, room).into_iter().take(3) {
-                    out.push(row(
-                        vec![Span::styled(
-                            c.text[r].to_string(),
-                            Style::new().fg(t().soft),
-                        )],
-                        true,
-                    ));
-                }
+                text.push(head);
+                text.push(vec![Span::styled(
+                    fit_left(&c.title, room),
+                    Style::new().fg(t().bright).bold(),
+                )]);
                 if c.video {
                     let state = match playing {
                         Some((u, true)) if u == url => "❚❚ paused · M-p play · M-v full · Esc stop",
                         Some((u, false)) if u == url => {
                             "▶ playing · M-p pause · M-v full · Esc stop"
                         }
-                        _ => "▶ click or C-o to play here · M-v full screen",
+                        _ if preview::is_video_site(url) => "▶ open in mpv",
+                        _ => "▶ play here · M-v full screen",
                     };
-                    out.push(row(
-                        vec![Span::styled(state, Style::new().fg(t().accent).bold())],
-                        true,
-                    ));
+                    text.push(vec![Span::styled(
+                        fit_left(state, room),
+                        Style::new().fg(t().accent).bold(),
+                    )]);
+                } else if !c.text.is_empty() {
+                    text.push(vec![Span::styled(
+                        fit_left(&c.text, room),
+                        Style::new().fg(t().soft),
+                    )]);
+                }
+                let n = text.len().max(small.map_or(0, |m| m.rows));
+                let mut text = text.into_iter();
+                for i in 0..n {
+                    let mut spans = vec![Span::raw(" ".repeat(gap))];
+                    spans.extend(text.next().unwrap_or_default());
+                    let mut r = row(spans, true);
+                    if i == 0
+                        && let Some(m) = small
+                    {
+                        r.image = Some((url.to_string(), m.rows, m.cols, true));
+                    }
+                    out.push(r);
                 }
                 if cv.rows > 0 {
                     let cols = cv.thumb.as_ref().map_or(VIDEO_COLS, |t| t.cols);
@@ -1613,13 +2412,28 @@ fn day(time: i64) -> Option<chrono::NaiveDate> {
 }
 
 // A rule with the date in the middle, between the lines of two days.
-fn day_rule(time: i64, width: usize) -> Row {
+// It has the messages and people of the day, as a short daily update.
+fn day_rule(b: &Buffer, time: i64, width: usize) -> Row {
     let date = Local
         .timestamp_opt(time, 0)
         .single()
         .map_or_else(String::new, |t| t.format("%A %-d %B").to_string());
+    let d = day(time);
+    let mut people: Vec<&str> = Vec::new();
+    let mut msgs = 0;
+    for l in b.lines.iter().filter(|l| day(l.time) == d) {
+        if let (Kind::Msg | Kind::Action, Some(n)) = (l.kind, l.nick.as_deref()) {
+            msgs += 1;
+            if !people.contains(&n) {
+                people.push(n);
+            }
+        }
+    }
     let g = t().glyph;
-    let label = format!(" {g} {date} {g} ");
+    let label = format!(
+        " {g} {date} · {msgs} messages · {} people {g} ",
+        people.len()
+    );
     let left = width.saturating_sub(label.width()) / 2;
     let right = width.saturating_sub(label.width() + left);
     Row::new(Line::from(vec![
@@ -1721,7 +2535,10 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Row> {
             } else {
                 vec![Span::raw(" ".repeat(gutter))]
             };
-            let mut row = text_row(spans, styled_range(&l.message, r, &l.urls, text_style));
+            let mut row = text_row(
+                spans,
+                styled_range(&l.message, r, &l.urls, &l.paint, text_style),
+            );
             if i == 0 && matches!(l.kind, Kind::Msg | Kind::Action) {
                 let col = if timestamps { 6 } else { 0 } + pad;
                 row.nick = Some((col, cell.width(), nick_of(l)));
@@ -1781,7 +2598,10 @@ fn rail_rows(
                     Span::styled(RAIL, Style::new().fg(theme::mix(rail, t().bg, 0.45))),
                 ]
             };
-            let mut row = text_row(spans, styled_range(&l.message, r, &l.urls, text_style));
+            let mut row = text_row(
+                spans,
+                styled_range(&l.message, r, &l.urls, &l.paint, text_style),
+            );
             if first && talk {
                 row.nick = Some((pad, cell.width(), nick.clone()));
             }
@@ -1873,7 +2693,12 @@ fn slack_rows(
         ),
         _ => (vec![Span::raw(" ".repeat(AVATAR_W))], text_style),
     };
-    for (i, r) in wrap(&l.message, text_w).into_iter().enumerate() {
+    let text_rows = if talk && l.message.is_empty() {
+        Vec::new()
+    } else {
+        wrap(&l.message, text_w)
+    };
+    for (i, r) in text_rows.into_iter().enumerate() {
         let first = i == 0;
         let mut row = text_row(
             if first || talk {
@@ -1881,7 +2706,7 @@ fn slack_rows(
             } else {
                 vec![Span::raw(" ".repeat(AVATAR_W))]
             },
-            styled_range(&l.message, r, &l.urls, text_style),
+            styled_range(&l.message, r, &l.urls, &l.paint, text_style),
         );
         if !talk && timestamps && first {
             let used = row.line.width();
@@ -1905,41 +2730,93 @@ fn time_w(timestamps: bool) -> usize {
     if timestamps { 8 } else { 0 }
 }
 
+// The 16 colors of WeeChat go to the colors of the theme, so the colors of bots fit it. An
+// extended color stays a color of the terminal.
+fn ink(i: crate::proto::Ink) -> Color {
+    use crate::proto::Ink;
+    match i {
+        Ink::Ext(n) => Color::Indexed(n),
+        Ink::Std(1 | 2) => t().dim,
+        Ink::Std(3 | 4) => t().error,
+        Ink::Std(5 | 6) => t().success,
+        Ink::Std(7 | 8) => t().warning,
+        Ink::Std(9 | 10) => t().accent,
+        Ink::Std(11 | 12) => t().accent2,
+        Ink::Std(13 | 14) => theme::mix(t().accent, t().success, 0.5),
+        Ink::Std(15) => t().soft,
+        Ink::Std(_) => t().bright,
+    }
+}
+
+fn painted(base: Style, p: &crate::proto::Paint) -> Style {
+    let mut s = base;
+    if let Some(c) = p.fg {
+        s = s.fg(ink(c));
+    }
+    if let Some(c) = p.bg {
+        s = s.bg(ink(c));
+    }
+    for (on, m) in [
+        (p.bold, Modifier::BOLD),
+        (p.italic, Modifier::ITALIC),
+        (p.underline, Modifier::UNDERLINED),
+        (p.reverse, Modifier::REVERSED),
+    ] {
+        if on {
+            s = s.add_modifier(m);
+        }
+    }
+    s
+}
+
+// The spans of one row of a message: its colors, and the links over them. A link has a part
+// on each row that it is on.
 fn styled_range(
     s: &str,
     row: Range<usize>,
     urls: &[Range<usize>],
+    paint: &[(Range<usize>, crate::proto::Paint)],
     base: Style,
 ) -> (Vec<Span<'static>>, Vec<Link>) {
     let link = Style::new()
         .fg(t().accent)
         .add_modifier(Modifier::UNDERLINED);
-    let mut out = Vec::new();
-    let mut links = Vec::new();
-    let mut at = row.start;
-    let mut col = 0;
-    for u in urls {
-        let (a, b) = (u.start.max(row.start), u.end.min(row.end));
-        if a >= b {
-            continue;
+    let mut cuts = vec![row.start, row.end];
+    for r in urls.iter().chain(paint.iter().map(|(r, _)| r)) {
+        for c in [r.start, r.end] {
+            if c > row.start && c < row.end {
+                cuts.push(c);
+            }
         }
-        if at < a {
-            col += s[at..a].width();
-            out.push(Span::styled(s[at..a].to_string(), base));
-        }
-        let width = s[a..b].width();
-        links.push(Link {
-            col,
-            width,
-            url: s[u.clone()].to_string(),
-            start: a == u.start,
-        });
-        col += width;
-        out.push(Span::styled(s[a..b].to_string(), link));
-        at = b;
     }
-    if at < row.end {
-        out.push(Span::styled(s[at..row.end].to_string(), base));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
+    let mut col = 0;
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let text = &s[a..b];
+        let width = text.width();
+        let mut style = paint
+            .iter()
+            .find(|(r, _)| r.start <= a && a < r.end)
+            .map_or(base, |(_, p)| painted(base, p));
+        if let Some(u) = urls.iter().find(|u| u.start <= a && a < u.end) {
+            style = style.patch(link);
+            let url = s[u.clone()].to_string();
+            match links.last_mut() {
+                Some(l) if l.url == url && l.col + l.width == col => l.width += width,
+                _ => links.push(Link {
+                    col,
+                    width,
+                    url,
+                    start: a == u.start,
+                }),
+            }
+        }
+        out.push(Span::styled(text.to_string(), style));
+        col += width;
     }
     (out, links)
 }
@@ -2075,6 +2952,60 @@ fn draw_nicks(f: &mut Frame, b: &Buffer, filter: Option<&str>, area: Rect) -> Ve
     hits
 }
 
+// Each line that mentions you, from each buffer, newest first, as the mentions view of tjatt.
+// A click opens its buffer.
+fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
+    let mut all: Vec<(i64, String, String, String, String)> = Vec::new();
+    for b in app.shown() {
+        for l in b.lines.iter().filter(|l| l.highlight) {
+            all.push((
+                l.time,
+                b.full_name.clone(),
+                b.name().to_string(),
+                l.nick.clone().unwrap_or_default(),
+                l.message.clone(),
+            ));
+        }
+    }
+    all.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let block = panel(Line::from(vec![
+        title("mentions"),
+        Span::styled(format!("{} ", all.len()), Style::new().fg(t().dim)),
+    ]));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if all.is_empty() {
+        let p = Paragraph::new(Span::styled(
+            "no one mentioned you",
+            Style::new().fg(t().dim).italic(),
+        ));
+        f.render_widget(p, inner);
+        return;
+    }
+    let width = inner.width as usize;
+    let now = Local::now().timestamp();
+    let mut y = inner.y;
+    for (time, full, name, nick, msg) in all {
+        if y + 2 > inner.bottom() {
+            break;
+        }
+        let head = Line::from(vec![
+            Span::styled(format!("{name} "), Style::new().fg(t().accent2).bold()),
+            Span::styled(nick.clone(), Style::new().fg(nick_color(&nick))),
+            Span::styled(format!(" · {}", age(now - time)), Style::new().fg(t().dim)),
+        ]);
+        let text = Line::from(Span::styled(fit_left(&msg, width), Style::new().fg(t().fg)));
+        let r = Rect {
+            y,
+            height: 2,
+            ..inner
+        };
+        f.render_widget(Paragraph::new(vec![head, text]), r);
+        app.buffer_hits.push((r, full));
+        y += 3;
+    }
+}
+
 fn compact_count(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),
@@ -2109,121 +3040,139 @@ fn card_meta(c: &Card) -> Vec<String> {
     v
 }
 
-// Each link as a small card, newest first: the site, the nick and the age, the title and some
-// of the text. A click opens it.
+// Each link as a small card, newest first: the small copy of its image at the left, the site,
+// the nick and the age, the title, the facts and some text. A click opens it.
 fn draw_links(f: &mut Frame, app: &mut App, area: Rect) {
+    let filter = app.nick_filter.clone();
+    draw_link_cards(f, app, area, filter.as_deref(), true);
+}
+
+fn draw_link_cards(
+    f: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    filter: Option<&str>,
+    clear_hint: bool,
+) {
     let Some(b) = app.buffer() else { return };
-    let filter = app.nick_filter.as_deref();
     let block = panel(match filter {
-        Some(n) => Line::from(vec![
+        Some(n) if clear_hint => Line::from(vec![
             title("links of"),
             Span::styled(format!("{n} "), Style::new().fg(nick_color(n)).bold()),
             Span::styled("Esc all ", Style::new().fg(t().dim)),
         ]),
-        None => Line::from(title("links")),
+        _ => Line::from(title("links")),
     });
     let inner = block.inner(area);
     f.render_widget(block, area);
     let width = inner.width as usize;
     let now = Local::now().timestamp();
-    let mut y = inner.y;
-    let mut hits = Vec::new();
-    let lines = b.lines.iter().rev().filter(|l| {
+    let mut cards: Vec<(String, String, i64)> = Vec::new();
+    for l in b.lines.iter().rev().filter(|l| {
         filter.is_none_or(|f| l.nick.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(f)))
-    });
-    let mut seen: Vec<&str> = Vec::new();
-    'outer: for l in lines {
+    }) {
         for r in l.urls.iter().rev() {
             let url = &l.message[r.clone()];
-            if seen.contains(&url) {
-                continue;
+            if !cards.iter().any(|(u, _, _)| u == url) {
+                cards.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
             }
-            seen.push(url);
-            let shown = url.split_once("://").map_or(url, |(_, rest)| rest);
-            let shown = shown.strip_prefix("www.").unwrap_or(shown);
-            let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
-            let card = match app.previews.get(url) {
-                Some(Preview::Card(c)) => Some(&c.card),
-                _ => None,
-            };
-            let image = matches!(app.previews.get(url), Some(Preview::Image(_)));
-            let who = l.nick.clone().unwrap_or_default();
-            let mut rows: Vec<Line> = Vec::new();
-            let site = card.map_or(host.to_string(), |c| c.site.clone());
-            let mut head = vec![
-                Span::styled(
-                    if card.is_some_and(|c| c.video) {
-                        "▶ "
-                    } else if image {
-                        "▣ "
-                    } else {
-                        "↗ "
-                    },
-                    Style::new().fg(t().accent),
-                ),
-                Span::styled(
-                    fit_left(&site, width / 2),
-                    Style::new().fg(t().accent2).bold(),
-                ),
-            ];
-            let used: usize = head.iter().map(|s| s.width()).sum();
-            head.push(Span::styled(
-                fit_left(&format!("  {who}"), width.saturating_sub(used + 6)),
-                Style::new().fg(nick_color(&who)),
-            ));
-            head.push(Span::styled(
-                format!(" · {}", age(now - l.time)),
-                Style::new().fg(t().dim),
-            ));
-            rows.push(Line::from(head));
-            match card {
-                Some(c) => {
-                    for r in wrap(&c.title, width.saturating_sub(2)).into_iter().take(2) {
-                        rows.push(Line::from(vec![
-                            Span::raw("  "),
-                            Span::styled(c.title[r].to_string(), Style::new().fg(t().fg).bold()),
-                        ]));
-                    }
-                    let meta = card_meta(c);
-                    if !meta.is_empty() {
-                        rows.push(Line::from(vec![
-                            Span::raw("  "),
-                            Span::styled(
-                                fit_left(&meta.join(" · "), width.saturating_sub(2)),
-                                Style::new().fg(t().dim),
-                            ),
-                        ]));
-                    }
-                    for r in wrap(&c.text, width.saturating_sub(2)).into_iter().take(2) {
-                        rows.push(Line::from(vec![
-                            Span::raw("  "),
-                            Span::styled(c.text[r].to_string(), Style::new().fg(t().soft)),
-                        ]));
-                    }
-                }
-                None => rows.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(
-                        fit_left(
-                            if path.is_empty() { host } else { path },
-                            width.saturating_sub(2),
-                        ),
-                        Style::new().fg(t().accent).underlined(),
-                    ),
-                ])),
-            }
-            if y + rows.len() as u16 > inner.bottom() {
-                break 'outer;
-            }
-            let r = Rect {
-                y,
-                height: rows.len() as u16,
-                ..inner
-            };
-            f.render_widget(Paragraph::new(rows), r);
-            hits.push((r, url.to_string()));
-            y += r.height + 1;
         }
+    }
+    let mut y = inner.y;
+    let mut hits = Vec::new();
+    for (url, who, time) in cards {
+        let shown = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+        let shown = shown.strip_prefix("www.").unwrap_or(shown);
+        let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
+        let (card, small) = match app.previews.get(&url) {
+            Some(Preview::Card(c)) => (
+                Some(&c.card),
+                c.thumb
+                    .as_ref()
+                    .and_then(|t| t.mini.as_ref())
+                    .map(|m| (m.cols, m.rows)),
+            ),
+            _ => (None, None),
+        };
+        let image = matches!(app.previews.get(&url), Some(Preview::Image(_)));
+        // A narrow panel keeps its columns for the text.
+        let small = small.filter(|_| width >= 40);
+        let gap = small.map_or(0, |(c, _)| c as usize + 1);
+        let tw = width.saturating_sub(gap);
+        let mut rows: Vec<Line> = Vec::new();
+        let site = card.map_or(host.to_string(), |c| c.site.clone());
+        let icon = if card.is_some_and(|c| c.video) {
+            "▶ "
+        } else if image {
+            "▣ "
+        } else {
+            "↗ "
+        };
+        let mut head = vec![
+            Span::styled(icon, Style::new().fg(t().accent)),
+            Span::styled(fit_left(&site, tw / 2), Style::new().fg(t().accent2).bold()),
+        ];
+        let used: usize = head.iter().map(|s| s.width()).sum();
+        head.push(Span::styled(
+            fit_left(&format!("  {who}"), tw.saturating_sub(used + 6)),
+            Style::new().fg(nick_color(&who)),
+        ));
+        head.push(Span::styled(
+            format!(" · {}", age(now - time)),
+            Style::new().fg(t().dim),
+        ));
+        rows.push(Line::from(head));
+        match card {
+            Some(c) => {
+                rows.push(Line::from(Span::styled(
+                    fit_left(&c.title, tw),
+                    Style::new().fg(t().fg).bold(),
+                )));
+                let meta = card_meta(c);
+                let more = if meta.is_empty() {
+                    Span::styled(fit_left(&c.text, tw), Style::new().fg(t().soft))
+                } else {
+                    Span::styled(fit_left(&meta.join(" · "), tw), Style::new().fg(t().dim))
+                };
+                rows.push(Line::from(more));
+            }
+            None => rows.push(Line::from(Span::styled(
+                fit_left(if path.is_empty() { host } else { path }, tw),
+                Style::new().fg(t().accent).underlined(),
+            ))),
+        }
+        let h = (rows.len() as u16).max(small.map_or(0, |(_, r)| r as u16));
+        if y + h > inner.bottom() {
+            break;
+        }
+        let r = Rect {
+            y,
+            height: h,
+            ..inner
+        };
+        let text_area = Rect {
+            x: r.x + gap as u16,
+            width: r.width.saturating_sub(gap as u16),
+            ..r
+        };
+        f.render_widget(Paragraph::new(rows), text_area);
+        if let Some((c, rr)) = small
+            && let Some(m) = app
+                .previews
+                .get_mut(&url)
+                .and_then(Preview::thumb_mut)
+                .and_then(|t| t.mini.as_mut())
+        {
+            let slot = Rect {
+                x: r.x,
+                y,
+                width: c,
+                height: rr as u16,
+            };
+            f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+        }
+        hits.push((r, url));
+        y += h + 1;
     }
     if hits.is_empty() {
         let p = Paragraph::new(Span::styled(
@@ -2251,6 +3200,107 @@ pub fn age(secs: i64) -> String {
     }
 }
 
+// The three newest file transfers in one row, with their buttons.
+fn draw_transfers(f: &mut Frame, app: &mut App, area: Rect) {
+    app.xfer_hits.clear();
+    if area.height == 0 {
+        return;
+    }
+    f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
+    let mut x = area.x + 1;
+    let start = app.transfers.len().saturating_sub(3);
+    let items = app.transfers[start..].to_vec();
+    for tr in items {
+        let mut spans: Vec<(Span<'static>, Option<XAct>)> = Vec::new();
+        let who = Style::new().fg(nick_color(&tr.nick)).bold();
+        let name = fit_left(&tr.name, 24);
+        let size = transfer::human(tr.size);
+        match (&tr.state, tr.incoming) {
+            (transfer::State::Offered, _) => {
+                spans.push((
+                    Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
+                    None,
+                ));
+                spans.push((Span::styled(tr.nick.clone(), who), None));
+                spans.push((
+                    Span::styled(format!(" sends {name} {size} "), Style::new().fg(t().fg)),
+                    None,
+                ));
+                spans.push((chip("accept", t().bg, t().success), Some(XAct::Accept)));
+                spans.push((Span::raw(" "), None));
+                spans.push((chip("no", t().bg, t().error), Some(XAct::Decline)));
+            }
+            (transfer::State::Running, true) => {
+                spans.push((
+                    Span::styled(format!("⇣ {name} from "), Style::new().fg(t().fg)),
+                    None,
+                ));
+                spans.push((Span::styled(tr.nick.clone(), who), None));
+                spans.push((Span::styled(" …", Style::new().fg(t().dim)), None));
+            }
+            (transfer::State::Running, false) => {
+                spans.push((
+                    Span::styled(format!("⇡ {name} {size} → "), Style::new().fg(t().fg)),
+                    None,
+                ));
+                spans.push((Span::styled(tr.nick.clone(), who), None));
+                spans.push((Span::styled(": waiting", Style::new().fg(t().dim)), None));
+            }
+            (transfer::State::Done(_), true) => {
+                spans.push((
+                    Span::styled(format!("✓ {name} "), Style::new().fg(t().success)),
+                    None,
+                ));
+                spans.push((chip("open", t().bg, t().accent), Some(XAct::Open)));
+            }
+            (transfer::State::Done(_), false) => {
+                spans.push((Span::styled("✓ ", Style::new().fg(t().success)), None));
+                spans.push((Span::styled(tr.nick.clone(), who), None));
+                spans.push((
+                    Span::styled(format!(" has {name}"), Style::new().fg(t().fg)),
+                    None,
+                ));
+            }
+            (transfer::State::Failed(e), _) => {
+                spans.push((
+                    Span::styled(
+                        fit_left(&format!("✗ {name}: {e}"), 48),
+                        Style::new().fg(t().error),
+                    ),
+                    None,
+                ));
+            }
+            (transfer::State::Declined, _) => {
+                spans.push((
+                    Span::styled(format!("— {name} declined"), Style::new().fg(t().dim)),
+                    None,
+                ));
+            }
+        }
+        spans.push((
+            Span::styled(" ×", Style::new().fg(t().dim)),
+            Some(XAct::Dismiss),
+        ));
+        for (span, act) in spans {
+            let w = span.width() as u16;
+            if x + w > area.right() {
+                return;
+            }
+            let r = Rect {
+                x,
+                width: w,
+                ..area
+            };
+            f.render_widget(Line::from(span), r);
+            if let Some(act) = act {
+                app.xfer_hits.push((r, (tr.id, act)));
+            }
+            x += w;
+        }
+        x += 3;
+    }
+}
+
 fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     let name = app.buffer().map_or("tjattui", |b| b.name());
     let prompt_color = match app.conn {
@@ -2261,7 +3311,7 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     let prompt = chip(name, t().bg, prompt_color);
     let sep = Span::styled(" › ", Style::new().fg(t().accent2).bold());
     let prompt_w = prompt.width() + sep.width();
-    let avail = (area.width as usize).saturating_sub(prompt_w + 2);
+    let avail = (area.width as usize).saturating_sub(prompt_w + 4);
     let before: Vec<char> = app.input.chars().take(app.cursor).collect();
     let mut skip = 0;
     while before[skip..]
@@ -2285,11 +3335,11 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(
         Paragraph::new(line)
             .style(Style::new().bg(t().overlay))
-            .block(Block::new().padding(Padding::horizontal(1))),
+            .block(Block::new().padding(Padding::horizontal(2))),
         area,
     );
     let cx: usize = before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum();
-    f.set_cursor_position((area.x + 1 + prompt_w as u16 + cx as u16, area.y));
+    f.set_cursor_position((area.x + 2 + prompt_w as u16 + cx as u16, area.y));
 }
 
 fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
@@ -2321,6 +3371,36 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(format!(" {:<30}", "message style"), Style::new().fg(t().fg)),
         Span::styled("Enter: slack, rail, classic", Style::new().fg(t().dim)),
     ])));
+    items.push(ListItem::new(Line::from(vec![
+        Span::raw(" "),
+        chip(app.ui.image_size.name(), t().bg, t().accent2),
+        Span::styled(format!(" {:<30}", "image size"), Style::new().fg(t().fg)),
+        Span::styled("Enter: small, medium, large", Style::new().fg(t().dim)),
+    ])));
+    let (name, icon) = app.identity();
+    let cursor_row = app.settings.unwrap_or(0);
+    for (row, label, value) in [(NAME_ROW, "name", name), (ICON_ROW, "icon", icon)] {
+        let edit = app.editing.as_ref().filter(|_| cursor_row == row);
+        let value = match edit {
+            Some(text) => Span::styled(
+                format!(" {text}▏"),
+                Style::new().fg(t().bright).bg(t().overlay).bold(),
+            ),
+            None => chip(value, t().bg, t().accent),
+        };
+        let hint = if edit.is_some() {
+            "type, Enter: keep, Esc: back"
+        } else {
+            "Enter: edit"
+        };
+        let pad = 30usize.saturating_sub(value.width());
+        items.push(ListItem::new(Line::from(vec![
+            Span::raw(" "),
+            value,
+            Span::styled(format!(" {label:<pad$}"), Style::new().fg(t().fg)),
+            Span::styled(hint, Style::new().fg(t().dim)),
+        ])));
+    }
     items.push(ListItem::new(""));
     items.push(section("sidebar panels"));
     for p in PANELS {
@@ -2346,7 +3426,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
     }
     let cursor = app.settings.unwrap_or(0);
     // The list has section rows and empty rows that the cursor skips.
-    let selected = if cursor <= STYLE_ROW {
+    let selected = if cursor <= ICON_ROW {
         cursor + 1
     } else if cursor < PANEL_ROW + PANELS.len() {
         cursor + 3
@@ -2510,8 +3590,11 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         cache.insert("http://h/i.png".into(), tests::image());
-        let ui = style(MsgStyle::Classic);
-        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, None);
+        let ui = UiConfig {
+            hide_image_urls: false,
+            ..style(MsgStyle::Classic)
+        };
+        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, ChatOpts::default());
         let rows = chat.rows;
         assert_eq!(rows.len(), 20);
         assert!(text(&rows[9]).contains("see http://h/a"));
@@ -2519,14 +3602,22 @@ mod tests {
         assert!(text(&rows[11]).trim_end().ends_with("▎ A page"));
         assert!(text(&rows[12]).trim_end().ends_with("▎ About it"));
         assert!(text(&rows[13]).contains("http://h/i.png"));
-        let slot = |row| (row, "http://h/i.png".to_string(), 6, IMAGE_COLS);
+        let slot = |row| {
+            (
+                row,
+                "http://h/i.png".to_string(),
+                6,
+                crate::preview::IMAGE_COLS,
+                false,
+            )
+        };
         assert_eq!(chat.slots, vec![slot(14)]);
         assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
-        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.slots, vec![slot(2)]);
-        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, ChatOpts::default());
         assert!(chat.slots.is_empty());
-        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.urls, vec!["http://h/i.png"]);
     }
 
@@ -2540,7 +3631,7 @@ mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/a".into(), card());
         let ui = style(MsgStyle::Rail);
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(rows[0].starts_with("       ann ▎hi "));
         assert_eq!(rows[1], "           ▎see http://h/a");
@@ -2559,7 +3650,7 @@ mod tests {
             timestamps: false,
             ..ui
         };
-        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(text(&chat.rows[5]), "       bob ▎yo");
     }
 
@@ -2578,7 +3669,7 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Slack)
         };
-        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, None);
+        let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert_eq!(rows[0], " A  ann");
         assert_eq!(rows[1], "    hi");
@@ -2602,7 +3693,15 @@ mod tests {
             timestamps: false,
             ..style(MsgStyle::Classic)
         };
-        let chat = chat_rows(&b, NICK_W + 1 + 16, 3, 0, &ui, &Cache::default(), None);
+        let chat = chat_rows(
+            &b,
+            NICK_W + 1 + 16,
+            3,
+            0,
+            &ui,
+            &Cache::default(),
+            ChatOpts::default(),
+        );
         let url = "http://h/abcdefgh".to_string();
         let link = |col, width, start| Link {
             col,
@@ -2617,6 +3716,116 @@ mod tests {
                 (2, link(NICK_W + 1, 1, false)),
             ]
         );
+    }
+
+    #[test]
+    fn hides_image_links() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["look http://h/i.png wow", "http://h/i.png"]);
+        for l in &mut b.lines {
+            l.nick = Some("ann".into());
+        }
+        let mut cache = Cache::default();
+        cache.insert("http://h/i.png".into(), tests::image());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " A  ann");
+        assert_eq!(rows[1], "    look wow");
+        assert!(!rows.iter().any(|r| r.contains("http://")));
+        // The second line is only the image: no text row, just its slot.
+        assert_eq!(chat.slots.len(), 2);
+        assert_eq!(chat.slots[0].0, 2);
+        assert_eq!(chat.slots[1].0, 8);
+        assert!(chat.links.is_empty());
+    }
+
+    #[test]
+    fn folds_events_and_marks_new() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&[
+            "hi",
+            "ann (a@h) has joined",
+            "bob (b@h) has joined",
+            "carl (c@h) has quit",
+            "yo",
+        ]);
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64 * 60;
+            l.nick = Some("dan".into());
+            if (1..=3).contains(&i) {
+                l.kind = Kind::Event;
+                l.prefix = if i == 3 { "<--" } else { "-->" }.into();
+                l.nick = None;
+            }
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let opts = ChatOpts {
+            marker: Some(180),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " D  dan");
+        assert_eq!(rows[1], "    hi");
+        assert_eq!(rows[2], "    ⇄ 2 joined, 1 left: ann, bob, carl");
+        assert!(rows[3].contains("new messages"));
+        assert_eq!(rows[4], " D  dan");
+        assert_eq!(rows[5], "    yo");
+    }
+
+    #[test]
+    fn jumps_to_a_line() {
+        use crate::preview::tests;
+        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64;
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let opts = ChatOpts {
+            jump: Some((5, "line 5")),
+            flash: Some((5, "line 5")),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 40, 10, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(chat.scroll > 0);
+        let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
+        assert!((4..=6).contains(&at), "line 5 is at row {at}");
+        assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    #[test]
+    fn paints_colors_under_links() {
+        use crate::proto::{Ink, Paint};
+        let msg = "hi red http://h/x ok";
+        let red = Paint {
+            fg: Some(Ink::Std(4)),
+            ..Paint::default()
+        };
+        let paint = vec![(3..6, red), (7..12, red)];
+        let urls = crate::proto::find_urls(msg);
+        let (spans, links) = styled_range(msg, 0..msg.len(), &urls, &paint, Style::new());
+        let red_span = spans.iter().find(|s| s.content == "red").unwrap();
+        assert_eq!(red_span.style.fg, Some(t().error));
+        assert!(spans
+            .iter()
+            .filter(|s| s.content.starts_with("http") || s.content.starts_with("/x"))
+            .all(|s| s.style.fg == Some(t().accent)));
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].col, links[0].width), (7, 10));
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, msg);
     }
 
     #[test]
@@ -2646,8 +3855,6 @@ mod tests {
         let s = nick_stats(&b, "ANN");
         assert_eq!(s.msgs, 3);
         assert_eq!(s.share, 75);
-        assert_eq!(s.links, vec!["http://h/1"]);
-        assert_eq!(s.recent, vec!["d", "c", "a http://h/1"]);
         assert_eq!(s.hours.iter().sum::<u64>(), 3);
     }
 
