@@ -359,8 +359,8 @@ must change one, change its line too.
 - The messages of a profile are drawn by `chat_rows` from a buffer with only the lines of the
   nick, so they look like the chat log, with day rules.
 - F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who
-  talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,
-  novelist), top words and the most mentioned nicks. Left and Right go to the other days. A day
+  talks when (a heatmap), top words and the most mentioned nicks. It has no awards (early bird,
+  novelist and so on): like the badges, they were noise. Left and Right go to the other days. A day
   rule in the chat says the messages and people of its day.
 - C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.

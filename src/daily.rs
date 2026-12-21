@@ -9,10 +9,6 @@ pub struct Talker {
     pub nick: String,
     pub msgs: usize,
     pub words: usize,
-    pub links: usize,
-    pub questions: usize,
-    pub first: i64,
-    pub last: i64,
     pub hours: [u64; 24],
 }
 
@@ -28,8 +24,6 @@ pub struct Day {
     pub board: Vec<Talker>,
     pub words_top: Vec<(String, usize)>,
     pub mentioned: Vec<(String, usize)>,
-    // The nick and the text of the longest message.
-    pub longest: Option<(String, String)>,
 }
 
 impl Day {
@@ -37,19 +31,6 @@ impl Day {
         let n = *self.hours.iter().max()?;
         let h = self.hours.iter().position(|x| *x == n)?;
         (n > 0).then_some((h, n))
-    }
-
-    // The first and the last talker of the day.
-    pub fn early(&self) -> Option<&Talker> {
-        self.board.iter().min_by_key(|t| t.first)
-    }
-
-    pub fn late(&self) -> Option<&Talker> {
-        self.board.iter().max_by_key(|t| t.last)
-    }
-
-    pub fn most<F: Fn(&Talker) -> usize>(&self, f: F) -> Option<&Talker> {
-        self.board.iter().filter(|t| f(t) > 0).max_by_key(|t| f(t))
     }
 }
 
@@ -112,28 +93,15 @@ pub fn day(b: &Buffer, d: NaiveDate) -> Day {
             .entry(nick.to_lowercase())
             .or_insert_with(|| Talker {
                 nick: nick.clone(),
-                first: l.time,
                 ..Talker::default()
             });
         t.msgs += 1;
         t.words += n;
-        t.links += l.urls.len();
-        t.questions += usize::from(l.message.trim_end().ends_with('?'));
-        t.first = t.first.min(l.time);
-        t.last = t.last.max(l.time);
         t.hours[hour] += 1;
         out.msgs += 1;
         out.words += n;
         out.links += l.urls.len();
         out.hours[hour] += 1;
-        if out
-            .longest
-            .as_ref()
-            .is_none_or(|(_, m)| l.message.chars().count() > m.chars().count())
-            && l.urls.is_empty()
-        {
-            out.longest = Some((nick.clone(), l.message.clone()));
-        }
         for w in l.message.split_whitespace() {
             let w = w
                 .trim_matches(|c: char| !c.is_alphanumeric())
@@ -222,13 +190,8 @@ mod tests {
         assert_eq!((d.msgs, d.links, d.joins), (3, 1, 1));
         assert_eq!(d.board[0].nick, "ann");
         assert_eq!(d.board[0].msgs, 2);
-        assert_eq!(d.board[0].questions, 1);
-        assert_eq!(d.early().unwrap().nick, "ann");
-        assert_eq!(d.late().unwrap().nick, "ann");
-        assert_eq!(d.most(|t| t.links).unwrap().nick, "bob");
         assert_eq!(d.words_top[0], ("coffee".to_string(), 3));
         assert_eq!(d.mentioned, vec![("Bob".to_string(), 1)]);
         assert_eq!(d.busiest().map(|(h, _)| h), Some(9));
-        assert_eq!(d.longest.unwrap().1, "morning bob, coffee coffee?");
     }
 }

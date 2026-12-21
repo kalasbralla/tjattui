@@ -94,7 +94,7 @@ If the connection fails, see [Troubleshooting](#troubleshooting).
 | --- | --- |
 | **Link previews.** Cards from the og tags of web pages, image thumbnails, and video cards from yt-dlp. Images show with sixel, the kitty protocol, or halfblocks. | **Themes.** 17 built-in themes with a live picker (`F6`), and your own colors in the config. Three message styles: slack, rail and classic. |
 | ![The chat with link cards, images, reactions and the sidebar](docs/screens/chat.png) | ![The theme picker with a live preview](docs/screens/themes.png) |
-| **Stats and profiles.** Daily stats of a channel (`F7`) with a leaderboard, a heatmap and awards. A profile page for each nick. | **Gallery.** All images of a channel on one page (`Alt-G`). An image opens in a lightbox. |
+| **Stats and profiles.** Daily stats of a channel (`F7`) with a leaderboard, a heatmap and the top words. A profile page for each nick. | **Gallery.** All images of a channel on one page (`Alt-G`). An image opens in a lightbox. |
 | ![The daily stats of a channel](docs/screens/daily.png) | ![The gallery of all images](docs/screens/gallery.png) |
 
 <p align="center">
