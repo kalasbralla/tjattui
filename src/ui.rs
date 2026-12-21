@@ -3095,6 +3095,8 @@ fn draw_link_cards(
             _ => (None, None),
         };
         let image = matches!(app.previews.get(&url), Some(Preview::Image(_)));
+        // A narrow panel keeps its columns for the text.
+        let small = small.filter(|_| width >= 40);
         let gap = small.map_or(0, |(c, _)| c as usize + 1);
         let tw = width.saturating_sub(gap);
         let mut rows: Vec<Line> = Vec::new();
