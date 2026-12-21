@@ -127,9 +127,9 @@ For the maintainer:
 1. Set `version` in `Cargo.toml`, and run `nix develop -c cargo check` to update `Cargo.lock`.
    The Nix package reads the same version.
 2. In `CHANGELOG.md`, change `[Unreleased]` to `[X.Y.Z] - <date>` and add a new, empty
-   `[Unreleased]`.
+   `[Unreleased]`. Update the links at the end of the file and the table in `README.md`.
 3. Run `nix flake check`, commit and push.
-4. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow does the rest.
+4. Push the tag: `git tag -a vX.Y.Z -m "tjattui X.Y.Z" && git push origin vX.Y.Z`. The release workflow does the rest.
 
 ## License
 

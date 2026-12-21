@@ -7,6 +7,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Added
 
 - Private messages: in minimal mode the header shows a chip with the sender. A click on it or
@@ -183,5 +185,6 @@ The first public release. tjattui is a terminal client for the WeeChat relay pro
 - No TLS over `tcp://` and no TOTP.
 - The file transfer between clients is in the code but turned off.
 
-[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kalasbralla/tjattui/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kalasbralla/tjattui/releases/tag/v0.1.0
