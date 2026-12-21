@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::proto::{self, Item, Message};
@@ -54,6 +55,19 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    // A line of a buffer that is not open: a mention or a private message (notify level 2)
+    // is a highlight, a message (level 1) is unread.
+    fn count(&mut self, line: &Line, level: i64) {
+        if line.own {
+            return;
+        }
+        if line.highlight || level >= 2 {
+            self.highlights += 1;
+        } else if level >= 1 {
+            self.unread += 1;
+        }
+    }
+
     pub fn name(&self) -> &str {
         if self.short_name.is_empty() {
             &self.full_name
@@ -102,7 +116,14 @@ impl State {
         self.buffers.iter().filter(|b| !b.hidden)
     }
 
-    pub fn apply(&mut self, msg: &Message, current: Option<&str>, ignored: &[String]) -> Effect {
+    // The read marks give the unread counts of the lines of the first sync.
+    pub fn apply(
+        &mut self,
+        msg: &Message,
+        current: Option<&str>,
+        ignored: &[String],
+        marks: &HashMap<String, i64>,
+    ) -> Effect {
         let id = msg.id.as_str();
         match id {
             "_upgrade_ended" => return Effect::Resync,
@@ -149,6 +170,11 @@ impl State {
                         && !is_ignored(&line, ignored)
                         && let Some(b) = self.get_mut(&ptr)
                     {
+                        if current != Some(b.full_name.as_str())
+                            && marks.get(&b.full_name).is_some_and(|m| line.time > *m)
+                        {
+                            b.count(&line, item.int("notify_level").unwrap_or(0));
+                        }
                         b.push(line);
                     }
                 }
@@ -165,12 +191,8 @@ impl State {
                     let Some(b) = self.get_mut(&ptr) else {
                         continue;
                     };
-                    if current != Some(b.full_name.as_str()) && !line.own {
-                        if line.highlight || level >= 2 {
-                            b.highlights += 1;
-                        } else if level >= 1 {
-                            b.unread += 1;
-                        }
+                    if current != Some(b.full_name.as_str()) {
+                        b.count(&line, level);
                     }
                     b.push(line);
                 }
@@ -353,6 +375,59 @@ mod tests {
         assert_eq!(strip_me("ann:", "ann"), "ann:");
         assert_eq!(strip_me("hej ann", "ann"), "hej ann");
         assert_eq!(strip_me("åäö", "annnn"), "åäö");
+    }
+
+    #[test]
+    fn counts_lines_after_the_read_mark() {
+        use proto::{Hdata, Item, Message, Obj};
+        let mut s = State::default();
+        for (ptr, name) in [
+            ("0x1", "irc.x.#a"),
+            ("0x2", "irc.x.#b"),
+            ("0x3", "irc.x.#c"),
+        ] {
+            s.buffers.push(Buffer {
+                ptr: ptr.into(),
+                full_name: name.into(),
+                ..Default::default()
+            });
+        }
+        let item = |ptr: &str, date: i64, level: i32, highlight: i8, tags: &[&str]| Item {
+            pointers: vec![ptr.into()],
+            values: [
+                ("buffer", Obj::Ptr(ptr.into())),
+                ("date", Obj::Tim(date)),
+                ("message", Obj::Str(Some("hi".into()))),
+                ("notify_level", Obj::Int(level)),
+                ("highlight", Obj::Chr(highlight)),
+                (
+                    "tags_array",
+                    Obj::Arr(tags.iter().map(|t| Obj::Str(Some(t.to_string()))).collect()),
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        };
+        let msg = Message {
+            id: "lines".into(),
+            objects: vec![Obj::Hda(Hdata {
+                path: vec!["buffer".into()],
+                items: vec![
+                    item("0x1", 10, 1, 0, &["irc_privmsg"]),
+                    item("0x1", 20, 1, 0, &["irc_privmsg"]),
+                    item("0x1", 30, 1, 1, &["irc_privmsg"]),
+                    item("0x1", 40, 1, 0, &["irc_privmsg", "self_msg"]),
+                    item("0x1", 50, 0, 0, &["irc_join"]),
+                    item("0x2", 60, 1, 0, &["irc_privmsg"]),
+                    item("0x3", 70, 1, 0, &["irc_privmsg"]),
+                ],
+            })],
+        };
+        let marks = HashMap::from([("irc.x.#a".to_string(), 10), ("irc.x.#c".to_string(), 70)]);
+        s.apply(&msg, Some("irc.x.#c"), &[], &marks);
+        let counts: Vec<_> = s.buffers.iter().map(|b| (b.unread, b.highlights)).collect();
+        assert_eq!(counts, [(1, 1), (0, 0), (0, 0)]);
     }
 
     #[test]

@@ -447,10 +447,12 @@ impl App {
             Event::Down(reason) => self.conn = Conn::Down(reason),
             Event::Message(m) => {
                 let before = self.buffer().map(|b| b.pushed);
-                match self
-                    .state
-                    .apply(&m, self.current.as_deref(), &self.ui.ignored_nicks)
-                {
+                match self.state.apply(
+                    &m,
+                    self.current.as_deref(),
+                    &self.ui.ignored_nicks,
+                    &self.read_marks,
+                ) {
                     Effect::None => {}
                     Effect::RefetchBuffers => self.send(relay::BUFFERS.to_string()),
                     Effect::Resync => {

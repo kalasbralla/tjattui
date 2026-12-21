@@ -285,6 +285,10 @@ must change one, change its line too.
   visit of a buffer (the marks are in `$XDG_STATE_HOME/tjattui/marks.json`, saved at each
   change of buffer and at exit), three or more events in a row fold into
   one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
+- The unread counts of the channel list start from the same marks: the first sync counts the
+  lines after the mark of each buffer (`State::apply`, `Buffer::count`). A buffer with no mark
+  starts at 0. The client does not read the hotlist of WeeChat, which follows the reads in
+  WeeChat itself.
 - The chat has a little air: an empty row under each day rule, and between two speakers by
   `[ui] air`: `pause` (default, when 3 minutes passed), `speaker` (each change) or `off`. A row
   is the smallest step, so the air comes less often rather than thinner. Events do not get it.

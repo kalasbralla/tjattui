@@ -7,6 +7,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Added
+
+- The channel list shows the unread messages and mentions since your last visit at start,
+  not only the ones that come while tjattui runs.
+
 ### Fixed
 
 - The chat stays in place when new lines come while you are scrolled back.
