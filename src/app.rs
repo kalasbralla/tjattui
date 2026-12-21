@@ -127,6 +127,14 @@ pub struct SearchHit {
     pub message: String,
 }
 
+// The matches of the last Tab: where they start in the input, the length of the one there now.
+pub struct Completion {
+    start: usize,
+    len: usize,
+    choices: Vec<String>,
+    idx: usize,
+}
+
 #[derive(Default)]
 pub struct Switcher {
     pub query: String,
@@ -231,6 +239,7 @@ pub struct App {
     // The time of the last line read in each buffer, and the one of the open buffer.
     read_marks: std::collections::HashMap<String, i64>,
     pub marker: Option<i64>,
+    comp: Option<Completion>,
     ticks: u64,
     // The daily stats page: how many days back from the newest day.
     pub daily: Option<usize>,
@@ -314,6 +323,7 @@ impl App {
             config_mtime: mtime(&config_path),
             read_marks: config::load_marks(&config::marks_path()),
             marker: None,
+            comp: None,
             ticks: 0,
             daily: None,
             tab_hits: Vec::new(),
@@ -918,28 +928,74 @@ impl App {
         }
     }
 
+    // Tab: a command at the start, :name for an emoji, else a nick. Tab again gives the next
+    // match in place of the last one.
     fn complete(&mut self) {
         let end = self.byte_at(self.cursor);
+        if let Some(c) = self.comp.as_mut()
+            && c.start + c.len == end
+            && c.choices.len() > 1
+        {
+            c.idx = (c.idx + 1) % c.choices.len();
+            let next = c.choices[c.idx].clone();
+            let (start, len) = (c.start, c.len);
+            c.len = next.len();
+            self.input.replace_range(start..start + len, &next);
+            self.cursor = self.input[..start + next.len()].chars().count();
+            return;
+        }
         let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
         let word = self.input[start..end].to_lowercase();
         if word.is_empty() {
             return;
         }
-        let Some(nick) = self
-            .buffer()
-            .and_then(|b| {
-                b.nicks
-                    .iter()
-                    .find(|n| n.name.to_lowercase().starts_with(&word))
-            })
-            .map(|n| n.name.clone())
-        else {
+        let choices: Vec<String> = if start == 0 && word.starts_with('/') {
+            crate::emoji::COMMANDS
+                .iter()
+                .filter(|c| c.starts_with(&word))
+                .map(|c| format!("{c} "))
+                .collect()
+        } else if let Some(name) = word.strip_prefix(':') {
+            crate::emoji::starting(name)
+                .into_iter()
+                .map(String::from)
+                .collect()
+        } else {
+            let suffix = if start == 0 { ": " } else { " " };
+            self.buffer()
+                .map(|b| {
+                    b.nicks
+                        .iter()
+                        .filter(|n| n.name.to_lowercase().starts_with(&word))
+                        .map(|n| format!("{}{suffix}", n.name))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let Some(first) = choices.first().cloned() else {
             return;
         };
-        let suffix = if start == 0 { ": " } else { " " };
-        self.input
-            .replace_range(start..end, &format!("{nick}{suffix}"));
-        self.cursor = self.input[..start].chars().count() + nick.chars().count() + suffix.len();
+        self.input.replace_range(start..end, &first);
+        self.cursor = self.input[..start + first.len()].chars().count();
+        self.comp = Some(Completion {
+            start,
+            len: first.len(),
+            choices,
+            idx: 0,
+        });
+    }
+
+    // A typed ":name:" becomes its emoji.
+    fn emoji_code(&mut self) {
+        let end = self.byte_at(self.cursor);
+        let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
+        let word = &self.input[start..end];
+        if let Some(name) = word.strip_prefix(':').and_then(|w| w.strip_suffix(':'))
+            && let Some(e) = crate::emoji::get(&name.to_lowercase())
+        {
+            self.input.replace_range(start..end, e);
+            self.cursor = self.input[..start + e.len()].chars().count();
+        }
     }
 
     fn open_link(&self) {
@@ -1679,6 +1735,9 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let page = (self.chat_height / 2).max(1);
+        if k.code != KeyCode::Tab {
+            self.comp = None;
+        }
         match k.code {
             KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('n') if ctrl => self.step(1),
@@ -1764,6 +1823,9 @@ impl App {
                 let at = self.byte_at(self.cursor);
                 self.input.insert(at, c);
                 self.cursor += 1;
+                if c == ':' {
+                    self.emoji_code();
+                }
             }
             _ => {}
         }

@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod daily;
+mod emoji;
 mod model;
 mod preview;
 mod proto;

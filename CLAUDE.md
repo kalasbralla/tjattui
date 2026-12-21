@@ -23,6 +23,7 @@ not a service.
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
 - `src/preview.rs` downloads links, reads the og tags of web pages and holds the preview cache.
+- `src/emoji.rs` has the emoji shortcodes and the commands for Tab.
 - `src/transfer.rs` sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code>
   <size> <name>`, and wormhole-rs (magic-wormhole) moves the file, end to end encrypted.
 - `src/video.rs` plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg
@@ -71,7 +72,9 @@ not a service.
 - A panel is a title on a thin top rule, with no box (`panel()`), so it costs one row. In the
   sidebar a drag on the name of a panel moves it, a drag on the rest of its title row moves the
   edge above it. The overlays keep their rounded boxes.
-- C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
+- C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
+  command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
+  else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last
   visit of a buffer (the marks are in `$XDG_STATE_HOME/tjattui/marks.json`, saved at each
   change of buffer and at exit), three or more events in a row fold into
