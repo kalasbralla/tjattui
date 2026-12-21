@@ -37,6 +37,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The keys panel of `F1` is as wide as its longest row, so no description is cut.
 - The `F1` label of minimal mode says what it hides: the channel list, the stat row and the
   footer.
+- A row with an emoji such as ❤️ no longer moves one cell to the right when it is drawn again.
 - The labels of `F1` fit their column, so the key after a label is in line with the others.
 - A hidden buffer gives no desktop notification.
 - A click on the private message chip opens the correct buffer when two servers have a nick of

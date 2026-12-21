@@ -283,6 +283,8 @@ must change one, change its line too.
   the next rows), and the time at the right edge when it changes. The full layout keeps the time
   and prefix gutter. Both tint your own lines and mentions, show joins and parts as `→` and `←`,
   draw a day rule between days, and draw link cards as a tinted block with a bar.
+- `fix_emoji` in ui/mod.rs gives a cell with U+FE0F a forced width. Without it, ratatui-core 0.1.2
+  prints a blank after the emoji (`buffer/diff.rs`) with no cursor move, and foot shifts the row.
 - There are no badges (night owl and so on): they were noise. Minimal mode keeps an empty row
   under the input, so it does not touch the bottom edge.
 

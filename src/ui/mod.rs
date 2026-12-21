@@ -207,6 +207,19 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     hover(f, app);
     round_caps(f);
     effects(f, app);
+    fix_emoji(f.buffer_mut());
+}
+
+// ratatui prints a blank after an emoji with U+FE0F and does not move the cursor before it, so
+// the rest of the row shifts by one cell. A forced width leaves that blank out.
+fn fix_emoji(buf: &mut ratatui::buffer::Buffer) {
+    use ratatui::buffer::{CellDiffOption, CellWidth};
+    for c in &mut buf.content {
+        if c.diff_option == CellDiffOption::None && c.symbol().contains('\u{fe0f}') {
+            let width = std::num::NonZeroU16::new(c.cell_width());
+            c.diff_option = width.map_or(CellDiffOption::None, CellDiffOption::ForcedWidth);
+        }
+    }
 }
 
 // The animations of tachyonfx run over the drawn buffer, at the end of each frame.
@@ -582,6 +595,18 @@ mod tests {
         let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
         assert!((4..=6).contains(&at), "line 5 is at row {at}");
         assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    #[test]
+    fn prints_no_blank_inside_an_emoji() {
+        let area = Rect::new(0, 0, 8, 1);
+        let mut old = ratatui::buffer::Buffer::empty(area);
+        old.set_string(0, 0, "abcdefgh", Style::new());
+        let mut new = ratatui::buffer::Buffer::empty(area);
+        new.set_string(0, 0, "x\u{2764}\u{fe0f} 1", Style::new());
+        fix_emoji(&mut new);
+        let xs: Vec<u16> = old.diff_iter(&new).map(|(x, _, _)| x).collect();
+        assert_eq!(xs, [0, 1, 3, 4, 5, 6, 7]);
     }
 
     // A label has its own column of 36 cells, before the key.
