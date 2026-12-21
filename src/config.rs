@@ -90,6 +90,8 @@ pub struct UiConfig {
     // A link with an image preview shows only the image.
     pub hide_image_urls: bool,
     pub image_size: ImageSize,
+    // The images in a row of the images panel.
+    pub grid_cols: u16,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -117,6 +119,7 @@ impl Default for UiConfig {
             style: MsgStyle::Slack,
             hide_image_urls: true,
             image_size: ImageSize::Medium,
+            grid_cols: 3,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -266,6 +269,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("style", style, ui.style.name());
     put!("hide_image_urls", hide_image_urls, ui.hide_image_urls);
     put!("image_size", image_size, ui.image_size.name());
+    put!("grid_cols", grid_cols, ui.grid_cols as i64);
     put!(
         "panels",
         panels,

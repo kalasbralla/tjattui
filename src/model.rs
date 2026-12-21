@@ -24,6 +24,8 @@ pub struct Line {
     pub kind: Kind,
     pub highlight: bool,
     pub own: bool,
+    // A change of the topic (tag irc_topic).
+    pub topic: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -296,6 +298,7 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
         kind,
         highlight: item.int("highlight").unwrap_or(0) != 0,
         own: has("self_msg"),
+        topic: has("irc_topic"),
     };
     Some((ptr, line))
 }
@@ -326,6 +329,7 @@ mod tests {
             kind: Kind::Msg,
             highlight: false,
             own: false,
+            topic: false,
         };
         let ignored = vec!["dubotnik".to_string()];
         assert!(is_ignored(&line(Some("DuBotnik")), &ignored));

@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
 };
-use ratatui_image::{FilterType, FontSize, Resize, StatefulImage};
+use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
@@ -127,6 +127,31 @@ fn gradient(s: &str, a: Color, b: Color) -> Vec<Span<'static>> {
         .collect()
 }
 
+// The colors of a rainbow in the theme: its nick palette, else its accents.
+fn rainbow_stops() -> Vec<Color> {
+    if t().nicks.len() >= 3 {
+        t().nicks.clone()
+    } else {
+        vec![t().accent, t().accent2, t().success, t().warning, t().error]
+    }
+}
+
+// Each character a step of the rainbow, one pass over the text.
+fn rainbow(s: &str) -> Vec<Span<'static>> {
+    let stops = rainbow_stops();
+    let n = s.chars().count().max(2) - 1;
+    s.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let p = i as f32 / n as f32 * (stops.len() - 1) as f32;
+            let k = p.floor() as usize;
+            let next = stops[(k + 1).min(stops.len() - 1)];
+            let col = theme::mix(next, stops[k], p - k as f32);
+            Span::styled(c.to_string(), Style::new().fg(col))
+        })
+        .collect()
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.hits.clear();
     app.spots.clear();
@@ -157,6 +182,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_selection(f, app);
     draw_hints(f, app);
     draw_menu(f, app);
+    draw_topic(f, app);
     draw_picker(f, app);
     draw_switcher(f, app);
     draw_search(f, app);
@@ -1476,7 +1502,7 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let (name, icon) = app.identity();
     let mut left = vec![Span::raw("   ")];
     left.extend(gradient(&name, t().accent, t().accent2));
@@ -1484,12 +1510,15 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         format!(" {icon} "),
         Style::new().fg(t().accent2),
     ));
-    if let Some(b) = app.buffer() {
-        left.push(chip(b.name(), t().bright, t().overlay));
-        left.push(Span::styled(
-            format!("  {}", b.title),
-            Style::new().fg(t().dim),
-        ));
+    let topic = app
+        .buffer()
+        .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty());
+    let topic_x = area.x + Line::from(left.clone()).width() as u16 + 1;
+    if let Some(s) = &topic {
+        let g = t().glyph;
+        left.push(Span::styled(format!(" {g} "), Style::new().fg(t().accent)));
+        left.extend(rainbow(s));
     }
     let (dot, label) = match &app.conn {
         Conn::Connecting => (t().warning, "connecting".to_string()),
@@ -1509,8 +1538,109 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     ])
     .spacing(2)
     .areas(area);
+    let end = l.x + Line::from(left.clone()).width() as u16;
     f.render_widget(Paragraph::new(Line::from(left)), l);
     f.render_widget(Paragraph::new(right), r);
+    if topic.is_some() && topic_x < l.right() {
+        let hit = Rect {
+            x: topic_x,
+            y: l.y,
+            width: end.min(l.right()) - topic_x,
+            height: 1,
+        };
+        app.hits.push((hit, Target::Topic));
+    }
+}
+
+// The full topic, then the changes of the topic, newest first.
+fn draw_topic(f: &mut Frame, app: &mut App) {
+    if !app.topic_view {
+        return;
+    }
+    let Some(b) = app.buffer() else {
+        app.topic_view = false;
+        return;
+    };
+    let area = f.area();
+    let w = 90.min(area.width.saturating_sub(4)).max(20);
+    let inner_w = w.saturating_sub(4) as usize;
+    let mut rows: Vec<Line> = Vec::new();
+    let topic = b.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if topic.is_empty() {
+        rows.push(Line::from(Span::styled(
+            "no topic",
+            Style::new().fg(t().dim).italic(),
+        )));
+    }
+    for r in wrap(&topic, inner_w) {
+        rows.push(Line::from(rainbow(&topic[r])).style(Style::new().bold()));
+    }
+    rows.push(Line::default());
+    let changes: Vec<&model::Line> = b.lines.iter().rev().filter(|l| l.topic).collect();
+    rows.push(Line::from(vec![
+        title("history"),
+        Span::styled(
+            format!("{} changes", changes.len()),
+            Style::new().fg(t().dim),
+        ),
+    ]));
+    if changes.is_empty() {
+        rows.push(Line::from(Span::styled(
+            "no changes in the backlog",
+            Style::new().fg(t().dim).italic(),
+        )));
+    }
+    for l in changes {
+        let when = Local
+            .timestamp_opt(l.time, 0)
+            .single()
+            .map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string());
+        let who = l
+            .message
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let head = format!("{when}  ");
+        let text_w = inner_w.saturating_sub(head.width()).max(10);
+        for (i, r) in wrap(&l.message, text_w).into_iter().enumerate() {
+            let lead = if i == 0 {
+                Span::styled(head.clone(), Style::new().fg(t().dim))
+            } else {
+                Span::raw(" ".repeat(head.width()))
+            };
+            let text = &l.message[r];
+            let mut v = vec![lead];
+            match text.strip_prefix(who.as_str()).filter(|_| i == 0) {
+                Some(rest) => {
+                    v.push(Span::styled(
+                        who.clone(),
+                        Style::new().fg(nick_color(&who)).bold(),
+                    ));
+                    v.push(Span::styled(rest.to_string(), Style::new().fg(t().soft)));
+                }
+                None => v.push(Span::styled(text.to_string(), Style::new().fg(t().soft))),
+            }
+            rows.push(Line::from(v));
+        }
+    }
+    let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let rect = centered(area, w, h);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .title(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
+            title(&format!("topic of {}", b.name())),
+        ]))
+        .title_bottom(
+            Line::from(Span::styled(" any key closes ", Style::new().fg(t().dim))).right_aligned(),
+        )
+        .padding(Padding::horizontal(1))
+        .border_style(Style::new().fg(t().accent2))
+        .style(Style::new().bg(t().surface).fg(t().fg));
+    f.render_widget(Clear, rect);
+    f.render_widget(Paragraph::new(rows).block(block), rect);
 }
 
 pub struct Stats {
@@ -1699,14 +1829,32 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
         f.render_widget(p, inner);
         return;
     }
-    // Square tiles in a grid, centered. A gap of 2 columns is about as wide as 1 row is high.
-    const GAP: u16 = 2;
-    let w = preview::TILE_COLS;
-    let per_row = ((inner.width + GAP) / (w + GAP)).max(1);
-    let used = per_row * w + (per_row - 1) * GAP;
-    let left = inner.x + inner.width.saturating_sub(used) / 2;
+    // Square tiles that touch; each tile has a thin gap in its own pixels. The images panel
+    // sets the width of a tile from [ui] grid_cols, the gallery and the profile use it too.
+    let w = if key == "images" {
+        let n = app.ui.grid_cols.max(1);
+        app.tile_cols = (inner.width / n).max(2);
+        app.tile_cols
+    } else {
+        app.tile_cols.min(inner.width).max(2)
+    };
+    let per_row = (inner.width / w).max(1);
+    let left = inner.x + (inner.width - per_row * w) / 2;
+    let urls: Vec<String> = items.into_iter().skip(skip).map(|(u, _, _)| u).collect();
+    app.tiles(&urls[..urls.len().min(1)], w);
+    let fit = {
+        let h = app
+            .previews
+            .get(urls.first().map_or("", String::as_str))
+            .and_then(Preview::thumb)
+            .and_then(|t| t.mini.as_ref())
+            .map_or(w as usize / 2, |m| m.rows) as u16;
+        (inner.height / h.max(1) + 1) as usize * per_row as usize
+    };
+    let urls: Vec<String> = urls.into_iter().take(fit).collect();
+    app.tiles(&urls, w);
     let (mut i, mut y) = (0u16, inner.y);
-    for (url, _, _) in items.into_iter().skip(skip) {
+    for url in urls {
         let Some(m) = app
             .previews
             .get_mut(&url)
@@ -1718,15 +1866,15 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
         let h = m.rows as u16;
         if i == per_row {
             i = 0;
-            y += h + 1;
+            y += h;
         }
         if y + h > inner.bottom() {
             break;
         }
         let slot = Rect {
-            x: left + i * (w + GAP),
+            x: left + i * w,
             y,
-            width: w.min(inner.width),
+            width: w,
             height: h,
         };
         f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
@@ -1913,7 +2061,14 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     app.jump = None;
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
     let x = (lead_w(&app.ui) + 2) as u16;
-    for (row, url, rows, cols, small) in chat.slots {
+    for (row, url, rows, cols, small, cut) in chat.slots {
+        let widget = match cut {
+            Some(clip_top) => StatefulImage::default().resize(Resize::Crop(Some(CropOptions {
+                clip_top,
+                clip_left: false,
+            }))),
+            None => StatefulImage::default(),
+        };
         let slot = Rect {
             x: inner.x + x,
             y: inner.y + row as u16,
@@ -1927,13 +2082,13 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             .and_then(|p| p.frame.as_mut());
         let thumb = app.previews.get_mut(&url).and_then(Preview::thumb_mut);
         if let Some(frame) = frame {
-            f.render_stateful_widget(StatefulImage::default(), slot, frame);
+            f.render_stateful_widget(widget, slot, frame);
         } else if let Some(th) = thumb {
             let proto = match th.mini.as_mut() {
                 Some(m) if small => &mut m.proto,
                 _ => &mut th.proto,
             };
-            f.render_stateful_widget(StatefulImage::default(), slot, proto);
+            f.render_stateful_widget(widget, slot, proto);
         }
         app.hits.push((slot, Target::Url(url.clone())));
         // The label goes on the bar before the image, so it does not cover the image.
@@ -1986,7 +2141,8 @@ pub struct Chat {
     pub scroll: usize,
     // The first screen row, the URL and the cells of each image slot that is fully on the
     // screen.
-    pub slots: Vec<(usize, String, usize, u16, bool)>,
+    // Row, url, rows, cols, small copy, and Some(clip the top) when only a part shows.
+    pub slots: Vec<(usize, String, usize, u16, bool, Option<bool>)>,
     // The URLs of the lines that are on the screen.
     pub urls: Vec<String>,
     // The screen row and the cells of each part of a link.
@@ -2175,6 +2331,32 @@ pub fn chat_rows(
         None => scroll,
     };
     let scroll = scroll.min(rows.len().saturating_sub(height));
+    // An image at the top or the bottom edge shows its visible part. rows is from the bottom:
+    // the first row of a slot is rows[j], its last row rows[j - n + 1].
+    let shown = rows.len().saturating_sub(scroll).min(height);
+    let mut slots = Vec::new();
+    if shown > 0 {
+        let top = scroll + shown - 1;
+        for (j, r) in rows.iter().enumerate() {
+            let Some((url, n, cols, small)) = r.image.clone() else {
+                continue;
+            };
+            let low = (j + 1).saturating_sub(n);
+            let (a, b) = (j.min(top), low.max(scroll));
+            if a < b || j < scroll {
+                continue;
+            }
+            let cut = if j > top {
+                Some(true)
+            } else if low < scroll {
+                Some(false)
+            } else {
+                None
+            };
+            slots.push((height - shown + top - a, url, a - b + 1, cols, small, cut));
+        }
+        slots.sort_by_key(|s| s.0);
+    }
     let urls = spans
         .into_iter()
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
@@ -2184,18 +2366,12 @@ pub fn chat_rows(
     out.reverse();
     let mut pad = vec![Row::default(); height.saturating_sub(out.len())];
     pad.append(&mut out);
-    let mut slots = Vec::new();
     let mut lines = Vec::new();
     let mut links = Vec::new();
     let mut nicks = Vec::new();
     for (i, row) in pad.into_iter().enumerate() {
         if let Some((col, w, nick)) = row.nick {
             nicks.push((i, col, w, nick));
-        }
-        if let Some((url, n, cols, small)) = row.image
-            && i + n <= height
-        {
-            slots.push((i, url, n, cols, small));
         }
         links.extend(row.links.into_iter().map(|l| (i, l)));
         lines.push(row.line);
@@ -3684,6 +3860,7 @@ mod tests {
                 6,
                 crate::preview::IMAGE_COLS,
                 false,
+                None,
             )
         };
         assert_eq!(chat.slots, vec![slot(14)]);
@@ -3691,7 +3868,11 @@ mod tests {
         let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.slots, vec![slot(2)]);
         let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, ChatOpts::default());
-        assert!(chat.slots.is_empty());
+        let (row, _, n, _, _, cut) = chat.slots[0].clone();
+        assert_eq!((row, n, cut), (3, 5, Some(false)));
+        let chat = chat_rows(&b, 80, 4, 0, &ui, &cache, ChatOpts::default());
+        let (row, _, n, _, _, cut) = chat.slots[0].clone();
+        assert_eq!((row, n, cut), (0, 4, Some(true)));
         let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, ChatOpts::default());
         assert_eq!(chat.urls, vec!["http://h/i.png"]);
     }

@@ -55,6 +55,10 @@ not a service.
   the images grid. `[ui] hide_image_urls` (on by default) hides the link of an image preview in
   the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
   `docs/superpowers/specs/`.
+- The header has no channel chip. The topic is a rainbow of the nick palette of the theme (else
+  its accents); a click opens a popup with the full topic and the history of changes (lines
+  with the tag `irc_topic`, `Line::topic`). The theming plan is
+  `docs/superpowers/specs/2026-12-21-theming-overhaul-plan.md`.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
 - The shell is Slack-like: channel list with sections (F3), the chat with its composer, and a
@@ -113,7 +117,11 @@ not a service.
   images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
   puts the nick in the input, Esc goes back.
 - Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
-  24 x 6 for the images grid, 14 x 3 for cards. Cards in the chat and in the links panel show it
+  a square tile for the images grid (`preview::tile`, the middle of the image zoomed to fill
+  it, no labels; the tiles touch and a 3 px gap in the color of bg is in the pixels). `[ui]
+  grid_cols` (default 3) sets the tiles in a row of the images panel; the gallery and the
+  profile use the same tile width. 14 x 3 for cards. An image at the top or the
+  bottom edge of the chat shows its visible part (`Resize::Crop`). Cards in the chat and in the links panel show it
   at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
   card.
 - Check the look without a window: run the client in tmux, `capture-pane -e`, then charm-freeze

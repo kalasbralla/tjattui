@@ -47,6 +47,7 @@ pub const MENU: [(&str, &str); 10] = [
 pub enum Target {
     Url(String),
     Menu,
+    Topic,
 }
 
 const HINT_KEYS: &str = "asdfghjklqwertyuiopzxcvbnm";
@@ -191,6 +192,8 @@ pub struct App {
     pub hint: Option<String>,
     pub viewer: Option<Viewer>,
     pub menu: bool,
+    // The popup with the full topic and its history.
+    pub topic_view: bool,
     pub menu_rect: Option<Rect>,
     pub buffer_hits: Vec<(Rect, String)>,
     // From the last draw: the body, the edges that a drag moves, the sidebar panels, and the
@@ -222,6 +225,8 @@ pub struct App {
     pub scroll_rects: Vec<(Rect, String)>,
     // The page with all images of the buffer.
     pub gallery: bool,
+    // The width of a tile in the images grid, set by the images panel.
+    pub tile_cols: u16,
     // The last drawn screen, the inner area of the chat, and the start and end of a text
     // selection that a drag makes there.
     pub screen: ratatui::buffer::Buffer,
@@ -294,6 +299,7 @@ impl App {
             hint: None,
             viewer: None,
             menu: false,
+            topic_view: false,
             menu_rect: None,
             buffer_hits: Vec::new(),
             body: Rect::default(),
@@ -316,6 +322,7 @@ impl App {
             panel_scroll: Default::default(),
             scroll_rects: Vec::new(),
             gallery: false,
+            tile_cols: crate::preview::TILE_COLS,
             screen: Default::default(),
             chat_rect: Rect::default(),
             selection: None,
@@ -1167,6 +1174,7 @@ impl App {
         match t {
             Target::Url(u) => self.open_url(&u, browser),
             Target::Menu => self.menu = true,
+            Target::Topic => self.topic_view = true,
         }
     }
 
@@ -1552,6 +1560,10 @@ impl App {
                     }
                     return;
                 }
+                if self.topic_view {
+                    self.topic_view = false;
+                    return;
+                }
                 if self.menu {
                     match self.menu_rect {
                         Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
@@ -1591,6 +1603,21 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    // Make the tiles of these images cols wide in the bg of the theme, when they are not.
+    pub fn tiles(&mut self, urls: &[String], cols: u16) {
+        let bg = theme::get().bg;
+        for url in urls {
+            if let Some(Preview::Image(th)) = self.previews.get_mut(url)
+                && th
+                    .mini
+                    .as_ref()
+                    .is_none_or(|m| m.cols != cols || m.bg != Some(bg))
+            {
+                th.mini = Some(preview::tile(&self.picker, &th.full, cols, bg));
+            }
         }
     }
 
@@ -1782,6 +1809,13 @@ impl App {
         }
         if self.menu {
             self.on_menu_key(k);
+            return;
+        }
+        if self.topic_view {
+            if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
+                self.quit = true;
+            }
+            self.topic_view = false;
             return;
         }
         if let Some(typed) = self.hint.clone() {

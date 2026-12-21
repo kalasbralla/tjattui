@@ -75,27 +75,40 @@ pub struct Mini {
     pub proto: StatefulProtocol,
     pub rows: usize,
     pub cols: u16,
+    // The bg that a tile was made with, None for other copies.
+    pub bg: Option<ratatui::style::Color>,
 }
 
 // The box of the small copy of an image, and of the thumbnail of a card.
 pub const CARD_BOX: (u16, usize) = (14, 3);
-// The width of a square tile in the images grid. The rows come from the font size.
+// The first width of a tile in the images grid. The panel sets the real one (App::tiles).
 pub const TILE_COLS: u16 = 12;
+// The space at the right and the bottom of a tile, in pixels in the color of bg.
+const TILE_GAP: u32 = 3;
 
-// A square tile: the middle of the image, zoomed to fill the cells exactly.
-pub fn tile(picker: &Picker, img: &DynamicImage) -> Mini {
+// A tile of cols cells: the middle of the image zoomed to a square that fills the cells, with
+// a thin gap, so the tiles can touch.
+pub fn tile(picker: &Picker, img: &DynamicImage, cols: u16, bg: ratatui::style::Color) -> Mini {
     let f = picker.font_size();
     let (fw, fh) = (f.width.max(1) as u32, f.height.max(1) as u32);
-    let rows = ((TILE_COLS as u32 * fw) as f64 / fh as f64).round().max(1.0) as u32;
-    let filled = img.resize_to_fill(
-        TILE_COLS as u32 * fw,
-        rows * fh,
-        image::imageops::FilterType::Triangle,
-    );
+    let w = cols as u32 * fw;
+    let rows = (w as f64 / fh as f64).round().max(1.0) as u32;
+    let h = rows * fh;
+    let side = w.min(h).saturating_sub(TILE_GAP).max(1);
+    let pic = img.resize_to_fill(side, side, image::imageops::FilterType::Triangle);
+    let (r, g, b) = match bg {
+        ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+        _ => (0, 0, 0),
+    };
+    let mut out = image::RgbaImage::from_pixel(w, h, image::Rgba([r, g, b, 255]));
+    let x = w.saturating_sub(TILE_GAP + side) / 2;
+    let y = h.saturating_sub(TILE_GAP + side) / 2;
+    image::imageops::overlay(&mut out, &pic.to_rgba8(), x as i64, y as i64);
     Mini {
-        proto: picker.new_resize_protocol(filled),
+        proto: picker.new_resize_protocol(DynamicImage::ImageRgba8(out)),
         rows: rows as usize,
-        cols: TILE_COLS,
+        cols,
+        bg: Some(bg),
     }
 }
 
@@ -113,6 +126,7 @@ pub fn mini(picker: &Picker, img: &DynamicImage, (cols, rows): (u16, usize)) -> 
         proto: picker.new_resize_protocol(shrink(img.clone(), side.max(1))),
         rows: r,
         cols: c,
+        bg: None,
     }
 }
 
@@ -187,7 +201,7 @@ pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thum
     let font = picker.font_size();
     let img = shrink(full.clone(), size.side());
     let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
-    let small = tile(picker, &full);
+    let small = tile(picker, &full, TILE_COLS, crate::theme::get().bg);
     Thumb {
         proto: picker.new_resize_protocol(img),
         rows,
@@ -739,6 +753,7 @@ pub mod tests {
             kind: Kind::Msg,
             highlight: false,
             own: false,
+            topic: false,
         }
     }
 
