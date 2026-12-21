@@ -38,6 +38,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The install commands use `--locked`. Without it, cargo took a newer rustls that gives a
   deprecation warning.
 
+### Security
+
+- Updated rustls-webpki, webpki-roots, webpki-root-certs, serde_json, url and rustix. The old
+  versions have known vulnerabilities (RUSTSEC-2026-0381, 0382, 0383, 0486, 0592, 0649, 0650
+  and 0659).
+
 ### Removed
 
 - The awards panel of the daily stats page (`F7`).
