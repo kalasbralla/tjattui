@@ -146,6 +146,11 @@ not a service.
   a narrow links panel.
 - The chat has a little air: an empty row under each day rule and between two messages of
   different speakers (in all three styles). Events do not get it.
+- `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles. A
+  drag on the edge after the column changes it (`Drag::Gutter`, a `┊` shows while it moves).
+  Below 10 the input prompt is an icon (`icons::talk`), not the channel name.
+- Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
+  classic and rail styles a mention has its nick in the warning color and warm text.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

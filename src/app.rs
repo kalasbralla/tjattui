@@ -102,6 +102,8 @@ pub enum Drag {
     Panel(usize),
     // A sidebar panel, by its title.
     Move(String),
+    // The edge between the nick column and the text of the chat.
+    Gutter,
 }
 
 // The default share of the sidebar for each panel.
@@ -1898,6 +1900,15 @@ impl App {
                 self.ui.panel_sizes.insert(bn, total - top);
             }
             Drag::Move(_) => {}
+            Drag::Gutter => {
+                let x = pos.x.saturating_sub(self.chat_rect.x);
+                let w = match self.ui.style {
+                    MsgStyle::Classic if self.ui.timestamps => x.saturating_sub(6),
+                    MsgStyle::Classic => x,
+                    _ => x + 1,
+                };
+                self.ui.nick_width = w.clamp(3, 20);
+            }
         }
     }
 

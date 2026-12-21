@@ -69,9 +69,6 @@ use crate::theme::{self, NickLook, Theme};
 use crate::transfer;
 use crate::video;
 
-const NICK_W: usize = 12;
-const GUTTER: usize = 5 + 1 + NICK_W + 1;
-const RAIL_W: usize = 11;
 const RAIL: &str = "▎";
 // The avatar chip and a space.
 const AVATAR_W: usize = 4;
@@ -3101,6 +3098,22 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     app.scroll = chat.scroll;
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
+    // The edge after the nick column can be dragged, in the classic and rail styles.
+    if app.ui.style != MsgStyle::Slack && inner.width > 0 {
+        let x = inner.x + lead_w(&app.ui) as u16 - 1;
+        let edge = Rect {
+            x,
+            width: 1,
+            ..inner
+        };
+        if app.drag == Some(Drag::Gutter) {
+            let buf = f.buffer_mut();
+            for y in edge.top()..edge.bottom() {
+                buf[(x, y)].set_symbol("┊").set_fg(t().accent);
+            }
+        }
+        app.edges.push((edge, Drag::Gutter));
+    }
     app.visible_urls = chat.urls;
 }
 
@@ -3157,12 +3170,18 @@ impl Row {
 
 // The cells before the text of a message, where the previews line up.
 fn lead_w(ui: &UiConfig) -> usize {
+    let n = nick_w(ui);
     match ui.style {
         MsgStyle::Slack => AVATAR_W,
-        MsgStyle::Rail => RAIL_W + 1,
-        MsgStyle::Classic if ui.timestamps => GUTTER,
-        MsgStyle::Classic => NICK_W + 1,
+        MsgStyle::Rail => n,
+        MsgStyle::Classic if ui.timestamps => 6 + n + 1,
+        MsgStyle::Classic => n + 1,
     }
+}
+
+// The cells of the nick column of the classic and rail styles ([ui] nick_width).
+fn nick_w(ui: &UiConfig) -> usize {
+    (ui.nick_width as usize).clamp(3, 20)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -3224,7 +3243,7 @@ pub fn chat_rows(
     let lead_n = lead_w(ui);
     let lead = || match ui.style {
         MsgStyle::Rail => vec![
-            Span::raw(" ".repeat(RAIL_W)),
+            Span::raw(" ".repeat(nick_w(ui) - 1)),
             Span::styled(RAIL, Style::new().fg(t().line)),
         ],
         _ => vec![Span::raw(" ".repeat(lead_n))],
@@ -3285,8 +3304,8 @@ pub fn chat_rows(
         let v = short.as_ref().unwrap_or(v);
         let body = match ui.style {
             MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse),
-            MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps),
-            MsgStyle::Classic => line_rows(v, width, ui.timestamps),
+            MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps, nick_w(ui) - 1),
+            MsgStyle::Classic => line_rows(v, width, ui.timestamps, nick_w(ui)),
         };
         let body = if is(l, flash) {
             body.into_iter()
@@ -3729,9 +3748,10 @@ fn nick_of(l: &model::Line) -> String {
 // The styles of the nick cell and of the text.
 fn styles(l: &model::Line, color: Color) -> (Style, Style) {
     match l.kind {
+        // A mention: the nick in the warning color and warm text, with no background.
         Kind::Msg if l.highlight => (
-            Style::new().fg(t().bg).bg(t().warning).bold(),
-            Style::new().fg(t().bright),
+            Style::new().fg(t().warning).bold(),
+            Style::new().fg(theme::mix(t().warning, t().bright, 0.45)),
         ),
         Kind::Msg => (Style::new().fg(color).bold(), Style::new().fg(t().fg)),
         Kind::Action => (
@@ -3768,11 +3788,11 @@ fn other_cell(prefix: &str) -> &str {
     }
 }
 
+// A row background only for /me lines. Own lines and mentions have none: a band behind the
+// time, the nick and part of the text looked odd.
 fn tint(l: &model::Line) -> Option<Color> {
-    if l.kind == Kind::Msg && l.highlight {
-        Some(t().mention)
-    } else if l.own && matches!(l.kind, Kind::Msg | Kind::Action) {
-        Some(t().own)
+    if l.own || l.highlight {
+        None
     } else if l.kind == Kind::Action {
         Some(theme::mix(nick_color(&nick_of(l)), t().bg, 0.08))
     } else {
@@ -3780,7 +3800,7 @@ fn tint(l: &model::Line) -> Option<Color> {
     }
 }
 
-fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Row> {
+fn line_rows(l: &model::Line, width: usize, timestamps: bool, nick_w: usize) -> Vec<Row> {
     let time = clock(l.time);
     let (cell_style, text_style) = styles(l, nick_color(&nick_of(l)));
     let cell = match l.kind {
@@ -3789,10 +3809,14 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Row> {
         Kind::Other => other_cell(&l.prefix),
         _ => l.prefix.as_str(),
     };
-    let gutter = if timestamps { GUTTER } else { NICK_W + 1 };
+    let gutter = if timestamps {
+        6 + nick_w + 1
+    } else {
+        nick_w + 1
+    };
     let text_w = width.saturating_sub(gutter).max(10);
-    let cell = fit_left(cell, NICK_W);
-    let pad = NICK_W - cell.width();
+    let cell = fit_left(cell, nick_w);
+    let pad = nick_w - cell.width();
     let tint = tint(l);
     wrap(&l.message, text_w)
         .into_iter()
@@ -3835,6 +3859,7 @@ fn rail_rows(
     older: Option<&model::Line>,
     width: usize,
     timestamps: bool,
+    rail_w: usize,
 ) -> Vec<Row> {
     let nick = nick_of(l);
     let color = nick_color(&nick);
@@ -3848,13 +3873,13 @@ fn rail_rows(
     let show_time = timestamps && (!cont || older.is_some_and(|o| clock(o.time) != clock(l.time)));
     let (cell, rail) = match l.kind {
         Kind::Event => (event_icon(l).0.to_string(), t().line),
-        Kind::Msg | Kind::Action if l.highlight => (fit_left(&nick, RAIL_W - 1), t().warning),
-        Kind::Msg | Kind::Action => (fit_left(&nick, RAIL_W - 1), color),
-        Kind::Other => (fit_left(other_cell(&l.prefix), RAIL_W - 1), t().line),
+        Kind::Msg | Kind::Action if l.highlight => (fit_left(&nick, rail_w - 1), t().warning),
+        Kind::Msg | Kind::Action => (fit_left(&nick, rail_w - 1), color),
+        Kind::Other => (fit_left(other_cell(&l.prefix), rail_w - 1), t().line),
     };
-    let pad = RAIL_W - 1 - cell.width();
+    let pad = rail_w - 1 - cell.width();
     let text_w = width
-        .saturating_sub(RAIL_W + 1 + time_w(timestamps))
+        .saturating_sub(rail_w + 1 + time_w(timestamps))
         .max(10);
     let tint = tint(l);
     wrap(&l.message, text_w)
@@ -3871,7 +3896,7 @@ fn rail_rows(
                 ]
             } else {
                 vec![
-                    Span::raw(" ".repeat(RAIL_W)),
+                    Span::raw(" ".repeat(rail_w)),
                     Span::styled(RAIL, Style::new().fg(theme::mix(rail, t().bg, 0.45))),
                 ]
             };
@@ -4755,8 +4780,15 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
         Conn::Connecting => t().warning,
         Conn::Down(_) => t().error,
     };
-    // The channel name as plain bold text in the color of the connection, or as a chip.
-    let prompt = if app.ui.input_chip {
+    // The channel name as plain bold text in the color of the connection, or as a chip. A
+    // narrow nick column gets an icon instead.
+    let narrow = app.ui.style != MsgStyle::Slack && nick_w(&app.ui) < 10;
+    let prompt = if narrow {
+        Span::styled(
+            crate::icons::talk().to_string(),
+            Style::new().fg(prompt_color).bold(),
+        )
+    } else if app.ui.input_chip {
         chip(name, t().bg, prompt_color)
     } else {
         Span::styled(name.to_string(), Style::new().fg(prompt_color).bold())
@@ -5187,7 +5219,7 @@ mod tests {
         };
         let chat = chat_rows(
             &b,
-            NICK_W + 1 + 16,
+            12 + 1 + 16,
             3,
             0,
             &ui,
@@ -5203,10 +5235,7 @@ mod tests {
         };
         assert_eq!(
             chat.links,
-            vec![
-                (1, link(NICK_W + 1, 16, true)),
-                (2, link(NICK_W + 1, 1, false)),
-            ]
+            vec![(1, link(12 + 1, 16, true)), (2, link(12 + 1, 1, false)),]
         );
     }
 

@@ -98,6 +98,8 @@ pub struct UiConfig {
     pub nerd_icons: bool,
     // The channel name before the input on a chip.
     pub input_chip: bool,
+    // The cells of the nick column in the classic and rail styles, 3 to 20.
+    pub nick_width: u16,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -129,6 +131,7 @@ impl Default for UiConfig {
             effects: true,
             nerd_icons: true,
             input_chip: false,
+            nick_width: 12,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -282,6 +285,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("effects", effects, ui.effects);
     put!("nerd_icons", nerd_icons, ui.nerd_icons);
     put!("input_chip", input_chip, ui.input_chip);
+    put!("nick_width", nick_width, ui.nick_width as i64);
     put!(
         "panels",
         panels,
