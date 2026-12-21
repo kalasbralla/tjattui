@@ -584,6 +584,20 @@ mod tests {
     }
 
     #[test]
+    fn keys_panel_fits_each_row() {
+        let w = keys_width();
+        let area = Rect::new(0, 0, w, KEYS.len() as u16 + 2);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(keys_panel(), area, &mut buf);
+        for (i, (_, what)) in KEYS.iter().enumerate() {
+            let row: String = (0..w)
+                .map(|x| buf[(x, i as u16 + 1)].symbol().to_string())
+                .collect();
+            assert!(row.contains(what), "{row}");
+        }
+    }
+
+    #[test]
     fn keeps_the_time_of_a_long_server_line_apart() {
         use crate::preview::tests;
         let msg = "word ".repeat(20);

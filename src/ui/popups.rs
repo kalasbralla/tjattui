@@ -1127,21 +1127,35 @@ pub(super) fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
         .block(block)
         .highlight_style(Style::new().bg(t().overlay).add_modifier(Modifier::BOLD));
     let mut state = ListState::default().with_selected(Some(selected));
-    let keys_w = if area.width >= 100 { 50 } else { 0 };
+    let want = keys_width();
+    let keys_w = if area.width >= want + 50 { want } else { 0 };
     let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(keys_w)])
         .spacing(if keys_w > 0 { 1 } else { 0 })
         .areas(area);
     f.render_stateful_widget(list, left, &mut state);
     if keys_w > 0 {
-        let rows: Vec<Line> = KEYS
-            .iter()
-            .map(|(k, what)| {
-                Line::from(vec![
-                    Span::styled(format!("{k:<16}"), Style::new().fg(t().accent).bold()),
-                    Span::styled(*what, Style::new().fg(t().fg)),
-                ])
-            })
-            .collect();
-        f.render_widget(Paragraph::new(rows).block(panel(title("keys"))), right);
+        f.render_widget(keys_panel(), right);
     }
+}
+
+// The width of the keys panel: a key column of 16 cells, the longest text, and 2 borders and
+// 2 cells of padding.
+pub(super) fn keys_width() -> u16 {
+    KEYS.iter()
+        .map(|(k, what)| k.width().max(16) + what.width() + 4)
+        .max()
+        .unwrap_or(0) as u16
+}
+
+pub(super) fn keys_panel() -> Paragraph<'static> {
+    let rows: Vec<Line> = KEYS
+        .iter()
+        .map(|(k, what)| {
+            Line::from(vec![
+                Span::styled(format!("{k:<16}"), Style::new().fg(t().accent).bold()),
+                Span::styled(*what, Style::new().fg(t().fg)),
+            ])
+        })
+        .collect();
+    Paragraph::new(rows).block(panel(title("keys")))
 }
