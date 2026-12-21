@@ -17,7 +17,7 @@ not a service.
 - `src/main.rs` has the event loop: terminal keys, relay events and a 1 s tick.
 - `src/relay.rs` connects over `tcp://`, `ws://` or `wss://`, does the handshake and the sync. It
   connects again 5 s after a disconnect.
-- `src/proto.rs` decodes the WeeChat binary messages. `src/model.rs` holds the buffers, lines
+- `src/proto.rs` decodes the WeeChat binary messages and their color codes (`parse_colors`). `src/model.rs` holds the buffers, lines
   and nicks.
 - `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
   colors.
@@ -41,6 +41,9 @@ not a service.
   attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
+- The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
+  to colors of the theme (`ink()` in ui.rs), so bots fit the theme; extended colors stay 256
+  colors. A link is drawn over its color.
 - Inline previews: the 30 newest links of the open buffer and the links on the screen are
   downloaded automatically. A card is a Slack unfurl: site and facts (author, length, views,
   date), title, up to 3 rows of text, then the og:image as a thumbnail. Video sites (YouTube,

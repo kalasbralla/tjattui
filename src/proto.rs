@@ -301,6 +301,137 @@ pub fn strip_colors(s: &str) -> String {
     out
 }
 
+// A color of WeeChat: one of its 16 colors (1 to 16), or an extended color of the terminal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ink {
+    Std(u8),
+    Ext(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Paint {
+    pub fg: Option<Ink>,
+    pub bg: Option<Ink>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub reverse: bool,
+}
+
+impl Paint {
+    fn attr(&mut self, c: char, on: bool) {
+        match c {
+            '\x01' | '*' => self.bold = on,
+            '\x02' | '!' => self.reverse = on,
+            '\x03' | '/' => self.italic = on,
+            '\x04' | '_' => self.underline = on,
+            _ => {}
+        }
+    }
+}
+
+// The text without color codes, as strip_colors, and the ranges of it that have a paint.
+// Grammar: https://weechat.org/files/doc/weechat/stable/weechat_dev.en.html#color_codes_in_strings
+pub fn parse_colors(s: &str) -> (String, Vec<(Range<usize>, Paint)>) {
+    let mut out = String::with_capacity(s.len());
+    let mut runs: Vec<(Range<usize>, Paint)> = Vec::new();
+    let mut paint = Paint::default();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x19' => match it.next() {
+                Some('F' | '*') => {
+                    paint.fg = read_color(&mut it, &mut paint);
+                    if matches!(it.peek(), Some(',' | '~')) {
+                        it.next();
+                        let mut skip = Paint::default();
+                        paint.bg = read_color(&mut it, &mut skip);
+                    }
+                }
+                Some('B') => {
+                    let mut skip = Paint::default();
+                    paint.bg = read_color(&mut it, &mut skip);
+                }
+                Some('b') => {
+                    it.next();
+                }
+                Some('@') => {
+                    skip_attrs(&mut it);
+                    skip_digits(&mut it, 5);
+                }
+                // The color of an option, such as the chat text: back to the default color.
+                Some(d) if d.is_ascii_digit() => {
+                    skip_digits(&mut it, 1);
+                    paint.fg = None;
+                }
+                Some('\x1c') => {
+                    paint.fg = None;
+                    paint.bg = None;
+                }
+                _ => {}
+            },
+            '\x1a' => {
+                if let Some(a) = it.next() {
+                    paint.attr(a, true);
+                }
+            }
+            '\x1b' => {
+                if let Some(a) = it.next() {
+                    paint.attr(a, false);
+                }
+            }
+            '\x1c' => paint = Paint::default(),
+            '\t' => out.push(' '),
+            c if c.is_control() => {}
+            c => {
+                let at = out.len();
+                out.push(c);
+                if paint != Paint::default() {
+                    match runs.last_mut() {
+                        Some((r, p)) if r.end == at && *p == paint => r.end = out.len(),
+                        _ => runs.push((at..out.len(), paint)),
+                    }
+                }
+            }
+        }
+    }
+    (out, runs)
+}
+
+// The attributes before a color go into paint. A color 0 is the default color.
+fn read_color(it: &mut Chars, paint: &mut Paint) -> Option<Ink> {
+    while let Some(&c) = it.peek() {
+        if !matches!(c, '%' | '.' | '*' | '!' | '/' | '_' | '|') {
+            break;
+        }
+        paint.attr(c, true);
+        it.next();
+    }
+    let ext = it.peek() == Some(&'@');
+    if ext {
+        it.next();
+        while matches!(it.peek(), Some('%' | '.' | '*' | '!' | '/' | '_' | '|')) {
+            let c = it.next().unwrap();
+            paint.attr(c, true);
+        }
+    }
+    let mut n = 0u32;
+    for _ in 0..if ext { 5 } else { 2 } {
+        match it.peek().and_then(|c| c.to_digit(10)) {
+            Some(d) => {
+                n = n * 10 + d;
+                it.next();
+            }
+            None => break,
+        }
+    }
+    match (ext, n) {
+        (true, n) if n < 256 => Some(Ink::Ext(n as u8)),
+        (false, 1..=16) => Some(Ink::Std(n as u8)),
+        _ => None,
+    }
+}
+
 type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 
 fn skip_attrs(it: &mut Chars) {
@@ -452,6 +583,27 @@ mod tests {
         b.extend(0i32.to_be_bytes());
         let m = decode(&frame(b)).unwrap();
         assert_eq!(m.hdata().unwrap().items.len(), 0);
+    }
+
+    #[test]
+    fn parses_colors() {
+        let (text, runs) =
+            parse_colors("a\x19F04red\x1c b\x1a\x01bold\x1b\x01 \x19*@*_00214,@00017x");
+        assert_eq!(text, "ared bbold x");
+        assert_eq!(
+            text,
+            strip_colors("a\x19F04red\x1c b\x1a\x01bold\x1b\x01 \x19*@*_00214,@00017x")
+        );
+        assert_eq!(&text[runs[0].0.clone()], "red");
+        assert_eq!(runs[0].1.fg, Some(Ink::Std(4)));
+        assert_eq!(&text[runs[1].0.clone()], "bold");
+        assert!(runs[1].1.bold && runs[1].1.fg.is_none());
+        let last = runs.last().unwrap();
+        assert_eq!(&text[last.0.clone()], "x");
+        assert_eq!(last.1.fg, Some(Ink::Ext(214)));
+        assert_eq!(last.1.bg, Some(Ink::Ext(17)));
+        assert!(last.1.bold && last.1.underline);
+        assert!(parse_colors("plain").1.is_empty());
     }
 
     #[test]

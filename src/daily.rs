@@ -182,6 +182,7 @@ mod tests {
             nick: Some(nick.into()),
             message: msg.into(),
             urls: crate::proto::find_urls(msg),
+            paint: Vec::new(),
             kind: Kind::Msg,
             highlight: false,
             own: false,

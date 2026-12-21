@@ -180,6 +180,7 @@ mod tests {
             nick: Some("ann".into()),
             message: msg.into(),
             urls: Vec::new(),
+            paint: Vec::new(),
             kind: Kind::Msg,
             highlight: false,
             own,

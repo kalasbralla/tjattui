@@ -717,6 +717,7 @@ pub mod tests {
             nick: None,
             message: message.to_string(),
             urls: crate::proto::find_urls(message),
+            paint: Vec::new(),
             kind: Kind::Msg,
             highlight: false,
             own: false,

@@ -2256,6 +2256,7 @@ fn without_images(l: &model::Line, previews: &Cache) -> Option<model::Line> {
     Some(model::Line {
         urls: crate::proto::find_urls(&message),
         message,
+        paint: Vec::new(),
         ..l.clone()
     })
 }
@@ -2534,7 +2535,10 @@ fn line_rows(l: &model::Line, width: usize, timestamps: bool) -> Vec<Row> {
             } else {
                 vec![Span::raw(" ".repeat(gutter))]
             };
-            let mut row = text_row(spans, styled_range(&l.message, r, &l.urls, text_style));
+            let mut row = text_row(
+                spans,
+                styled_range(&l.message, r, &l.urls, &l.paint, text_style),
+            );
             if i == 0 && matches!(l.kind, Kind::Msg | Kind::Action) {
                 let col = if timestamps { 6 } else { 0 } + pad;
                 row.nick = Some((col, cell.width(), nick_of(l)));
@@ -2594,7 +2598,10 @@ fn rail_rows(
                     Span::styled(RAIL, Style::new().fg(theme::mix(rail, t().bg, 0.45))),
                 ]
             };
-            let mut row = text_row(spans, styled_range(&l.message, r, &l.urls, text_style));
+            let mut row = text_row(
+                spans,
+                styled_range(&l.message, r, &l.urls, &l.paint, text_style),
+            );
             if first && talk {
                 row.nick = Some((pad, cell.width(), nick.clone()));
             }
@@ -2699,7 +2706,7 @@ fn slack_rows(
             } else {
                 vec![Span::raw(" ".repeat(AVATAR_W))]
             },
-            styled_range(&l.message, r, &l.urls, text_style),
+            styled_range(&l.message, r, &l.urls, &l.paint, text_style),
         );
         if !talk && timestamps && first {
             let used = row.line.width();
@@ -2723,41 +2730,93 @@ fn time_w(timestamps: bool) -> usize {
     if timestamps { 8 } else { 0 }
 }
 
+// The 16 colors of WeeChat go to the colors of the theme, so the colors of bots fit it. An
+// extended color stays a color of the terminal.
+fn ink(i: crate::proto::Ink) -> Color {
+    use crate::proto::Ink;
+    match i {
+        Ink::Ext(n) => Color::Indexed(n),
+        Ink::Std(1 | 2) => t().dim,
+        Ink::Std(3 | 4) => t().error,
+        Ink::Std(5 | 6) => t().success,
+        Ink::Std(7 | 8) => t().warning,
+        Ink::Std(9 | 10) => t().accent,
+        Ink::Std(11 | 12) => t().accent2,
+        Ink::Std(13 | 14) => theme::mix(t().accent, t().success, 0.5),
+        Ink::Std(15) => t().soft,
+        Ink::Std(_) => t().bright,
+    }
+}
+
+fn painted(base: Style, p: &crate::proto::Paint) -> Style {
+    let mut s = base;
+    if let Some(c) = p.fg {
+        s = s.fg(ink(c));
+    }
+    if let Some(c) = p.bg {
+        s = s.bg(ink(c));
+    }
+    for (on, m) in [
+        (p.bold, Modifier::BOLD),
+        (p.italic, Modifier::ITALIC),
+        (p.underline, Modifier::UNDERLINED),
+        (p.reverse, Modifier::REVERSED),
+    ] {
+        if on {
+            s = s.add_modifier(m);
+        }
+    }
+    s
+}
+
+// The spans of one row of a message: its colors, and the links over them. A link has a part
+// on each row that it is on.
 fn styled_range(
     s: &str,
     row: Range<usize>,
     urls: &[Range<usize>],
+    paint: &[(Range<usize>, crate::proto::Paint)],
     base: Style,
 ) -> (Vec<Span<'static>>, Vec<Link>) {
     let link = Style::new()
         .fg(t().accent)
         .add_modifier(Modifier::UNDERLINED);
-    let mut out = Vec::new();
-    let mut links = Vec::new();
-    let mut at = row.start;
-    let mut col = 0;
-    for u in urls {
-        let (a, b) = (u.start.max(row.start), u.end.min(row.end));
-        if a >= b {
-            continue;
+    let mut cuts = vec![row.start, row.end];
+    for r in urls.iter().chain(paint.iter().map(|(r, _)| r)) {
+        for c in [r.start, r.end] {
+            if c > row.start && c < row.end {
+                cuts.push(c);
+            }
         }
-        if at < a {
-            col += s[at..a].width();
-            out.push(Span::styled(s[at..a].to_string(), base));
-        }
-        let width = s[a..b].width();
-        links.push(Link {
-            col,
-            width,
-            url: s[u.clone()].to_string(),
-            start: a == u.start,
-        });
-        col += width;
-        out.push(Span::styled(s[a..b].to_string(), link));
-        at = b;
     }
-    if at < row.end {
-        out.push(Span::styled(s[at..row.end].to_string(), base));
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
+    let mut col = 0;
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let text = &s[a..b];
+        let width = text.width();
+        let mut style = paint
+            .iter()
+            .find(|(r, _)| r.start <= a && a < r.end)
+            .map_or(base, |(_, p)| painted(base, p));
+        if let Some(u) = urls.iter().find(|u| u.start <= a && a < u.end) {
+            style = style.patch(link);
+            let url = s[u.clone()].to_string();
+            match links.last_mut() {
+                Some(l) if l.url == url && l.col + l.width == col => l.width += width,
+                _ => links.push(Link {
+                    col,
+                    width,
+                    url,
+                    start: a == u.start,
+                }),
+            }
+        }
+        out.push(Span::styled(text.to_string(), style));
+        col += width;
     }
     (out, links)
 }
@@ -3742,6 +3801,29 @@ mod tests {
         let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
         assert!((4..=6).contains(&at), "line 5 is at row {at}");
         assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    #[test]
+    fn paints_colors_under_links() {
+        use crate::proto::{Ink, Paint};
+        let msg = "hi red http://h/x ok";
+        let red = Paint {
+            fg: Some(Ink::Std(4)),
+            ..Paint::default()
+        };
+        let paint = vec![(3..6, red), (7..12, red)];
+        let urls = crate::proto::find_urls(msg);
+        let (spans, links) = styled_range(msg, 0..msg.len(), &urls, &paint, Style::new());
+        let red_span = spans.iter().find(|s| s.content == "red").unwrap();
+        assert_eq!(red_span.style.fg, Some(t().error));
+        assert!(spans
+            .iter()
+            .filter(|s| s.content.starts_with("http") || s.content.starts_with("/x"))
+            .all(|s| s.style.fg == Some(t().accent)));
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].col, links[0].width), (7, 10));
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, msg);
     }
 
     #[test]

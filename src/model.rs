@@ -19,6 +19,8 @@ pub struct Line {
     pub nick: Option<String>,
     pub message: String,
     pub urls: Vec<Range<usize>>,
+    // The ranges of the message that have colors or attributes.
+    pub paint: Vec<(Range<usize>, proto::Paint)>,
     pub kind: Kind,
     pub highlight: bool,
     pub own: bool,
@@ -280,7 +282,7 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
     } else {
         Kind::Other
     };
-    let message = proto::strip_colors(item.str("message").unwrap_or(""));
+    let (message, paint) = proto::parse_colors(item.str("message").unwrap_or(""));
     let line = Line {
         time: item.int("date").unwrap_or(0),
         prefix: proto::strip_colors(item.str("prefix").unwrap_or("")),
@@ -290,6 +292,7 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
             .map(String::from),
         urls: proto::find_urls(&message),
         message,
+        paint,
         kind,
         highlight: item.int("highlight").unwrap_or(0) != 0,
         own: has("self_msg"),
@@ -319,6 +322,7 @@ mod tests {
             nick: nick.map(String::from),
             message: String::new(),
             urls: Vec::new(),
+            paint: Vec::new(),
             kind: Kind::Msg,
             highlight: false,
             own: false,
