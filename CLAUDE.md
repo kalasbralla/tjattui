@@ -217,7 +217,8 @@ not a service.
 ## Where it runs
 
 - Only on `elf`. The NixOS repo installs it in `modules/elf/tjattui.nix`, as a niri scratchpad
-  on Mod+I in a foot window with the app-id `tjattui`. foot shows images with sixel.
+  on Mod+I in a foot window with the app-id `tjattui`. foot gives it 14 x 10 pixels of padding
+  (`footclient -o pad=14x10`, NixOS repo commit 03adbc9), as the client can pad only in cells. foot shows images with sixel.
 - Develop locally. Do not update the NixOS input during development. Mod+I starts
   `target/release/tjattui` of this checkout when it is there (NixOS repo commit 19deda7), else
   the package of the flake input. So after `nix develop -c cargo build --release`, close the
