@@ -29,11 +29,44 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::app::App;
 
+const USAGE: &str = "Usage: tjattui [setup | --help | --version]";
+
+const HELP: &str = "\
+tjattui: a terminal client for the WeeChat relay protocol.
+
+Usage: tjattui [setup | --help | --version]
+
+  (no argument)  Start the client. Without a config, run the setup first.
+  setup          Ask for the relay address and password, test them and save them.
+  -h, --help     Show this help.
+  -V, --version  Show the version.
+
+The config is $XDG_CONFIG_HOME/tjattui/config.toml (default ~/.config/tjattui/config.toml).
+TJATTUI_URL and TJATTUI_PASSWORD override the address and the password.
+In the client, F1 shows the settings and the keys.
+";
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // reqwest is built with rustls-no-provider, so it needs a process default provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let asked = std::env::args().nth(1).as_deref() == Some("setup");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] | ["setup"] => {}
+        ["-h" | "--help"] => {
+            print!("{HELP}");
+            return Ok(());
+        }
+        ["-V" | "--version"] => {
+            println!("tjattui {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ => {
+            eprintln!("tjattui: unknown arguments: {}\n{USAGE}", args.join(" "));
+            std::process::exit(2);
+        }
+    }
+    let asked = args.first().map(String::as_str) == Some("setup");
     if asked || (config::needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin())) {
         setup::run(&config::path()).await?;
         if asked {
