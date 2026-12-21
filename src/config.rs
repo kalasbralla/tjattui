@@ -118,6 +118,8 @@ pub struct UiConfig {
     pub input_chip: bool,
     // The mentions panel lists only the mentions of the open buffer.
     pub mentions_here: bool,
+    // A desktop notification for a private message or a mention (OSC 777).
+    pub notify: bool,
     // The cells of the nick column in the classic and rail styles, 3 to 20: with the sidebar,
     // and without it.
     pub nick_width: u16,
@@ -156,6 +158,7 @@ impl Default for UiConfig {
             nerd_icons: true,
             input_chip: false,
             mentions_here: false,
+            notify: true,
             nick_width: 12,
             nick_width_full: 12,
             air: Air::Pause,
@@ -342,6 +345,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("nerd_icons", nerd_icons, ui.nerd_icons);
     put!("input_chip", input_chip, ui.input_chip);
     put!("mentions_here", mentions_here, ui.mentions_here);
+    put!("notify", notify, ui.notify);
     put!("nick_width", nick_width, ui.nick_width as i64);
     put!(
         "nick_width_full",

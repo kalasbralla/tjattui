@@ -95,6 +95,8 @@ impl Buffer {
 #[derive(Debug, Default)]
 pub struct State {
     pub buffers: Vec<Buffer>,
+    // The title and the text of each new private message or mention, for a notification.
+    pub alerts: Vec<(String, String)>,
 }
 
 pub enum Effect {
@@ -194,7 +196,17 @@ impl State {
                     if current != Some(b.full_name.as_str()) {
                         b.count(&line, level);
                     }
+                    let alert = (!line.own && (line.highlight || level >= 2)).then(|| {
+                        let nick = line.nick.clone().unwrap_or_default();
+                        let title = if b.kind == "private" {
+                            nick
+                        } else {
+                            format!("{nick} in {}", b.name())
+                        };
+                        (title, line.message.clone())
+                    });
                     b.push(line);
+                    self.alerts.extend(alert);
                 }
             }
             "nicklist" | "_nicklist" => {
@@ -428,6 +440,66 @@ mod tests {
         s.apply(&msg, Some("irc.x.#c"), &[], &marks);
         let counts: Vec<_> = s.buffers.iter().map(|b| (b.unread, b.highlights)).collect();
         assert_eq!(counts, [(1, 1), (0, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn alerts_on_private_messages_and_mentions() {
+        use proto::{Hdata, Item, Message, Obj};
+        let mut s = State::default();
+        for (ptr, name, kind) in [
+            ("0x1", "irc.x.kim", "private"),
+            ("0x2", "irc.x.#a", "channel"),
+        ] {
+            s.buffers.push(Buffer {
+                ptr: ptr.into(),
+                full_name: name.into(),
+                short_name: name.rsplit('.').next().unwrap().into(),
+                kind: kind.into(),
+                ..Default::default()
+            });
+        }
+        let item = |ptr: &str, nick: &str, level: i32, highlight: i8, own: bool| {
+            let mut tags = vec!["irc_privmsg".to_string(), format!("nick_{nick}")];
+            if own {
+                tags.push("self_msg".into());
+            }
+            Item {
+                pointers: vec![ptr.into()],
+                values: [
+                    ("buffer", Obj::Ptr(ptr.into())),
+                    ("message", Obj::Str(Some(format!("from {nick}")))),
+                    ("notify_level", Obj::Int(level)),
+                    ("highlight", Obj::Chr(highlight)),
+                    (
+                        "tags_array",
+                        Obj::Arr(tags.into_iter().map(|t| Obj::Str(Some(t))).collect()),
+                    ),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+            }
+        };
+        let msg = Message {
+            id: "_buffer_line_added".into(),
+            objects: vec![Obj::Hda(Hdata {
+                path: vec!["line_data".into()],
+                items: vec![
+                    item("0x1", "kim", 2, 0, false),
+                    item("0x1", "robin", 0, 0, true),
+                    item("0x2", "ann", 1, 0, false),
+                    item("0x2", "bo", 3, 1, false),
+                ],
+            })],
+        };
+        s.apply(&msg, Some("irc.x.kim"), &[], &HashMap::new());
+        assert_eq!(
+            s.alerts,
+            [
+                ("kim".to_string(), "from kim".to_string()),
+                ("bo in #a".to_string(), "from bo".to_string())
+            ]
+        );
     }
 
     #[test]

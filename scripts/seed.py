@@ -80,3 +80,15 @@ say(c, 69, "kai", "fern: regular, always")
 k = buffer("kim", "private", "kim")
 say(k, 20, "kim", "hey, are you at the meetup on friday?")
 say(k, 18, ME, "yes! see you there")
+
+
+# /demo_pm <nick> <text>: a private message from <nick>, as IRC gives it. Tests send it with the
+# FIFO of WeeChat. A new nick opens a new private buffer.
+def demo_pm(data, buf, args):
+    nick, _, text = args.partition(" ")
+    b = weechat.buffer_search("python", nick) or buffer(nick, "private", nick)
+    weechat.prnt_date_tags(b, 0, "irc_privmsg,notify_private,nick_%s,log1" % nick, "%s\t%s" % (nick, text))
+    return weechat.WEECHAT_RC_OK
+
+
+weechat.hook_command("demo_pm", "A private message from a nick", "<nick> <text>", "", "", "demo_pm", "")

@@ -180,6 +180,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     app.keep = 0;
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
+    app.chat_texts = chat.texts;
     // The edge after the nick column can be dragged, in the classic and rail styles.
     if app.ui.style != MsgStyle::Slack && inner.width > 0 {
         let x = inner.x + lead_w(&app.ui) as u16 - 1;
@@ -220,6 +221,8 @@ pub struct Chat {
     pub reacts: Vec<(usize, usize, usize, String)>,
     // The rows of the newest line, at the bottom.
     pub newest: usize,
+    // The text of the message on each screen row.
+    pub texts: Vec<Option<String>>,
 }
 
 // The part of a link on one row. start is true when the part has the start of the URL.
@@ -502,6 +505,15 @@ pub fn chat_rows(
         .iter()
         .any(|&(start, end, l)| l.highlight && start < scroll + height && end > scroll);
     let newest = spans.first().map_or(0, |&(s, e, _)| e - s);
+    // The text of the message on each screen row, for a copy with the right button.
+    let mut texts: Vec<Option<String>> = vec![None; rows.len()];
+    for &(s, e, l) in &spans {
+        texts[s..e].fill(Some(l.message.clone()));
+    }
+    let mut texts: Vec<Option<String>> = texts.into_iter().skip(scroll).take(height).collect();
+    texts.reverse();
+    let mut top = vec![None; height.saturating_sub(texts.len())];
+    top.append(&mut texts);
     let urls = spans
         .into_iter()
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
@@ -534,6 +546,7 @@ pub fn chat_rows(
         below,
         newest,
         reacts,
+        texts: top,
     }
 }
 

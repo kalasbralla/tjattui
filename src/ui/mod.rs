@@ -36,16 +36,17 @@ use popups::*;
 use sidebar::*;
 use widgets::*;
 
-pub const KEYS: [(&str, &str); 39] = [
+pub const KEYS: [(&str, &str); 40] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
     ("M-1 .. M-0", "buffer 1 to 10"),
-    ("M-a", "next buffer with activity"),
+    ("M-a", "next private message, mention or activity"),
     ("M-h", "hide the buffer"),
     ("click", "a buffer, link, image, video or nick"),
     ("drag", "select text in the chat, it is copied"),
+    ("right click", "copy the message under the mouse"),
     ("PgUp / PgDn", "scroll, also the wheel"),
     ("Up / Down", "your earlier messages"),
     ("Tab", "complete a nick"),

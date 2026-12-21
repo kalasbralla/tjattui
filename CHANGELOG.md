@@ -9,6 +9,13 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ### Added
 
+- Private messages: in minimal mode the header shows a chip with the sender. A click on it or
+  `Alt-A` opens the conversation. `Alt-A` now goes to private messages first.
+- A desktop notification for each private message and mention (OSC 777). `[ui] notify` turns
+  it off.
+- A right click on a message copies the whole message.
+- `/demo_pm <nick> <text>` in the demo chat sends a private message, for tests.
+
 - The channel list shows the unread messages and mentions since your last visit at start,
   not only the ones that come while tjattui runs.
 

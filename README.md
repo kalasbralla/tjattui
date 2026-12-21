@@ -289,7 +289,7 @@ The last read line of each buffer is kept in `$XDG_STATE_HOME/tjattui/marks.json
 | `Ctrl-F` | Search this buffer, `Tab` for all buffers |
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
 | `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
-| `Alt-A` | Next buffer with activity |
+| `Alt-A` | Next private message, then mention, then other activity |
 | `Alt-H` | Hide the current buffer |
 | `Alt-G` | Gallery of all images |
 | `Alt-U` | Show only the links of the nick typed before the cursor |
@@ -307,7 +307,19 @@ The last read line of each buffer is kept in `$XDG_STATE_HOME/tjattui/marks.json
 
 The mouse works for most things: click a nick for its profile, the topic for its history, a card
 for its details, an image for the lightbox. Drag the column edges to resize. Drag in the chat
-to select and copy text (OSC 52). `Shift` and drag gives the selection of the terminal.
+to select and copy text (OSC 52). A right click on a message copies the whole message.
+`Shift` and drag gives the selection of the terminal.
+
+### Private messages
+
+A private message opens its buffer under "direct messages" in the channel list. In minimal
+mode, which has no channel list, the header shows a chip with the sender (and `+n` for more
+senders). A click on the chip or `Alt-A` opens the conversation. To start one, type
+`/query <nick>`.
+
+tjattui also asks the terminal for a desktop notification for each private message and
+mention (OSC 777). foot shows it when its window has no focus. Set `notify = false` in `[ui]`
+(or on the `F1` page) to stop it.
 
 ## Privacy
 

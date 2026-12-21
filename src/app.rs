@@ -20,7 +20,7 @@ use crate::theme;
 use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 11] = [
+pub const TOGGLES: [(&str, &str); 12] = [
     ("minimal: no channel list, stat row or footer", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
@@ -32,6 +32,7 @@ pub const TOGGLES: [(&str, &str); 11] = [
     ("animations", ""),
     ("channel name on a chip in the input", ""),
     ("mentions panel: only the open channel", ""),
+    ("notify: private messages and mentions", ""),
 ];
 
 pub const MENU: [(&str, &str); 10] = [
@@ -279,6 +280,8 @@ pub struct App {
     // The mention bubbles glow until then.
     pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
+    // The text of the message on each row of the chat.
+    pub chat_texts: Vec<Option<String>>,
     // The sidebar was on screen in the last draw.
     pub side_shown: bool,
     // A mention was on screen in the last draw.
@@ -393,6 +396,7 @@ impl App {
             fx_started: false,
             pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
+            chat_texts: Vec::new(),
             side_shown: true,
             mention_shown: false,
             selection: None,
@@ -463,6 +467,11 @@ impl App {
                     }
                 }
                 self.scan_offers();
+                for (title, body) in std::mem::take(&mut self.state.alerts) {
+                    if self.ui.notify {
+                        notify(&title, &body);
+                    }
+                }
                 let after = self.buffer().map(|b| b.pushed);
                 if let (Some(a), Some(b)) = (before, after)
                     && self.scroll > 0
@@ -653,7 +662,8 @@ impl App {
     fn next_active(&mut self) {
         let pick = self
             .shown()
-            .filter(|b| b.highlights > 0)
+            .filter(|b| b.kind == "private" && b.highlights > 0)
+            .chain(self.shown().filter(|b| b.highlights > 0))
             .chain(self.shown().filter(|b| b.unread > 0))
             .next()
             .map(|b| b.full_name.clone());
@@ -739,6 +749,7 @@ impl App {
             u.effects,
             u.input_chip,
             u.mentions_here,
+            u.notify,
         ];
         v[i]
     }
@@ -757,6 +768,7 @@ impl App {
             &mut u.effects,
             &mut u.input_chip,
             &mut u.mentions_here,
+            &mut u.notify,
         ];
         if let Some(v) = v.into_iter().nth(i) {
             *v = !*v;
@@ -1769,6 +1781,13 @@ impl App {
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
+            MouseEventKind::Down(MouseButton::Right) if self.chat_rect.contains(pos) => {
+                let row = (m.row - self.chat_rect.y) as usize;
+                if let Some(Some(text)) = self.chat_texts.get(row).cloned() {
+                    copy_osc52(&text);
+                    self.toast("copied the message");
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
                 self.hint = None;
                 if self.search.is_some() {
@@ -2319,7 +2338,6 @@ pub fn selected_text(
     rows.join("\n")
 }
 
-// OSC 52 puts the text on the clipboard of the terminal: foot, kitty and tmux know it.
 // The mouse pointer of the terminal: a hand over a target, else the default (OSC 22, foot
 // and kitty, https://codeberg.org/dnkl/foot/src/branch/master/osc-22.md).
 pub fn set_pointer(hand: bool) {
@@ -2330,10 +2348,29 @@ pub fn set_pointer(hand: bool) {
     let _ = out.flush();
 }
 
+// OSC 52 puts the text on the clipboard of the terminal: foot, kitty and tmux know it.
 fn copy_osc52(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout();
     let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+// OSC 777 asks the terminal for a desktop notification. foot shows it only when its window
+// has no focus (foot.ini(5), desktop-notifications). The text comes from others: no control codes.
+fn notify(title: &str, body: &str) {
+    use std::io::Write;
+    // The title ends at the first ";", the text may have more (foot osc.c, OSC 777).
+    let clean = |s: &str, max: usize| -> String {
+        s.chars().filter(|c| !c.is_control()).take(max).collect()
+    };
+    let mut out = std::io::stdout();
+    let _ = write!(
+        out,
+        "\x1b]777;notify;{};{}\x1b\\",
+        clean(title, 60).replace(';', ","),
+        clean(body, 200)
+    );
     let _ = out.flush();
 }
 

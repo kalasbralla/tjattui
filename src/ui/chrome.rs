@@ -203,12 +203,43 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         Conn::Up(_) => (t().success, "connected".to_string()),
         Conn::Down(r) => (t().error, format!("down: {r}")),
     };
-    let right = Line::from(vec![
+    // Unread private messages: a chip with the newest sender, a click opens it.
+    let dms: Vec<&Buffer> = app
+        .shown()
+        .filter(|b| {
+            b.kind == "private" && b.highlights > 0 && app.current.as_ref() != Some(&b.full_name)
+        })
+        .collect();
+    let dm = dms
+        .iter()
+        .max_by_key(|b| b.lines.last().map_or(0, |l| l.time))
+        .map(|b| {
+            let more = if dms.len() > 1 {
+                format!(" +{}", dms.len() - 1)
+            } else {
+                String::new()
+            };
+            (
+                format!("{} {}{more}", crate::icons::mail(), b.name()),
+                b.name().to_string(),
+            )
+        });
+    let mut right = Vec::new();
+    if let Some((label, _)) = &dm {
+        right.push(chip(label.clone(), t().bg, t().warning));
+        right.push(Span::raw("  "));
+    }
+    let dm_w = Line::from(right.clone()).width() as u16;
+    right.extend([
         Span::styled("● ", Style::new().fg(dot)),
         Span::styled(format!("{label}  "), Style::new().fg(t().soft)),
-        chip(Local::now().format("%H:%M").to_string(), t().bg, t().accent),
-    ])
-    .right_aligned();
+    ]);
+    right.push(chip(
+        Local::now().format("%H:%M").to_string(),
+        t().bg,
+        t().accent,
+    ));
+    let right = Line::from(right).right_aligned();
     let right_w = right.width() as u16;
     // The tabs of the pages.
     // From 110 columns a tab has its icon and its name, from 70 only its icon. The topic gives
@@ -261,6 +292,12 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let end = l.x + Line::from(left.clone()).width() as u16;
     f.render_widget(Paragraph::new(Line::from(left)), l);
     f.render_widget(Paragraph::new(right), r);
+    if let Some((_, name)) = dm {
+        let x = r.right().saturating_sub(right_w.min(r.width));
+        let w = dm_w.saturating_sub(2).min(r.width);
+        app.hits
+            .push((Rect { x, width: w, ..r }, Target::Buffer(name)));
+    }
     if topic.is_some() && topic_x < l.right() {
         let hit = Rect {
             x: topic_x,

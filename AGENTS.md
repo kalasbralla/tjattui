@@ -104,6 +104,9 @@ kill %1                                 # stop the demo relay, or kill its proce
 - To test the setup, run `tjattui setup` and pipe the answers in: an address line, then a
   password line. The setup reads stdin.
 - The demo chat has links. The client downloads their previews from the internet.
+- To send a private message to the client, write to the FIFO of the demo WeeChat:
+  `echo 'core.weechat */demo_pm zed hi' > /tmp/tmp.*/weechat_fifo_*`. A new nick opens a new
+  private buffer.
 
 ## Make the pictures
 
@@ -295,6 +298,14 @@ must change one, change its line too.
   lines after the mark of each buffer (`State::apply`, `Buffer::count`). A buffer with no mark
   starts at 0. The client does not read the hotlist of WeeChat, which follows the reads in
   WeeChat itself.
+- Private messages are like Slack direct messages: in minimal mode, which has no channel list,
+  the header has a chip with the newest unread sender, and a click or M-a opens it (`next_active`
+  takes private buffers first). Each new private message or mention (`State::alerts`, only from
+  `_buffer_line_added`, so not from the sync) gives a desktop notification with OSC 777
+  (`notify` in app.rs, `[ui] notify`). Control codes are taken out of the text, which comes from
+  others. The terminal decides when to show it: foot shows it only without focus.
+- A right click on a message copies its whole text with OSC 52 (`Chat::texts`, one entry for
+  each screen row).
 - The chat has a little air: an empty row under each day rule, and between two speakers by
   `[ui] air`: `pause` (default, when 3 minutes passed), `speaker` (each change) or `off`. A row
   is the smallest step, so the air comes less often rather than thinner. Events do not get it.
