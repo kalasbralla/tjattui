@@ -52,6 +52,11 @@ pub enum Target {
     Topic,
     // The popup with the facts of a link and where it was posted.
     Info(String),
+    // A page: chat, gallery or daily.
+    View(&'static str),
+    Nick(String),
+    // A buffer by its short name.
+    Buffer(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1221,6 +1226,24 @@ impl App {
             Target::Menu => self.menu = true,
             Target::Topic => self.topic_view = true,
             Target::Info(u) => self.link_info = Some(u),
+            Target::View(v) => self.go_view(v),
+            Target::Nick(n) => {
+                self.daily = None;
+                self.gallery = false;
+                self.open_profile(n);
+            }
+            Target::Buffer(name) => {
+                let full = self
+                    .state
+                    .buffers
+                    .iter()
+                    .find(|b| b.name() == name)
+                    .map(|b| b.full_name.clone());
+                if let Some(full) = full {
+                    self.go_view("chat");
+                    self.select(full);
+                }
+            }
         }
     }
 
@@ -1380,6 +1403,27 @@ impl App {
         hits.sort_by_key(|h| std::cmp::Reverse(h.time));
         hits.truncate(40);
         hits
+    }
+
+    pub fn go_view(&mut self, v: &str) {
+        self.gallery = v == "gallery";
+        self.daily = (v == "daily").then_some(0);
+        if v != "profile" {
+            self.profile = None;
+        }
+    }
+
+    // The page that shows now.
+    pub fn view(&self) -> &'static str {
+        if self.daily.is_some() {
+            "daily"
+        } else if self.gallery {
+            "gallery"
+        } else if self.profile.is_some() {
+            "profile"
+        } else {
+            "chat"
+        }
     }
 
     // The topic goes to the input as a /topic command, to change and send.
@@ -1562,6 +1606,17 @@ impl App {
                 self.drag = Some(d);
                 return;
             }
+        }
+        // The tabs of the pages, and nicks and buffers on the stats pages, work on each page.
+        if m.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.menu
+            && self.link_info.is_none()
+            && !self.topic_view
+            && let Some(t) = find(&self.hits, pos)
+            && matches!(t, Target::View(_) | Target::Nick(_) | Target::Buffer(_))
+        {
+            self.open_target(t, false);
+            return;
         }
         if self.daily.is_some() {
             return;

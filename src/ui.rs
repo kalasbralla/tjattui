@@ -629,6 +629,16 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         let bw = (inner.width as usize).saturating_sub(22).max(4);
         for (arrow, list) in [("→", &fx.talks_to), ("←", &fx.named_by)] {
             for (n, c) in list.iter().take(3) {
+                if (rows.len() as u16) < inner.height {
+                    app.hits.push((
+                        Rect {
+                            y: inner.y + rows.len() as u16,
+                            height: 1,
+                            ..inner
+                        },
+                        Target::Nick(n.clone()),
+                    ));
+                }
                 let nc = nick_color(n);
                 let mut v = vec![
                     Span::styled(format!("{arrow} "), Style::new().fg(t().dim)),
@@ -683,6 +693,16 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
             .iter()
             .enumerate()
             .map(|(i, (name, n))| {
+                if (i as u16) < inner.height {
+                    app.hits.push((
+                        Rect {
+                            y: inner.y + i as u16,
+                            height: 1,
+                            ..inner
+                        },
+                        Target::Buffer(name.clone()),
+                    ));
+                }
                 let c = hues[(i * 2) % hues.len()];
                 let mut v = vec![Span::styled(
                     format!("{:<16} ", fit_left(name, 16)),
@@ -898,6 +918,14 @@ fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
     let bar_w = (inner.width as usize).saturating_sub(36).max(4);
     let mut rows = Vec::new();
     for (i, tk) in d.board.iter().enumerate().take(inner.height as usize) {
+        app.hits.push((
+            Rect {
+                y: inner.y + i as u16,
+                height: 1,
+                ..inner
+            },
+            Target::Nick(tk.nick.clone()),
+        ));
         let medal = match i {
             0 => Span::styled("◆ ", Style::new().fg(t().warning).bold()),
             1 => Span::styled("◆ ", Style::new().fg(t().soft).bold()),
@@ -941,7 +969,20 @@ fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
         format!("{:15}{}", "", axis(per)),
         Style::new().fg(t().dim),
     ))];
-    for tk in d.board.iter().take(inner.height.saturating_sub(1) as usize) {
+    for (i, tk) in d
+        .board
+        .iter()
+        .take(inner.height.saturating_sub(1) as usize)
+        .enumerate()
+    {
+        app.hits.push((
+            Rect {
+                y: inner.y + 1 + i as u16,
+                height: 1,
+                ..inner
+            },
+            Target::Nick(tk.nick.clone()),
+        ));
         let c = nick_color(&tk.nick);
         let mut spans = vec![Span::styled(
             format!("{:<14} ", fit_left(&tk.nick, 14)),
@@ -1470,6 +1511,7 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         && let Some(b) = app.buffer()
     {
         draw_stats(f, b, stats);
+        app.hits.push((stats, Target::View("daily")));
     }
     if footer.height > 0 {
         draw_footer(f, app, footer);
@@ -1670,6 +1712,12 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
                 if let Some(b) = app.buffer() {
                     draw_side_stats(f, b, *a);
                 }
+                let body = Rect {
+                    y: a.y + 1,
+                    height: a.height.saturating_sub(1),
+                    ..*a
+                };
+                app.hits.push((body, Target::View("daily")));
             }
         }
         if app.drag == Some(Drag::Move(p.clone())) {
@@ -1764,12 +1812,43 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     ])
     .right_aligned();
     let right_w = right.width() as u16;
-    let [l, r] = Layout::horizontal([
+    // The tabs of the pages.
+    let mut tabs: Vec<(String, &'static str)> = vec![
+        (format!("{} chat", crate::icons::channel()), "chat"),
+        (format!("{} gallery", crate::icons::image()), "gallery"),
+        (format!("{} daily", crate::icons::stats()), "daily"),
+    ];
+    if let Some(p) = &app.profile {
+        tabs.push((
+            format!("{} {}", crate::icons::nick(&t().name), p.nick),
+            "profile",
+        ));
+    }
+    let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
+    let tabs_w = if area.width > 110 { tabs_w } else { 0 };
+    let [l, tb, r] = Layout::horizontal([
         Constraint::Fill(1),
+        Constraint::Length(tabs_w),
         Constraint::Length(right_w.min(area.width / 2 + 20)),
     ])
     .spacing(2)
     .areas(area);
+    if tb.width > 0 {
+        let now = app.view();
+        let mut x = tb.x;
+        for (label, v) in tabs {
+            let w = label.width() as u16 + 2;
+            let style = if v == now {
+                Style::new().fg(t().bg).bg(t().accent).bold()
+            } else {
+                Style::new().fg(t().soft).bg(t().overlay)
+            };
+            let r = Rect { x, width: w, ..tb };
+            f.render_widget(Line::from(Span::styled(format!(" {label} "), style)), r);
+            app.hits.push((r, Target::View(v)));
+            x += w + 1;
+        }
+    }
     let end = l.x + Line::from(left.clone()).width() as u16;
     f.render_widget(Paragraph::new(Line::from(left)), l);
     f.render_widget(Paragraph::new(right), r);
