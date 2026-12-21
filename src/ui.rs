@@ -83,10 +83,22 @@ fn nick_color(nick: &str) -> Color {
     t().nick(nick)
 }
 
-// A panel is a title on a thin rule, with no box around it, so it costs one row.
+thread_local! {
+    // True while the sidebar draws its panels as sections of one box.
+    static SECTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// A panel has a rounded box. In the sidebar it is a section of one box: it has no bottom, and
+// draw_sidebar turns the top corners of the later sections into joints and draws the bottom.
 fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
-    Block::new()
-        .borders(Borders::TOP)
+    let block = if SECTION.with(|s| s.get()) {
+        Block::new()
+            .borders(Borders::TOP | Borders::LEFT | Borders::RIGHT)
+            .border_type(BorderType::Rounded)
+    } else {
+        Block::bordered().border_type(BorderType::Rounded)
+    };
+    block
         .border_style(Style::new().fg(t().line))
         .title(title)
         .padding(Padding::horizontal(1))
@@ -1365,7 +1377,13 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|p| Constraint::Fill(panel_size(&app.ui, p)))
         .collect();
-    let areas = Layout::vertical(constraints).split(area);
+    // The sections share one box: the last row is its bottom border.
+    let stack = Rect {
+        height: area.height.saturating_sub(1),
+        ..area
+    };
+    let areas = Layout::vertical(constraints).split(stack);
+    SECTION.with(|s| s.set(true));
     for (p, a) in panels.iter().zip(areas.iter()) {
         match p.as_str() {
             "images" => draw_gallery(f, app, *a),
@@ -1391,6 +1409,21 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         }
         closer(f, app, *a, p);
         app.panel_rects.push((*a, p.clone()));
+    }
+    SECTION.with(|s| s.set(false));
+    // A joint where a section starts under another, and the bottom of the box.
+    let line = Style::new().fg(t().line);
+    let buf = f.buffer_mut();
+    let right = area.right().saturating_sub(1);
+    for a in areas.iter().skip(1) {
+        buf.set_string(area.x, a.y, "├", line);
+        buf.set_string(right, a.y, "┤", line);
+    }
+    let bottom = area.bottom().saturating_sub(1);
+    buf.set_string(area.x, bottom, "╰", line);
+    buf.set_string(right, bottom, "╯", line);
+    for x in area.x + 1..right {
+        buf.set_string(x, bottom, "─", line);
     }
     // The title row of a panel: a drag on the name moves the panel, a drag on the rest of the
     // row moves the edge above it. The first panel has no edge above it.

@@ -69,9 +69,10 @@ not a service.
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
 - Minimal mode has a row of air under the header, with a `▔` hairline in the color of the header,
   and an empty row above the input.
-- A panel is a title on a thin top rule, with no box (`panel()`), so it costs one row. In the
-  sidebar a drag on the name of a panel moves it, a drag on the rest of its title row moves the
-  edge above it. The overlays keep their rounded boxes.
+- A panel has a rounded box (`panel()`). The sidebar is one box with sections, as batikdruid
+  drew it: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
+  only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
+  the rest of its title row moves the edge above it.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
