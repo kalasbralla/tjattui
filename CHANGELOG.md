@@ -20,6 +20,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   without a terminal. An unknown argument gives the usage line and exit code 2.
 - After a failed try, `tjattui setup` offers the address of that try, so you do not type it
   again.
+- The keys panel of `F1` is as wide as its longest row, so no description is cut.
+- The `F1` label of minimal mode says what it hides: the channel list, the stat row and the
+  footer.
+- The install commands use `--locked`. Without it, cargo took a newer rustls that gives a
+  deprecation warning.
 
 ### Removed
 
