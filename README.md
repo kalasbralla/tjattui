@@ -16,7 +16,6 @@
   <img src="https://img.shields.io/badge/built_with-Rust-e6832b?logo=rust&logoColor=white" alt="Built with Rust">
   <a href="#with-nix"><img src="https://img.shields.io/badge/nix-flake-5277c3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <img src="https://img.shields.io/badge/platform-linux-3ef0ff?logo=linux&logoColor=white" alt="Platform: Linux">
-  <a href="#built-with-ai"><img src="https://img.shields.io/badge/code-100%25_written_by_AI-8a5cf6" alt="Code: 100% written by AI"></a>
 </p>
 
 <p align="center">
@@ -41,23 +40,6 @@ tjattui connects to the
 WeeChat. It shows your IRC in a Slack-like layout: a channel list, the chat with link cards and
 images, and a sidebar with images, links, mentions, nicks and stats. WeeChat stays your IRC
 client. Thus you stay connected when you close tjattui.
-
-## Built with AI
-
-**AI coding agents wrote 100% of this project.** This includes the code, the tests, the
-scripts, the pictures and this documentation.
-
-A human directs the work, tests each build in daily use and reviews each change. The human
-does not write the code.
-
-This has two results for you:
-
-- The repo is made for agents. [AGENTS.md](AGENTS.md) has the commands, the shape of the code
-  and the record of each design decision. Your agent can read it and start. See
-  [For AI agents](#for-ai-agents).
-- Read the code before you trust it. The [pipeline](#how-it-is-built-and-tested) checks the
-  format, the lints and the unit tests on each change, and [SECURITY.md](SECURITY.md) tells
-  you what the client does with links and passwords.
 
 ## Quick start
 

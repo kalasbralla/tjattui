@@ -6,9 +6,8 @@ of the project. Read it before you change a file.
 tjattui is a ratatui terminal client for the WeeChat relay protocol, written in Rust. It is
 one binary for one user. It is not a service. It runs on Linux.
 
-AI coding agents wrote all code of this repo. A human directs the work and reviews each
-change. Thus this file is the place where the knowledge of the project stays. Keep it
-correct: when you change a decision, change its line here in the same commit.
+This file is the place where the knowledge of the project stays. Keep it correct: when you
+change a decision, change its line here in the same commit.
 
 ## Start here
 

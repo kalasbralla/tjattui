@@ -2,10 +2,7 @@
 
 Thank you for your interest. Bug reports, ideas and pull requests are welcome.
 
-## This project is AI-coded
-
-AI coding agents wrote all code of this repo. A human directs the work and reviews each
-change.
+## Humans and agents
 
 - Contributions by humans are welcome.
 - Contributions by agents are welcome too. The rules are the same.

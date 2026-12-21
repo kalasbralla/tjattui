@@ -17,8 +17,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [0.1.0] - 2026-12-21
 
-The first public release. tjattui is a terminal client for the WeeChat relay protocol. AI
-coding agents wrote all of its code. A human directed and reviewed the work.
+The first public release. tjattui is a terminal client for the WeeChat relay protocol.
 
 ### Added
 

@@ -62,8 +62,3 @@ much memory is a bug. Report it.
 ### Text that you copy
 
 A drag in the chat copies text to the clipboard of the terminal with OSC 52.
-
-## This project is AI-coded
-
-AI coding agents wrote all code of this repo. A human reviews each change. Read the code
-before you use it where security is important.

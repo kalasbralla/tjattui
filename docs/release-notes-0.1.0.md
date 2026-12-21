@@ -59,13 +59,6 @@ and use its `wss://` address.
 If the connection fails, see
 [Troubleshooting](https://github.com/kalasbralla/tjattui#troubleshooting).
 
-## Built with AI
-
-AI coding agents wrote 100% of this project. A human directs the work, tests it and reviews
-each change. The repo is made for agents:
-[AGENTS.md](https://github.com/kalasbralla/tjattui/blob/v0.1.0/AGENTS.md) has the commands and
-the design record, and `scripts/demo.sh` gives a relay with a made-up chat for tests.
-
 ## More
 
 - The full list of changes: [CHANGELOG.md](https://github.com/kalasbralla/tjattui/blob/v0.1.0/CHANGELOG.md)

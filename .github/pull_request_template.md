@@ -18,5 +18,5 @@
 - [ ] If a decision, a key, a config key or an error text changed: `AGENTS.md` and `README.md` are correct
 - [ ] No password, real host name or real nick is in the change
 
-<!-- This project is AI-coded. A pull request by an agent is welcome. The person who opens it
+<!-- A pull request by an agent is welcome. The person who opens it
 is responsible for it. -->
