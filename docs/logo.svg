@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="tjattui logo">
+  <defs>
+    <linearGradient id="g" x1="18" y1="22" x2="110" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff4fa3"/>
+      <stop offset="1" stop-color="#3ef0ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#160a24"/>
+  <path fill="url(#g)" d="M38 22h52a20 20 0 0 1 20 20v28a20 20 0 0 1-20 20H58l-20 18V90a20 20 0 0 1-20-20V42a20 20 0 0 1 20-20z"/>
+  <path fill="#160a24" d="M64 76 46.5 58.5a12.4 12.4 0 0 1 17.5-17.5 12.4 12.4 0 0 1 17.5 17.5z"/>
+</svg>

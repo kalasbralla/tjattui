@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- The GitHub social preview, 1280 x 640. scripts/screens.sh renders it to docs/social.png. -->
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background: radial-gradient(circle at 20% 30%, #2a1640 0%, #160a24 60%);
+    font-family: "JetBrainsMono Nerd Font", monospace;
+    color: #ffe3f6;
+    display: flex; align-items: center;
+  }
+  .text { width: 470px; padding-left: 70px; }
+  .text img { width: 120px; }
+  h1 { font-size: 72px; margin: 24px 0 12px; color: #ff4fa3; }
+  p { font-size: 26px; line-height: 1.4; margin: 0; color: #ffe3f6; }
+  p.small { margin-top: 22px; font-size: 20px; color: #3ef0ff; }
+  .shot {
+    width: 760px; height: 456px; margin-left: 10px;
+    border-radius: 18px; overflow: hidden;
+    box-shadow: 0 20px 60px rgba(255, 79, 163, 0.35), 0 0 0 2px #3ef0ff55;
+  }
+  .shot img { width: 760px; display: block; }
+</style>
+<div class="text">
+  <img src="../docs/logo.svg" alt="">
+  <h1>tjattui</h1>
+  <p>Your IRC in the terminal, with link cards, images and themes.</p>
+  <p class="small">A WeeChat relay client in Rust</p>
+</div>
+<div class="shot"><img src="../docs/screens/chat.png" alt=""></div>
