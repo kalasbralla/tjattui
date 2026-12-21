@@ -166,7 +166,8 @@ not a service.
   less the prefix, with 80 bytes kept for the host, cut at a space), the next part starts on a
   new row with `✂` in another tone, and a chip says how many messages go out. The field has
   round ends.
-- C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
+- C-k, or a click on the buffer name in the chat title or on the input prompt
+  (`Target::Switcher`), opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last

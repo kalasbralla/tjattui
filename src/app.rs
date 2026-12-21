@@ -51,6 +51,8 @@ pub enum Target {
     Url(String),
     Menu,
     Topic,
+    // The fuzzy switcher of buffers (C-k).
+    Switcher,
     // The popup with the facts of a link and where it was posted.
     Info(String),
     // A page: chat, gallery or daily.
@@ -1300,6 +1302,7 @@ impl App {
             Target::Url(u) => self.open_url(&u, browser),
             Target::Menu => self.menu = true,
             Target::Topic => self.topic_view = true,
+            Target::Switcher => self.switcher = Some(Switcher::default()),
             Target::Info(u) => self.link_info = Some(u),
             Target::View(v) => self.go_view(v),
             Target::Insert(text) => {

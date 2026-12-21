@@ -2963,7 +2963,18 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         },
     );
     let len = b.lines.len().max(1);
+    // A click on the name of the buffer in the title opens the switcher.
+    let title_w = (b.name().width() + 3) as u16;
     app.mention_shown = chat.mention;
+    app.hits.push((
+        Rect {
+            x: area.x + 1,
+            width: title_w.min(area.width.saturating_sub(2)),
+            height: 1,
+            ..area
+        },
+        Target::Switcher,
+    ));
     app.jump = None;
     if std::mem::take(&mut app.fx_new_line) && chat.scroll == 0 && app.ui.effects {
         let n = (chat.newest as u16).min(inner.height);
@@ -4911,7 +4922,7 @@ pub fn input_height(app: &App, width: u16) -> u16 {
     (input_rows(app, w).0.len() as u16).clamp(1, 6)
 }
 
-fn draw_input(f: &mut Frame, app: &App, area: Rect) {
+fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     let (prompt, sep) = prompt(app);
     let name = app.buffer().map_or("tjattui", |b| b.name());
     let prompt_w = prompt.width() + sep.width();
@@ -4973,6 +4984,16 @@ fn draw_input(f: &mut Frame, app: &App, area: Rect) {
             .block(Block::new().padding(Padding::horizontal(2))),
         area,
     );
+    // A click on the prompt opens the switcher.
+    app.hits.push((
+        Rect {
+            x: area.x,
+            width: (prompt_w as u16 + 2).min(area.width),
+            height: 1,
+            ..area
+        },
+        Target::Switcher,
+    ));
     // Round ends on each row of the field.
     let (l, r) = caps();
     let buf = f.buffer_mut();
