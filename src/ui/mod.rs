@@ -584,6 +584,28 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_time_of_a_long_server_line_apart() {
+        use crate::preview::tests;
+        let msg = "word ".repeat(20);
+        let mut b = tests::buffer(&[msg.trim_end()]);
+        b.lines[0].kind = Kind::Other;
+        let ui = UiConfig {
+            timestamps: true,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 40, 10, 0, &ui, &Cache::default(), ChatOpts::default());
+        let rows: Vec<String> = chat
+            .rows
+            .iter()
+            .map(text)
+            .filter(|r| !r.trim().is_empty())
+            .collect();
+        let clock = clock(b.lines[0].time);
+        assert!(rows.iter().all(|r| r.width() <= 40), "{rows:?}");
+        assert!(rows[0].ends_with(&format!(" {clock}")), "{rows:?}");
+    }
+
+    #[test]
     fn keeps_the_view_when_lines_come() {
         use crate::preview::tests;
         let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();

@@ -1178,10 +1178,16 @@ pub(super) fn slack_rows(
         ),
         _ => (vec![Span::raw(" ".repeat(AVATAR_W))], text_style),
     };
+    // A line that is not talk has its time on its first row: 5 cells and a space.
+    let wrap_w = if !talk && timestamps {
+        text_w.saturating_sub(6).max(10)
+    } else {
+        text_w
+    };
     let text_rows = if talk && l.message.is_empty() {
         Vec::new()
     } else {
-        wrap(&l.message, text_w)
+        wrap(&l.message, wrap_w)
     };
     for (i, r) in text_rows.into_iter().enumerate() {
         let first = i == 0;
