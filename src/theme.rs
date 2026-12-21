@@ -32,6 +32,44 @@ pub struct Theme {
     pub mention: Color,
     pub card: Color,
     pub light: bool,
+    // How a nick looks in the chat.
+    pub nick_look: NickLook,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NickLook {
+    // Bold in its color.
+    Bold,
+    // On a soft pill of its color.
+    Pill,
+    // Bold and underlined.
+    Underline,
+    // Between ‹ and ›.
+    Brackets,
+}
+
+impl NickLook {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "bold" => Self::Bold,
+            "pill" => Self::Pill,
+            "underline" => Self::Underline,
+            "brackets" => Self::Brackets,
+            _ => return None,
+        })
+    }
+
+    // The look of each built-in theme.
+    fn of(theme: &str) -> Self {
+        match theme {
+            "tjattis" | "bubblegum" | "sakura" | "rose-pine" | "tokyo-night" | "synapse" => {
+                Self::Pill
+            }
+            "neonwire" | "dracula" | "datahaven" => Self::Underline,
+            "ghostmesh" | "koinull" | "gruvbox" => Self::Brackets,
+            _ => Self::Bold,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -50,6 +88,8 @@ pub struct ThemeConfig {
     accent: Option<String>,
     accent2: Option<String>,
     nicks: Option<Vec<String>>,
+    // bold, pill, underline or brackets.
+    nick_look: Option<String>,
 }
 
 const fn rgb(v: u32) -> Color {
@@ -294,6 +334,7 @@ impl Spec {
             mention: c[0],
             card: c[0],
             light: false,
+            nick_look: NickLook::of(self.name),
         }
         .finish()
     }
@@ -402,6 +443,7 @@ impl Theme {
     pub fn from_config(c: ThemeConfig) -> Result<Self> {
         let mut t = SPECS.last().unwrap().theme();
         t.name = "nixos".to_string();
+        t.nick_look = NickLook::Pill;
         t.glyph = "✦";
         for (slot, value) in [
             (&mut t.bg, &c.bg),
@@ -421,6 +463,11 @@ impl Theme {
                 *slot = hex(v)?;
             }
         }
+        if let Some(v) = &c.nick_look {
+            t.nick_look = NickLook::parse(v).with_context(|| {
+                format!("nick_look {v:?} is not bold, pill, underline or brackets")
+            })?;
+        }
         t.nicks = match &c.nicks {
             Some(n) => n.iter().map(|s| hex(s)).collect::<Result<_>>()?,
             None => Vec::new(),
@@ -430,7 +477,71 @@ impl Theme {
 
     // A nick color moves toward the text color until it reads on bg with a ratio of 4.5.
     pub fn nick(&self, nick: &str) -> Color {
-        let c = self.nick_hue(nick);
+        self.readable(self.nick_hue(nick))
+    }
+
+    // A color for each nick of a buffer, each one of its own: a free entry of the palette, else a
+    // new hue at the golden angle. Colors near the accents and warning are left out, as the
+    // header, the footer and the mentions use them.
+    pub fn assign(&self, names: &[String]) -> std::collections::HashMap<String, Color> {
+        let hash = |s: &str| {
+            s.bytes()
+                .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
+        };
+        let near = |a: Color, b: Color| {
+            let (ha, sa, la) = hsl(a);
+            let (hb, _, lb) = hsl(b);
+            let d = (ha - hb).abs();
+            sa > 0.15 && d.min(360.0 - d) < 16.0 && (la - lb).abs() < 0.25
+        };
+        let avoid = [self.accent, self.accent2, self.warning];
+        let mut pool: Vec<Color> = self
+            .nicks
+            .iter()
+            .copied()
+            .filter(|c| !avoid.iter().any(|a| near(*c, *a)))
+            .collect();
+        if pool.len() < 3 {
+            pool = self.nicks.clone();
+        }
+        let mut names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        names.sort_by_key(|n| (hash(n), n.clone()));
+        names.dedup();
+        let mut used: Vec<Color> = Vec::new();
+        let mut out = std::collections::HashMap::new();
+        let (_, s, l) = hsl(self.accent);
+        let l = if self.light {
+            l.clamp(0.35, 0.45)
+        } else {
+            l.clamp(0.62, 0.75)
+        };
+        for n in names {
+            let h = hash(&n);
+            let free = (0..pool.len())
+                .map(|k| self.readable(pool[(h as usize + k) % pool.len()]))
+                .find(|c| !used.contains(c));
+            let hue = |k: usize| {
+                self.readable(from_hsl(
+                    (h as f32 + k as f32 * 137.5) % 360.0,
+                    s.max(0.55),
+                    l,
+                ))
+            };
+            let c = free
+                .or_else(|| {
+                    (0..24)
+                        .map(hue)
+                        .find(|c| !used.iter().chain(&avoid).any(|u| near(*c, *u)))
+                })
+                .or_else(|| (0..720).map(hue).find(|c| !used.contains(c)))
+                .unwrap_or(self.fg);
+            used.push(c);
+            out.insert(n, c);
+        }
+        out
+    }
+
+    fn readable(&self, c: Color) -> Color {
         (0..=10)
             .map(|i| mix(self.bright, c, i as f32 / 10.0))
             .find(|&m| contrast(m, self.bg) >= 4.5)
@@ -516,6 +627,20 @@ mod tests {
         assert_ne!(t.nick("ann"), t.nick("bob"));
         assert!(toml::from_str::<ThemeConfig>("bogus = \"000000\"").is_err());
         assert!(hex("12345").is_err());
+    }
+
+    #[test]
+    fn gives_each_nick_its_own_color() {
+        let names: Vec<String> = (0..30).map(|i| format!("nick{i}")).collect();
+        for t in SPECS.iter().map(Spec::theme) {
+            let m = t.assign(&names);
+            let mut colors: Vec<Color> = m.values().copied().collect();
+            colors.sort_by_key(|c| format!("{c:?}"));
+            colors.dedup();
+            assert_eq!(colors.len(), 30, "{}", t.name);
+        }
+        let c: ThemeConfig = toml::from_str("nick_look = \"pill\"").unwrap();
+        assert_eq!(Theme::from_config(c).unwrap().nick_look, NickLook::Pill);
     }
 
     #[test]

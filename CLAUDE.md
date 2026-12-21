@@ -129,6 +129,13 @@ not a service.
   text stays in the column of the other messages. The nick of a mention is a pill that pulses
   for 6 s (`App::pulse`, `pulse_until`) after a new mention or a change of buffer; the loop
   draws at 30 fps only then. Your header rows have no band.
+- Each nick of the open buffer has a color of its own (`Theme::assign`, set each frame in the
+  `NICKS` thread local that `nick_color` reads): a free entry of the palette, else a hue at the
+  golden angle. Colors near `accent`, `accent2` and `warning` are left out, as the header, the
+  footer and mentions use them; the topic rainbow uses only the accents.
+- The look of a nick is part of the theme (`NickLook`: bold, pill, underline, brackets;
+  `[theme] nick_look` for the theme of the config, which is pill by default). The slack header
+  row uses it.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

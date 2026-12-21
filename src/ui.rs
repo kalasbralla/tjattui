@@ -65,7 +65,7 @@ pub const KEYS: [(&str, &str); 39] = [
 ];
 use crate::app::XAct;
 use crate::daily;
-use crate::theme::{self, Theme};
+use crate::theme::{self, NickLook, Theme};
 use crate::transfer;
 use crate::video;
 
@@ -83,11 +83,45 @@ fn t() -> &'static Theme {
     theme::get()
 }
 
+// The color of the nick in this frame: its own color in the open buffer, else from the theme.
 fn nick_color(nick: &str) -> Color {
-    t().nick(nick)
+    NICKS
+        .with_borrow(|m| m.get(&nick.to_lowercase()).copied())
+        .unwrap_or_else(|| t().nick(nick))
+}
+
+// A nick in the look of the theme. Returns the spans and their width.
+fn nick_spans(nick: &str, color: Color) -> Vec<Span<'static>> {
+    match t().nick_look {
+        NickLook::Bold => vec![Span::styled(
+            nick.to_string(),
+            Style::new().fg(color).bold(),
+        )],
+        NickLook::Underline => vec![Span::styled(
+            nick.to_string(),
+            Style::new().fg(color).bold().underlined(),
+        )],
+        NickLook::Brackets => vec![
+            Span::styled("‹", Style::new().fg(t().dim)),
+            Span::styled(nick.to_string(), Style::new().fg(color).bold()),
+            Span::styled("›", Style::new().fg(t().dim)),
+        ],
+        NickLook::Pill => {
+            let (a, b) = caps();
+            vec![Span::styled(
+                format!("{a}{nick}{b}"),
+                Style::new()
+                    .fg(color)
+                    .bg(theme::mix(color, t().bg, 0.16))
+                    .bold(),
+            )]
+        }
+    }
 }
 
 thread_local! {
+    // The colors of the nicks of the open buffer, each one of its own (Theme::assign).
+    static NICKS: std::cell::RefCell<HashMap<String, Color>> = std::cell::RefCell::new(HashMap::new());
     // The images of this frame. A popup removes the ones under it, as a sixel would cover it.
     static DRAWN: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
     // The area of the popup of this frame, for its sweep in.
@@ -194,13 +228,10 @@ fn gradient(s: &str, a: Color, b: Color) -> Vec<Span<'static>> {
         .collect()
 }
 
-// The colors of a rainbow in the theme: its nick palette, else its accents.
+// The colors of a rainbow of the theme, from its accents only, so the header never looks like a
+// nick.
 fn rainbow_stops() -> Vec<Color> {
-    if t().nicks.len() >= 3 {
-        t().nicks.clone()
-    } else {
-        vec![t().accent, t().accent2, t().success, t().warning, t().error]
-    }
+    vec![t().accent, t().accent2, t().success, t().accent]
 }
 
 // Each character a step of the rainbow, one pass over the text.
@@ -221,6 +252,19 @@ fn rainbow(s: &str) -> Vec<Span<'static>> {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     crate::icons::set_nerd(app.ui.nerd_icons);
+    let names: Vec<String> = app.buffer().map_or_else(Vec::new, |b| {
+        let mut v: Vec<String> = b.nicks.iter().map(|n| n.name.clone()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for l in &b.lines {
+            if let Some(n) = l.nick.as_deref()
+                && seen.insert(n)
+            {
+                v.push(n.to_string());
+            }
+        }
+        v
+    });
+    NICKS.set(t().assign(&names));
     DRAWN.with_borrow_mut(Vec::clear);
     app.hits.clear();
     app.spots.clear();
@@ -3827,14 +3871,14 @@ fn slack_rows(
                 ),
             ]
         } else {
-            vec![
-                Span::styled(
-                    format!(" {}  ", crate::icons::nick(&t().name)),
-                    Style::new().fg(avatar),
-                ),
-                Span::styled(nick.clone(), Style::new().fg(color).bold()),
-            ]
+            let mut v = vec![Span::styled(
+                format!(" {}  ", crate::icons::nick(&t().name)),
+                Style::new().fg(avatar),
+            )];
+            v.extend(nick_spans(&nick, color));
+            v
         };
+        let nick_w: usize = spans.iter().skip(1).map(|s| s.width()).sum();
         if timestamps {
             spans.push(Span::styled(
                 format!("  {}", clock(l.time)),
@@ -3842,7 +3886,7 @@ fn slack_rows(
             ));
         }
         let mut row = Row::new(Line::from(spans));
-        row.nick = Some((0, 4 + nick.width(), nick.clone()));
+        row.nick = Some((0, 4 + nick_w, nick.clone()));
         out.push(row);
     }
     // Mentions and your own messages are speech bubbles. A mention glows while pulse moves.
@@ -5029,16 +5073,16 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " \u{f004}  ann");
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}ann\u{e0b4}");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    see http://h/a");
         assert_eq!(rows[3].trim_end(), "    ▎ \u{f0ac} h");
-        assert_eq!(rows[6], " \u{f004}  bob");
+        assert_eq!(rows[6], " \u{f004}  \u{e0b6}bob\u{e0b4}");
         assert_eq!(rows[7], "    yo");
         assert_eq!(rows[8], "  → --> ann joined");
         assert_eq!(
             chat.nicks,
-            vec![(0, 0, 7, "ann".to_string()), (6, 0, 7, "bob".to_string())]
+            vec![(0, 0, 9, "ann".to_string()), (6, 0, 9, "bob".to_string())]
         );
         assert_eq!(chat.links[0].1.col, 8);
     }
@@ -5091,7 +5135,7 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " \u{f004}  ann");
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}ann\u{e0b4}");
         assert_eq!(rows[1], "    look wow");
         assert!(!rows.iter().any(|r| r.contains("http://")));
         // The second line is only the image: no text row, just its slot.
@@ -5130,11 +5174,11 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " \u{f004}  dan");
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}dan\u{e0b4}");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    ⇄ 2 joined, 1 left: ann, bob, carl");
         assert!(rows[3].contains("new messages"));
-        assert_eq!(rows[4], " \u{f004}  dan");
+        assert_eq!(rows[4], " \u{f004}  \u{e0b6}dan\u{e0b4}");
         assert_eq!(rows[5], "    yo");
     }
 
