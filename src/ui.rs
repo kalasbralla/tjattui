@@ -2512,7 +2512,7 @@ fn styles(l: &model::Line, color: Color) -> (Style, Style) {
         Kind::Msg => (Style::new().fg(color).bold(), Style::new().fg(t().fg)),
         Kind::Action => (
             Style::new().fg(color).bold(),
-            Style::new().fg(color).italic(),
+            Style::new().fg(theme::mix(color, t().fg, 0.45)).italic(),
         ),
         Kind::Event => (
             Style::new().fg(event_icon(l).1).bold(),
@@ -2549,6 +2549,8 @@ fn tint(l: &model::Line) -> Option<Color> {
         Some(t().mention)
     } else if l.own && matches!(l.kind, Kind::Msg | Kind::Action) {
         Some(t().own)
+    } else if l.kind == Kind::Action {
+        Some(theme::mix(nick_color(&nick_of(l)), t().bg, 0.08))
     } else {
         None
     }
@@ -2742,6 +2744,13 @@ fn slack_rows(
             ],
             text_style,
         ),
+        Kind::Action => (
+            vec![
+                Span::raw("  "),
+                Span::styled("* ", Style::new().fg(color).bold()),
+            ],
+            text_style,
+        ),
         _ => (vec![Span::raw(" ".repeat(AVATAR_W))], text_style),
     };
     let text_rows = if talk && l.message.is_empty() {
@@ -2752,7 +2761,7 @@ fn slack_rows(
     for (i, r) in text_rows.into_iter().enumerate() {
         let first = i == 0;
         let mut row = text_row(
-            if first || talk {
+            if first || (talk && l.kind != Kind::Action) {
                 lead.clone()
             } else {
                 vec![Span::raw(" ".repeat(AVATAR_W))]

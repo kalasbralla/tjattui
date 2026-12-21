@@ -316,6 +316,24 @@ fn luma(c: Color) -> f32 {
     }
 }
 
+// WCAG 2 contrast ratio, https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio
+fn contrast(a: Color, b: Color) -> f32 {
+    let lum = |c: Color| {
+        let Color::Rgb(r, g, b) = c else { return 0.0 };
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 fn hsl(c: Color) -> (f32, f32, f32) {
     let Color::Rgb(r, g, b) = c else {
         return (0.0, 0.0, 0.5);
@@ -410,7 +428,16 @@ impl Theme {
         Ok(t.finish())
     }
 
+    // A nick color moves toward the text color until it reads on bg with a ratio of 4.5.
     pub fn nick(&self, nick: &str) -> Color {
+        let c = self.nick_hue(nick);
+        (0..=10)
+            .map(|i| mix(self.bright, c, i as f32 / 10.0))
+            .find(|&m| contrast(m, self.bg) >= 4.5)
+            .unwrap_or(self.bright)
+    }
+
+    fn nick_hue(&self, nick: &str) -> Color {
         let h = nick
             .to_lowercase()
             .bytes()
@@ -501,5 +528,10 @@ mod tests {
         let (h, s, l) = hsl(c);
         assert_eq!(from_hsl(h, s, l), c);
         assert!(SPECS.iter().map(Spec::theme).any(|t| t.light));
+        for t in SPECS.iter().map(Spec::theme) {
+            for n in ["ann", "bob", "batikdruid", "tugg", "x"] {
+                assert!(contrast(t.nick(n), t.bg) >= 4.5, "{} {n}", t.name);
+            }
+        }
     }
 }

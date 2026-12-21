@@ -105,7 +105,9 @@ not a service.
   grafana). F6 opens a picker with a live preview, and Enter saves `[ui] theme`. The UI takes its
   text colors from `dim`, `soft`, `line` and the tints, which `finish()` mixes from `fg`, `bg` and
   the accents, so dark `subtle` and `muted` tokens stay readable. A theme without `nicks` gives
-  each nick a hue from its hash.
+  each nick a hue from its hash. A nick color moves toward `bright` until its contrast on `bg`
+  is 4.5 (WCAG). A `/me` line has a `*`, text between the nick color and `fg`, and a faint tint
+  of the nick color.
 - A click on a nick, in the chat or the nick list, opens the page of the nick in place of the
   chat, as the profile of tjatt: stats and activity at the top, then its messages, links and
   images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
