@@ -8,10 +8,7 @@
 
 ## Checks
 
-- [ ] `nix develop -c cargo fmt --check`
-- [ ] `nix develop -c cargo clippy --all-targets -- -D warnings`
-- [ ] `nix develop -c cargo test` (new logic has a unit test)
-- [ ] `nix flake check`
+- [ ] `nix flake check` passes, and new logic has a unit test
 - [ ] I ran the client and looked at the change (`scripts/demo.sh` gives a relay with a made-up chat)
 - [ ] If the look changed: I made the pictures again with `scripts/screens.sh`
 - [ ] If a user can see the change: `CHANGELOG.md` has a line under `[Unreleased]`

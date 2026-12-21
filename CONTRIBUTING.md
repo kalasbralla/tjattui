@@ -37,7 +37,7 @@ nix develop                    # a shell with cargo, rustc, clippy and rustfmt
 cargo build --release
 ```
 
-Without Nix, install a recent stable Rust (tested with 1.98) and a C compiler. Then:
+Without Nix, install Rust 1.90 or newer and a C compiler. Then:
 
 ```sh
 cargo build --release
@@ -66,17 +66,23 @@ screen with `capture-pane`. [AGENTS.md](AGENTS.md#test-live-in-tmux) has the ste
 
 ## Checks
 
-A pull request must pass these three commands. CI runs the same commands
+A pull request must pass one command. CI runs the same one
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ```sh
-nix develop -c cargo fmt --check
-nix develop -c cargo clippy --all-targets -- -D warnings
 nix flake check
 ```
 
-`nix flake check` builds the package and runs the unit tests. Without Nix, run `cargo test`
-in its place.
+It builds the package with the unit tests, and runs clippy, the format checks, the end to end
+test and the build of the home-manager module. For a fast answer while you work:
+
+```sh
+nix develop -c cargo fmt
+nix develop -c cargo clippy --all-targets -- -D warnings
+nix develop -c cargo test
+```
+
+CI also installs from source without Nix and runs `cargo audit`.
 
 A flake build uses only the files that git tracks. Run `git add` on a new file first.
 
@@ -113,6 +119,17 @@ foot in a headless sway, so no window opens. Look at each picture before you com
 - Use the simplest solution that works. No abstraction for one use.
 - Few comments, at most 2 lines. Give a link when a spec is the reason.
 - No secret, real host name or real nick in a file or a test.
+
+## Make a release
+
+For the maintainer:
+
+1. Set `version` in `Cargo.toml`, and run `nix develop -c cargo check` to update `Cargo.lock`.
+   The Nix package reads the same version.
+2. In `CHANGELOG.md`, change `[Unreleased]` to `[X.Y.Z] - <date>` and add a new, empty
+   `[Unreleased]`.
+3. Run `nix flake check`, commit and push.
+4. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow does the rest.
 
 ## License
 

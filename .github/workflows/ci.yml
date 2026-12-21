@@ -4,17 +4,49 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A new advisory can name a crate that did not change.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  # The package with the unit tests, clippy, the formats, the end to end test and the module.
+  flake:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
-      - run: nix develop -c cargo fmt --check
-      - run: nix develop -c cargo clippy --all-targets -- -D warnings
-      # Builds the package, which runs cargo test.
-      - run: nix flake check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check -L
+
+  # The install from source without Nix, with the oldest Rust that Cargo.toml allows.
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$rust" --profile minimal
+          cargo "+$rust" install --locked --path . --root "$RUNNER_TEMP/tjattui"
+          "$RUNNER_TEMP/tjattui/bin/tjattui" --version
+
+  # Fails on a crate with a known vulnerability (https://rustsec.org).
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c cargo audit

@@ -14,7 +14,7 @@
   <a href="https://github.com/kalasbralla/tjattui/actions/workflows/ci.yml"><img src="https://github.com/kalasbralla/tjattui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff4fa3" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/built_with-Rust-e6832b?logo=rust&logoColor=white" alt="Built with Rust">
-  <a href="#with-nix"><img src="https://img.shields.io/badge/nix-flake-5277c3?logo=nixos&logoColor=white" alt="Nix flake"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/nix-flake-5277c3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <img src="https://img.shields.io/badge/platform-linux-3ef0ff?logo=linux&logoColor=white" alt="Platform: Linux">
 </p>
 
@@ -51,21 +51,15 @@ client. Thus you stay connected when you close tjattui.
    /relay add weechat 9000
    ```
 
-2. Install tjattui (see [Install](#install) for the details):
+2. Start tjattui. With Nix, there is nothing to install first:
 
    ```sh
-   cargo install --locked --git https://github.com/kalasbralla/tjattui
+   nix run github:kalasbralla/tjattui
    ```
 
-   With Nix, you do not install it: `nix run github:kalasbralla/tjattui`.
+   To install it on NixOS, or to compile it without Nix, see [Install](#install).
 
-3. Start it:
-
-   ```sh
-   tjattui
-   ```
-
-   The first time, tjattui asks for the relay address and the password. It tests them and
+3. Give the relay address and the password. tjattui asks for them the first time, tests them and
    saves them. Then the client starts.
 
 If the connection fails, see [Troubleshooting](#troubleshooting).
@@ -103,12 +97,53 @@ with sixel images). `scripts/screens.sh` makes them. See
 
 ## Install
 
-tjattui is made for Linux. It is not tested on macOS, but you can try to build it there.
+tjattui runs on Linux (`x86_64` and `aarch64`). Nix is the supported way to install it. You can
+also compile it from source without Nix.
+
+### NixOS and home-manager
+
+Add the flake as an input:
+
+```nix
+# flake.nix
+inputs.tjattui = {
+  url = "github:kalasbralla/tjattui";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+With home-manager, use the module. It installs the package and writes `config.toml`:
+
+```nix
+imports = [ inputs.tjattui.homeModules.default ];
+
+programs.tjattui = {
+  enable = true;
+  settings = {
+    url = "wss://weechat.example.org/weechat";
+    password_command = "cat /run/secrets/weechat-relay";
+    ui.style = "classic";
+  };
+};
+```
+
+- `settings` takes each key of [config.example.toml](config.example.toml).
+- The file is in the Nix store, which each user of the machine can read. Do not put a password
+  in it. `password_command` reads the password from a different place.
+- The file is read-only, so a change on the `F1` page lasts until exit.
+- Leave `settings` out to use `tjattui setup` and a file that you can write.
+
+Without home-manager, add the package to a NixOS module:
+
+```nix
+environment.systemPackages = [ inputs.tjattui.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+The Nix package includes ffmpeg and yt-dlp.
 
 ### From source
 
-You need a recent stable Rust (tested with 1.98, from [rustup](https://rustup.rs) or your
-distribution) and a C compiler.
+You need Rust 1.90 or newer and a C compiler.
 
 ```sh
 cargo install --locked --git https://github.com/kalasbralla/tjattui
@@ -122,30 +157,6 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `yt-dlp` | cards of YouTube, Vimeo and other video sites |
 | `mpv` | video with sound |
 | `xdg-open` | opening links |
-
-### With Nix
-
-Try it:
-
-```sh
-nix run github:kalasbralla/tjattui
-```
-
-To install it, add the flake as an input of your NixOS or home-manager config:
-
-```nix
-# flake.nix
-inputs.tjattui.url = "github:kalasbralla/tjattui";
-
-# a NixOS module
-environment.systemPackages = [ inputs.tjattui.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-
-# or a home-manager module
-home.packages = [ inputs.tjattui.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-```
-
-The Nix package includes ffmpeg and yt-dlp. The flake has packages for `x86_64-linux` and
-`aarch64-linux`.
 
 ### Terminal
 
@@ -329,34 +340,33 @@ the sites of links that others post see your IP address. Video sites are queried
 Previews do not go to private, loopback or link-local addresses. [SECURITY.md](SECURITY.md)
 has more.
 
-## Configure with Nix
-
-All settings are keys in `config.toml`, so Nix can make the file. A home-manager example:
-
-```nix
-xdg.configFile."tjattui/config.toml".source = (pkgs.formats.toml { }).generate "tjattui.toml" {
-  url = "wss://weechat.example.org/weechat";
-  password_command = "cat /run/secrets/weechat-relay";
-  ui = {
-    style = "classic";
-    hidden_buffers = [ "core.weechat" ];
-  };
-};
-```
-
 ## How it is built and tested
 
 ### Pipeline
 
-Each push to `main` and each pull request runs [.github/workflows/ci.yml](.github/workflows/ci.yml):
+`nix flake check` is the gate. It runs each check below, on your machine and in CI:
 
-| Step | Command | It checks |
-| --- | --- | --- |
-| Format | `nix develop -c cargo fmt --check` | The Rust code has the standard format. |
-| Lint | `nix develop -c cargo clippy --all-targets -- -D warnings` | clippy has no warning. |
-| Build and test | `nix flake check` | The Nix package builds. The build runs the unit tests (`cargo test`), so a test that fails stops it. |
+| Check | It checks |
+| --- | --- |
+| `package` | The Nix package builds, and the unit tests pass. |
+| `clippy` | clippy has no warning. |
+| `format` | rustfmt, nixfmt and shellcheck have no complaint. |
+| `e2e` | The package works against a real IRC server (ngircd) and a real WeeChat: it connects, shows messages, and opens private messages and channels ([tests/e2e.sh](tests/e2e.sh)). |
+| `home-module` | The home-manager module builds. |
 
-Run the same three commands before you open a pull request.
+To run one check: `nix build .#checks.x86_64-linux.e2e -L`.
+
+[ci.yml](.github/workflows/ci.yml) runs on each push to `main`, on each pull request and each
+Monday:
+
+| Job | It does |
+| --- | --- |
+| `flake` | `nix flake check` on `x86_64-linux` and on `aarch64-linux`. |
+| `source` | `cargo install` without Nix, with the oldest Rust that `Cargo.toml` allows. |
+| `audit` | `cargo audit` fails on a crate with a known vulnerability. |
+
+A tag `vX.Y.Z` starts [release.yml](.github/workflows/release.yml). It runs the checks and makes
+a GitHub release with the section of that version in the changelog.
 
 ### Scripts
 
@@ -364,8 +374,9 @@ Run the same three commands before you open a pull request.
 | --- | --- |
 | [scripts/demo.sh](scripts/demo.sh) | Starts a WeeChat sandbox with a made-up chat (`scripts/seed.py`) and a relay on `127.0.0.1:9411`. It prints the command that connects tjattui to it. `Ctrl-C` stops WeeChat and deletes its temp folder. |
 | [scripts/screens.sh](scripts/screens.sh) | Makes the pictures and the demo of this README in `docs/screens`. It runs tjattui in foot in a headless sway against the sandbox, so no window opens. |
+| [scripts/release-notes.sh](scripts/release-notes.sh) | Prints the changelog section of a tag, for the release workflow. |
 
-Both scripts get their tools with `nix shell`, so they need Nix.
+`demo.sh` and `screens.sh` get their tools with `nix shell`, so they need Nix.
 
 ```sh
 nix develop -c cargo test      # the unit tests
@@ -387,7 +398,7 @@ This repo is made for coding agents. Point your agent at it and let it read
 | Setup, commands, rules, the shape of the code, each design decision | [AGENTS.md](AGENTS.md) |
 | A relay to test against, with no account and no network | `scripts/demo.sh`, password `demo` |
 | A way to see the screen without a window | Run the client in tmux and read it with `capture-pane`. AGENTS.md has the steps. |
-| The checks that a change must pass | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `nix flake check` |
+| The checks that a change must pass | `nix flake check` |
 | The design documents | `docs/superpowers/specs` and `docs/superpowers/plans` |
 
 A change by an agent is welcome as a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) has

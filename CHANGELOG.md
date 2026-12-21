@@ -14,6 +14,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - A desktop notification for each private message and mention (OSC 777). `[ui] notify` turns
   it off.
 - A right click on a message copies the whole message.
+- A home-manager module: `programs.tjattui` with `settings` for `config.toml`.
+- `nix flake check` runs clippy, the format checks and an end to end test against a real IRC
+  server and WeeChat. CI runs it on x86_64 and aarch64, tests the install from source and looks
+  for crates with known vulnerabilities.
+- `Cargo.toml` names the oldest Rust that works, 1.90.
 - `/demo_pm <nick> <text>` in the demo chat sends a private message, for tests.
 - `/query <nick>` and `/join <channel>` open the buffer in tjattui, not only in WeeChat.
 - `d` on the profile page of a nick opens a private conversation with that nick.

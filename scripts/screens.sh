@@ -159,7 +159,8 @@ settle 1
 frame 1
 
 # The concat demuxer needs the last file again for its duration.
-tail -2 "$tmp/frames.txt" | head -1 >>"$tmp/frames.txt"
+last=$(tail -2 "$tmp/frames.txt" | head -1)
+echo "$last" >>"$tmp/frames.txt"
 ffmpeg -loglevel error -y -f concat -safe 0 -i "$tmp/frames.txt" -fps_mode vfr \
   -vf "scale=1280:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" \
   -loop 0 "$out/demo.gif"

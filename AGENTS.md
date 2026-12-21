@@ -31,7 +31,7 @@ nix develop          # a shell with cargo, rustc, clippy, rustfmt and rust-analy
 `.envrc` has `use flake`, so direnv loads the same shell. To run one command, put
 `nix develop -c` before it, for example `nix develop -c cargo test`.
 
-Without Nix: install a recent stable Rust (tested with 1.98) and a C compiler. Then use the
+Without Nix: install Rust 1.90 or newer and a C compiler. Then use the
 `cargo` commands of this file without `nix develop -c`. The scripts in `scripts/` get their
 tools with `nix shell`, so they need Nix.
 
@@ -43,7 +43,8 @@ tools with `nix shell`, so they need Nix.
 - `nix build` builds `package.nix`. `buildRustPackage` runs `cargo test` in the build.
 - `nix run` starts the client with `~/.config/tjattui/config.toml`. Without a config, it runs
   the setup first.
-- `nix flake check` builds the package. There is no module to check.
+- `nix flake check` runs each check. See [Checks](#checks).
+- `nix develop -c cargo audit` looks for crates with known vulnerabilities.
 - `nix fmt` formats the Nix files with nixfmt.
 - `scripts/demo.sh` starts a WeeChat with a made-up chat and a relay. See
   [Test live in tmux](#test-live-in-tmux).
@@ -52,17 +53,20 @@ tools with `nix shell`, so they need Nix.
 
 ## Checks
 
-A change is done when these three commands pass. CI (`.github/workflows/ci.yml`) runs the same
-commands on each push to `main` and on each pull request.
+A change is done when `nix flake check` passes. CI (`.github/workflows/ci.yml`) runs the same
+command on x86_64 and aarch64. Its checks are in `flake.nix`: `package` (with the unit tests),
+`clippy`, `format` (rustfmt, nixfmt, shellcheck), `e2e` and `home-module`.
+
+While you work, these are faster:
 
 ```sh
-nix develop -c cargo fmt --check
+nix develop -c cargo fmt
 nix develop -c cargo clippy --all-targets -- -D warnings
-nix flake check
+nix develop -c cargo test
+nix build .#checks.x86_64-linux.e2e -L     # only the end to end test
 ```
 
-`nix flake check` builds the package, and the build runs `cargo test`. Without Nix, run
-`cargo test` as the third command.
+CI also installs from source with the `rust-version` of `Cargo.toml`, and runs `cargo audit`.
 
 A flake build uses only the files that git tracks. Run `git add` on a new file before
 `nix build`, `nix run` or `nix flake check`. The package source is a file set in
@@ -128,7 +132,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 - **Keep the tests passing.** The unit tests are in a `#[cfg(test)]` module in the source
   file that they test. Add a test for new logic that has no screen (protocol, model, config,
   setup, text layout).
-- **Keep the three checks green.** clippy runs with `-D warnings`. Do not turn a lint off to
+- **Keep `nix flake check` green.** clippy runs with `-D warnings`. Do not turn a lint off to
   pass.
 - **Simple code.** Use the simplest solution that works. No abstraction for one use. Few
   comments, at most 2 lines, with a link to the source when a spec is the reason.
@@ -167,6 +171,9 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `scripts/demo.sh` | A WeeChat with a made-up chat and a relay on `127.0.0.1`, for tests and for the pictures. |
 | `scripts/seed.py` | The made-up chat. It is a WeeChat Python script. |
 | `scripts/screens.sh` | Makes the README pictures and the demo in `docs/screens`. |
+| `scripts/release-notes.sh` | Prints the changelog section of a tag. `release.yml` uses it. |
+| `tests/e2e.sh` | The end to end test: ngircd, a headless WeeChat and the client in tmux. A new flow of the relay gets a `see` line here. |
+| `nix/home-module.nix` | The home-manager module `programs.tjattui`. |
 | `docs/superpowers/specs`, `docs/superpowers/plans` | The designs and plans of the larger features. |
 | `config.example.toml` | All config keys with their defaults. The setup starts a new config from it, and a test reads it. |
 | `package.nix`, `flake.nix` | The Nix package, the dev shell and the checks. |
@@ -213,6 +220,18 @@ must change one, change its line too.
   CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
   8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the
   same time (`FETCHES`). The relay decoder limits the size of a frame (`MAX_FRAME`).
+
+### Build and release
+
+- The project is for Linux, and Nix is the supported install. It must also compile with cargo
+  alone, so CI has the job `source`. There are no binary downloads.
+- `nix flake check` is the only gate, so a green check on a machine means a green check in CI.
+  `cargo audit` is not in it, because it needs the network and its answer changes with time.
+- The version is only in `Cargo.toml`. `package.nix` reads it. A tag `vX.Y.Z` makes the release.
+- `rust-version` is the oldest Rust that the crates accept. Raise it when a crate needs it.
+- The GitHub actions are pinned to a commit. Dependabot updates them and the crates each month.
+- There is no NixOS module, because the client is for one user. The home-manager module writes
+  `config.toml` only when `settings` is not empty, so `tjattui setup` stays possible.
 
 ### Shell and layout
 
