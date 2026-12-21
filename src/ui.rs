@@ -1699,9 +1699,14 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
         f.render_widget(p, inner);
         return;
     }
-    let now = Local::now().timestamp();
-    let (mut x, mut y, mut row_h) = (inner.x, inner.y, 0u16);
-    for (url, who, time) in items.into_iter().skip(skip) {
+    // Square tiles in a grid, centered. A gap of 2 columns is about as wide as 1 row is high.
+    const GAP: u16 = 2;
+    let w = preview::TILE_COLS;
+    let per_row = ((inner.width + GAP) / (w + GAP)).max(1);
+    let used = per_row * w + (per_row - 1) * GAP;
+    let left = inner.x + inner.width.saturating_sub(used) / 2;
+    let (mut i, mut y) = (0u16, inner.y);
+    for (url, _, _) in items.into_iter().skip(skip) {
         let Some(m) = app
             .previews
             .get_mut(&url)
@@ -1710,49 +1715,24 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
         else {
             continue;
         };
-        let w = m.cols.min(inner.width);
-        if x > inner.x && x + w > inner.right() {
-            x = inner.x;
-            y += row_h;
-            row_h = 0;
-        }
         let h = m.rows as u16;
-        if y + 1 + h > inner.bottom() {
+        if i == per_row {
+            i = 0;
+            y += h + 1;
+        }
+        if y + h > inner.bottom() {
             break;
         }
-        let shown = if nick.is_some() {
-            age(now - time)
-        } else {
-            who.clone()
-        };
-        f.render_widget(
-            Line::from(Span::styled(
-                fit_left(&shown, w as usize),
-                Style::new().fg(nick_color(&who)).bold(),
-            )),
-            Rect {
-                x,
-                y,
-                width: w,
-                height: 1,
-            },
-        );
         let slot = Rect {
-            x,
-            y: y + 1,
-            width: w,
+            x: left + i * (w + GAP),
+            y,
+            width: w.min(inner.width),
             height: h,
         };
         f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
-        let hit = Rect {
-            y,
-            height: h + 1,
-            ..slot
-        };
-        app.hits.push((hit, Target::Url(url.clone())));
-        app.spots.push((x, y, Target::Url(url)));
-        x += w + 1;
-        row_h = row_h.max(h + 1);
+        app.hits.push((slot, Target::Url(url.clone())));
+        app.spots.push((slot.x, slot.y, Target::Url(url)));
+        i += 1;
     }
 }
 

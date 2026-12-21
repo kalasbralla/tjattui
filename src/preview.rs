@@ -78,8 +78,26 @@ pub struct Mini {
 }
 
 // The box of the small copy of an image, and of the thumbnail of a card.
-pub const GRID_BOX: (u16, usize) = (24, 6);
 pub const CARD_BOX: (u16, usize) = (14, 3);
+// The width of a square tile in the images grid. The rows come from the font size.
+pub const TILE_COLS: u16 = 12;
+
+// A square tile: the middle of the image, zoomed to fill the cells exactly.
+pub fn tile(picker: &Picker, img: &DynamicImage) -> Mini {
+    let f = picker.font_size();
+    let (fw, fh) = (f.width.max(1) as u32, f.height.max(1) as u32);
+    let rows = ((TILE_COLS as u32 * fw) as f64 / fh as f64).round().max(1.0) as u32;
+    let filled = img.resize_to_fill(
+        TILE_COLS as u32 * fw,
+        rows * fh,
+        image::imageops::FilterType::Triangle,
+    );
+    Mini {
+        proto: picker.new_resize_protocol(filled),
+        rows: rows as usize,
+        cols: TILE_COLS,
+    }
+}
 
 // The image fits into cols x rows cells. Mini keeps the cells that it fills, so the images can
 // sit side by side with no space.
@@ -169,7 +187,7 @@ pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thum
     let font = picker.font_size();
     let img = shrink(full.clone(), size.side());
     let rows = fit_rows(img.width(), img.height(), font, size.cols(), size.rows());
-    let small = mini(picker, &full, GRID_BOX);
+    let small = tile(picker, &full);
     Thumb {
         proto: picker.new_resize_protocol(img),
         rows,
