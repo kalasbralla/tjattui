@@ -15,6 +15,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 ### Fixed
 
 - The chat stays in place when new lines come while you are scrolled back.
+- In the slack style, the time of a long server line no longer runs into its text.
+- `--help` and `--version` print and exit. Before, they started the client, which panicked
+  without a terminal. An unknown argument gives the usage line and exit code 2.
+- After a failed try, `tjattui setup` offers the address of that try, so you do not type it
+  again.
 
 ### Removed
 

@@ -188,7 +188,8 @@ If WeeChat is on the same machine, you only press Enter at the address. The setu
 port of the `weechat` relay from the `relay.conf` of WeeChat (`~/.config/weechat/relay.conf`
 or `~/.weechat/relay.conf`) and offers it as the default address.
 
-Run `tjattui setup` to change the address or the password later.
+Run `tjattui setup` to change the address or the password later. `tjattui --help` shows the
+arguments.
 
 ### Address forms
 

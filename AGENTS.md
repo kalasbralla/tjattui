@@ -192,6 +192,9 @@ must change one, change its line too.
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package.
+- The arguments are `setup`, `-h`/`--help` and `-V`/`--version` (`HELP` in main.rs). Each other
+  argument gives the usage line and exit code 2, so a typo never starts the TUI.
+- After a failed try, the setup offers the address of that try as the next default.
 - The setup (`src/setup.rs`) looks for a WeeChat on the same machine: `local_relay` reads
   `$XDG_CONFIG_HOME/weechat/relay.conf`, then `~/.weechat/relay.conf`, and `relay_port` takes
   the first plain `weechat` relay of the `[port]` section. A `tls` or `unix` relay and the
