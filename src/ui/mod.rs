@@ -1,0 +1,672 @@
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+use chrono::{Local, TimeZone};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Offset, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Shadow, Sparkline,
+};
+use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
+use tachyonfx::{Interpolation, Motion, fx};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::app::{
+    App, Conn, Drag, ICON_ROW, InfoHit, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
+    hint_label, panel_size,
+};
+use crate::config::{Air, MsgStyle, PANELS, UiConfig};
+use crate::model::{self, Buffer, Kind};
+use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
+
+mod chat;
+mod chrome;
+mod pages;
+mod popups;
+mod sidebar;
+mod widgets;
+
+use chat::*;
+use chrome::*;
+use pages::*;
+use popups::*;
+use sidebar::*;
+use widgets::*;
+
+pub const KEYS: [(&str, &str); 39] = [
+    ("C-k", "jump to a buffer, fuzzy"),
+    ("C-f", "search, Tab: this buffer or all"),
+    ("C-n / C-p", "next / previous buffer"),
+    ("M-Up / M-Down", "previous / next buffer"),
+    ("M-1 .. M-0", "buffer 1 to 10"),
+    ("M-a", "next buffer with activity"),
+    ("M-h", "hide the buffer"),
+    ("click", "a buffer, link, image, video or nick"),
+    ("drag", "select text in the chat, it is copied"),
+    ("PgUp / PgDn", "scroll, also the wheel"),
+    ("Up / Down", "your earlier messages"),
+    ("Tab", "complete a nick"),
+    ("C-o", "hints on the links, images and videos"),
+    ("  a-z / A-Z", "open / open in the browser"),
+    ("  Enter", "open the newest link"),
+    ("image", "Left/Right more, o browser, Esc close"),
+    ("video site", "opens in mpv, with sound"),
+    ("video file", "plays muted in the chat"),
+    ("  M-v", "full screen, Space pause, m mpv"),
+    ("  M-p / Esc", "pause / stop"),
+    ("M-u", "links of the nick at the cursor"),
+    ("click nick", "the page of the nick"),
+    ("  Tab / l / m", "page: tabs / links / mention"),
+    ("Esc", "all links again"),
+    ("M-g, ▦", "gallery of all images, Esc back"),
+    ("wheel", "over a panel scrolls the panel"),
+    ("F1", "settings, panels and keys"),
+    ("F2", "sidebar"),
+    ("F3", "channel list"),
+    ("F4", "minimal mode"),
+    ("F5", "dashboard: stat row"),
+    ("F6", "themes, with a live preview"),
+    ("F7", "daily stats, ←/→ for other days"),
+    ("F8", "a random theme"),
+    ("F10, click ≡", "open the menu"),
+    ("C-c, /quit", "quit"),
+    ("", ""),
+    ("style", "F1: slack, rail or classic"),
+    ("panels", "F1: images, links, nicks, stats"),
+];
+use crate::app::XAct;
+use crate::daily;
+use crate::theme::{self, NickLook, Theme};
+use crate::transfer;
+use crate::video;
+
+const RAIL: &str = "▎";
+// The avatar chip and a space.
+const AVATAR_W: usize = 4;
+// Smaller windows are minimal.
+const COMPACT_W: u16 = 90;
+const COMPACT_H: u16 = 16;
+
+fn t() -> &'static Theme {
+    theme::get()
+}
+
+// The color of the nick in this frame: its own color in the open buffer, else from the theme.
+fn nick_color(nick: &str) -> Color {
+    NICKS
+        .with_borrow(|m| m.get(&nick.to_lowercase()).copied())
+        .unwrap_or_else(|| t().nick(nick))
+}
+
+// A nick in the look of the theme. Returns the spans and their width.
+fn nick_spans(nick: &str, color: Color) -> Vec<Span<'static>> {
+    match t().nick_look {
+        NickLook::Bold => vec![Span::styled(
+            nick.to_string(),
+            Style::new().fg(color).bold(),
+        )],
+        NickLook::Underline => vec![Span::styled(
+            nick.to_string(),
+            Style::new().fg(color).bold().underlined(),
+        )],
+        NickLook::Brackets => vec![
+            Span::styled("‹", Style::new().fg(t().dim)),
+            Span::styled(nick.to_string(), Style::new().fg(color).bold()),
+            Span::styled("›", Style::new().fg(t().dim)),
+        ],
+        NickLook::Pill => {
+            let (a, b) = caps();
+            vec![Span::styled(
+                format!("{a}{nick}{b}"),
+                Style::new()
+                    .fg(color)
+                    .bg(theme::mix(color, t().bg, 0.16))
+                    .bold(),
+            )]
+        }
+    }
+}
+
+thread_local! {
+    // The glow of mentions in this frame (App::pulse), for the classic and rail styles.
+    static GLOW: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    // True while the sidebar is on screen, for the width of the nick column.
+    static SIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    // The colors of the nicks of the open buffer, each one of its own (Theme::assign).
+    static NICKS: std::cell::RefCell<HashMap<String, Color>> = std::cell::RefCell::new(HashMap::new());
+    // The theme and the names that NICKS was made for. Theme::assign takes about 60 ms for a
+    // channel of 650 nicks, so it runs only when they change.
+    static NICKS_OF: std::cell::RefCell<(usize, Vec<String>)> = const { std::cell::RefCell::new((usize::MAX, Vec::new())) };
+    // The images of this frame. A popup removes the ones under it, as a sixel would cover it.
+    static DRAWN: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+    // The area of the popup of this frame, for its sweep in.
+    static POPUP: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+    // True while the sidebar draws its panels as sections of one box.
+    static SECTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    crate::icons::set_nerd(app.ui.nerd_icons);
+    let names: Vec<String> = app.buffer().map_or_else(Vec::new, |b| {
+        let mut v: Vec<String> = b.nicks.iter().map(|n| n.name.clone()).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for l in &b.lines {
+            if let Some(n) = l.nick.as_deref()
+                && seen.insert(n)
+            {
+                v.push(n.to_string());
+            }
+        }
+        v
+    });
+    let key = (theme::index(), names);
+    if NICKS_OF.with_borrow(|k| *k != key) {
+        NICKS.set(t().assign(&key.1));
+        NICKS_OF.set(key);
+    }
+    DRAWN.with_borrow_mut(Vec::clear);
+    app.hits.clear();
+    app.spots.clear();
+    app.nick_hits.clear();
+    app.edges.clear();
+    app.scroll_rects.clear();
+    app.panel_rects.clear();
+    app.closers.clear();
+    app.menu_rect = None;
+
+    draw_main(f, app);
+    let mut urls: Vec<(u16, Target)> = app
+        .hits
+        .iter()
+        .filter(|(_, t)| *t != Target::Menu)
+        .map(|(r, t)| (r.y, t.clone()))
+        .collect();
+    urls.sort_by_key(|(y, _)| std::cmp::Reverse(*y));
+    app.hint_targets.clear();
+    if app.hits.iter().any(|(_, t)| *t == Target::Menu) {
+        app.hint_targets.push(Target::Menu);
+    }
+    for (_, t) in urls {
+        if !app.hint_targets.contains(&t) {
+            app.hint_targets.push(t);
+        }
+    }
+    draw_selection(f, app);
+    draw_hints(f, app);
+    draw_menu(f, app);
+    draw_link_info(f, app);
+    draw_topic(f, app);
+    draw_picker(f, app);
+    draw_switcher(f, app);
+    draw_search(f, app);
+    draw_viewer(f, app);
+    hover(f, app);
+    round_caps(f);
+    effects(f, app);
+}
+
+// The animations of tachyonfx run over the drawn buffer, at the end of each frame.
+fn effects(f: &mut Frame, app: &mut App) {
+    let now = std::time::Instant::now();
+    let dt = (now - app.fx_last).min(std::time::Duration::from_millis(50));
+    app.fx_last = now;
+    let popup = POPUP.take();
+    if !app.ui.effects {
+        app.fx_theme = None;
+        return;
+    }
+    let area = f.area();
+    if !app.fx_started {
+        app.fx_started = true;
+        let header = Rect { height: 1, ..area };
+        app.fx
+            .add_effect(fx::coalesce((900, Interpolation::QuadOut)).with_area(header));
+    }
+    if let Some((fg, bg)) = app.fx_theme.take() {
+        app.fx.add_unique_effect(
+            "theme",
+            fx::fade_from(fg, bg, (450, Interpolation::QuadOut)).with_area(area),
+        );
+    }
+    if let Some(r) = popup
+        && !app.fx_popup
+    {
+        app.fx.add_unique_effect(
+            "popup",
+            fx::sweep_in(
+                Motion::UpToDown,
+                6,
+                0,
+                t().surface,
+                (220, Interpolation::QuadOut),
+            )
+            .with_area(r),
+        );
+    }
+    app.fx_popup = popup.is_some();
+    app.fx.process_effects(dt, f.buffer_mut(), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_query_that_lowercase_shortens() {
+        let spans = marked("ßß", "ẞ", 10);
+        assert_eq!(spans[1].content, "ß");
+    }
+
+    #[test]
+    fn wraps_on_spaces() {
+        let s = "hello there world";
+        let rows: Vec<&str> = wrap(s, 11).into_iter().map(|r| &s[r]).collect();
+        assert_eq!(rows, vec!["hello there", "world"]);
+    }
+
+    #[test]
+    fn wraps_long_words() {
+        let s = "abcdefghij";
+        let rows: Vec<&str> = wrap(s, 4).into_iter().map(|r| &s[r]).collect();
+        assert_eq!(rows, vec!["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn wraps_empty() {
+        assert_eq!(wrap("", 5), vec![0..0]);
+    }
+
+    #[test]
+    fn fits_names() {
+        assert_eq!(fit_left("stylesroom", 8), "stylesr+");
+        assert_eq!(fit_left("ann", 8), "ann");
+    }
+
+    fn text(l: &Line) -> String {
+        l.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    fn card() -> Preview {
+        use crate::preview::Card;
+        Preview::card(Card {
+            site: "h".into(),
+            title: "A page".into(),
+            text: "About it".into(),
+            ..Card::default()
+        })
+    }
+
+    #[test]
+    fn splits_long_input() {
+        let text = "word ".repeat(200);
+        let cuts = split_points(&text, "#chan", "me");
+        assert!(!cuts.is_empty());
+        // Each cut is after a space, and no part is longer than the limit.
+        let chars: Vec<char> = text.chars().collect();
+        let mut start = 0;
+        for &c in &cuts {
+            assert_eq!(chars[c - 1], ' ');
+            assert!(c - start <= 512);
+            start = c;
+        }
+        assert!(split_points("/join #x", "#chan", "me").is_empty());
+        assert!(split_points("short", "#chan", "me").is_empty());
+    }
+
+    fn style(style: MsgStyle) -> UiConfig {
+        UiConfig {
+            style,
+            air: Air::Speaker,
+            ..UiConfig::default()
+        }
+    }
+
+    #[test]
+    fn adds_preview_rows() {
+        use crate::preview::tests;
+        let b = tests::buffer(&["see http://h/a", "http://h/i.png"]);
+        let mut cache = Cache::default();
+        cache.insert("http://h/a".into(), card());
+        cache.insert("http://h/i.png".into(), tests::image());
+        let ui = UiConfig {
+            hide_image_urls: false,
+            ..style(MsgStyle::Classic)
+        };
+        let chat = chat_rows(&b, 80, 20, 0, &ui, &cache, ChatOpts::default());
+        let rows = chat.rows;
+        assert_eq!(rows.len(), 20);
+        assert!(text(&rows[9]).contains("see http://h/a"));
+        assert!(text(&rows[10]).trim_end().ends_with("▎ \u{f0ac} h"));
+        assert!(text(&rows[11]).trim_end().ends_with("▎ A page"));
+        assert!(text(&rows[12]).trim_end().ends_with("▎ About it"));
+        assert!(text(&rows[13]).contains("http://h/i.png"));
+        let slot = |row| {
+            (
+                row,
+                "http://h/i.png".to_string(),
+                6,
+                crate::preview::IMAGE_COLS,
+                false,
+                None,
+            )
+        };
+        assert_eq!(chat.slots, vec![slot(14)]);
+        assert_eq!(chat.urls, vec!["http://h/i.png", "http://h/a"]);
+        let chat = chat_rows(&b, 80, 8, 0, &ui, &cache, ChatOpts::default());
+        assert_eq!(chat.slots, vec![slot(2)]);
+        let chat = chat_rows(&b, 80, 8, 1, &ui, &cache, ChatOpts::default());
+        let (row, _, n, _, _, cut) = chat.slots[0].clone();
+        assert_eq!((row, n, cut), (3, 5, Some(false)));
+        let chat = chat_rows(&b, 80, 4, 0, &ui, &cache, ChatOpts::default());
+        let (row, _, n, _, _, cut) = chat.slots[0].clone();
+        assert_eq!((row, n, cut), (0, 4, Some(true)));
+        let chat = chat_rows(&b, 80, 3, 0, &ui, &cache, ChatOpts::default());
+        assert_eq!(chat.urls, vec!["http://h/i.png"]);
+    }
+
+    #[test]
+    fn draws_nick_rail() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["hi", "see http://h/a", "yo"]);
+        for (l, n) in b.lines.iter_mut().zip(["ann", "ann", "bob"]) {
+            l.nick = Some(n.into());
+        }
+        let mut cache = Cache::default();
+        cache.insert("http://h/a".into(), card());
+        let ui = style(MsgStyle::Rail);
+        let chat = chat_rows(&b, 60, 7, 0, &ui, &cache, ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(rows[0].starts_with("       ann ▎hi "));
+        assert_eq!(rows[1], "           ▎see http://h/a");
+        assert_eq!(rows[2].trim_end(), "           ▎▎ \u{f0ac} h");
+        assert_eq!(rows[3].trim_end(), "           ▎▎ A page");
+        assert_eq!(rows[4].trim_end(), "           ▎▎ About it");
+        assert_eq!(rows[5], "");
+        assert!(rows[6].starts_with("       bob ▎yo "));
+        for r in [&rows[0], &rows[6]] {
+            assert_eq!(r.width(), 60);
+        }
+        assert_eq!(
+            chat.nicks,
+            vec![(0, 7, 3, "ann".to_string()), (6, 7, 3, "bob".to_string())]
+        );
+        let ui = UiConfig {
+            timestamps: false,
+            ..ui
+        };
+        let chat = chat_rows(&b, 60, 7, 0, &ui, &cache, ChatOpts::default());
+        assert_eq!(text(&chat.rows[6]), "       bob ▎yo");
+    }
+
+    #[test]
+    fn draws_bubbles() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["hello there"]);
+        b.lines[0].nick = Some("me".into());
+        b.lines[0].own = true;
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 2, 0, &ui, &Cache::default(), ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[1], "  \u{e0b6} hello there \u{e0b4}");
+    }
+
+    #[test]
+    fn draws_reactions() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["hi", "ann: 👍"]);
+        for (l, n) in b.lines.iter_mut().zip(["ann", "bob"]) {
+            l.nick = Some(n.into());
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 4, 0, &ui, &Cache::default(), ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(!rows.iter().any(|r| r.contains("ann: 👍")));
+        assert!(rows[3].contains("👍 1"), "{rows:?}");
+        assert_eq!(chat.reacts[0].3, "ann: 👍");
+    }
+
+    #[test]
+    fn groups_like_slack() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["hi", "see http://h/a", "yo", "--> ann joined"]);
+        for (l, n) in b.lines.iter_mut().zip(["ann", "ann", "bob", ""]) {
+            l.nick = (!n.is_empty()).then(|| n.into());
+        }
+        b.lines[3].kind = Kind::Event;
+        b.lines[3].prefix = "-->".into();
+        let mut cache = Cache::default();
+        cache.insert("http://h/a".into(), card());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 10, 0, &ui, &cache, ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}ann\u{e0b4}");
+        assert_eq!(rows[1], "    hi");
+        assert_eq!(rows[2], "    see http://h/a");
+        assert_eq!(rows[3].trim_end(), "    ▎ \u{f0ac} h");
+        assert_eq!(rows[6], "");
+        assert_eq!(rows[7], " \u{f004}  \u{e0b6}bob\u{e0b4}");
+        assert_eq!(rows[8], "    yo");
+        assert_eq!(rows[9], "  → --> ann joined");
+        assert_eq!(
+            chat.nicks,
+            vec![(0, 0, 9, "ann".to_string()), (7, 0, 9, "bob".to_string())]
+        );
+        assert_eq!(chat.links[0].1.col, 8);
+    }
+
+    #[test]
+    fn finds_link_cells() {
+        use crate::preview::tests;
+        let b = tests::buffer(&["see http://h/abcdefgh ok"]);
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let chat = chat_rows(
+            &b,
+            12 + 1 + 16,
+            3,
+            0,
+            &ui,
+            &Cache::default(),
+            ChatOpts::default(),
+        );
+        let url = "http://h/abcdefgh".to_string();
+        let link = |col, width, start| Link {
+            col,
+            width,
+            url: url.clone(),
+            start,
+        };
+        assert_eq!(
+            chat.links,
+            vec![(1, link(12 + 1, 16, true)), (2, link(12 + 1, 1, false)),]
+        );
+    }
+
+    #[test]
+    fn hides_image_links() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&["look http://h/i.png wow", "http://h/i.png"]);
+        for l in &mut b.lines {
+            l.nick = Some("ann".into());
+        }
+        let mut cache = Cache::default();
+        cache.insert("http://h/i.png".into(), tests::image());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, ChatOpts::default());
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}ann\u{e0b4}");
+        assert_eq!(rows[1], "    look wow");
+        assert!(!rows.iter().any(|r| r.contains("http://")));
+        // The second line is only the image: no text row, just its slot.
+        assert_eq!(chat.slots.len(), 2);
+        assert_eq!(chat.slots[0].0, 2);
+        assert_eq!(chat.slots[1].0, 8);
+        assert!(chat.links.is_empty());
+    }
+
+    #[test]
+    fn folds_events_and_marks_new() {
+        use crate::preview::tests;
+        let mut b = tests::buffer(&[
+            "hi",
+            "ann (a@h) has joined",
+            "bob (b@h) has joined",
+            "carl (c@h) has quit",
+            "yo",
+        ]);
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64 * 60;
+            l.nick = Some("dan".into());
+            if (1..=3).contains(&i) {
+                l.kind = Kind::Event;
+                l.prefix = if i == 3 { "<--" } else { "-->" }.into();
+                l.nick = None;
+            }
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Slack)
+        };
+        let opts = ChatOpts {
+            marker: Some(180),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert_eq!(rows[0], " \u{f004}  \u{e0b6}dan\u{e0b4}");
+        assert_eq!(rows[1], "    hi");
+        assert_eq!(rows[2], "    ⇄ 2 joined, 1 left: ann, bob, carl");
+        assert!(rows[3].contains("new messages"));
+        assert_eq!(rows[4], " \u{f004}  \u{e0b6}dan\u{e0b4}");
+        assert_eq!(rows[5], "    yo");
+    }
+
+    #[test]
+    fn jumps_to_a_line() {
+        use crate::preview::tests;
+        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        for (i, l) in b.lines.iter_mut().enumerate() {
+            l.time = i as i64;
+        }
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let opts = ChatOpts {
+            jump: Some((5, "line 5")),
+            flash: Some((5, "line 5")),
+            ..ChatOpts::default()
+        };
+        let chat = chat_rows(&b, 40, 10, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(text).collect();
+        assert!(chat.scroll > 0);
+        let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
+        assert!((4..=6).contains(&at), "line 5 is at row {at}");
+        assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    #[test]
+    fn keeps_the_view_when_lines_come() {
+        use crate::preview::tests;
+        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let shown = |b: &Buffer, keep| {
+            let opts = ChatOpts {
+                keep,
+                ..ChatOpts::default()
+            };
+            let chat = chat_rows(b, 40, 10, 12, &ui, &Cache::default(), opts);
+            chat.rows.iter().map(text).collect::<Vec<String>>()
+        };
+        let before = shown(&b, 0);
+        let mut more = b.lines[..3].to_vec();
+        for (i, l) in more.iter_mut().enumerate() {
+            l.message = format!("new {i}");
+        }
+        b.lines.extend(more);
+        assert_eq!(shown(&b, 3), before);
+    }
+
+    #[test]
+    fn paints_colors_under_links() {
+        use crate::proto::{Ink, Paint};
+        let msg = "hi red http://h/x ok";
+        let red = Paint {
+            fg: Some(Ink::Std(4)),
+            ..Paint::default()
+        };
+        let paint = vec![(3..6, red), (7..12, red)];
+        let urls = crate::proto::find_urls(msg);
+        let (spans, links) = styled_range(msg, 0..msg.len(), &urls, &paint, Style::new());
+        let red_span = spans.iter().find(|s| s.content == "red").unwrap();
+        assert_eq!(red_span.style.fg, Some(t().error));
+        assert!(
+            spans
+                .iter()
+                .filter(|s| s.content.starts_with("http") || s.content.starts_with("/x"))
+                .all(|s| s.style.fg == Some(t().accent))
+        );
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].col, links[0].width), (7, 10));
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, msg);
+    }
+
+    #[test]
+    fn formats_card_facts() {
+        use crate::preview::Card;
+        let c = Card {
+            author: "Daniel".into(),
+            duration: Some(3725),
+            views: Some(12_400),
+            date: "2026-12-18".into(),
+            ..Card::default()
+        };
+        assert_eq!(
+            card_meta(&c),
+            vec!["Daniel", "▶ 1:02:05", "12.4k views", "2026-12-18"]
+        );
+        assert_eq!(duration(222), "3:42");
+    }
+
+    #[test]
+    fn fits_image_cells() {
+        let font = FontSize {
+            width: 10,
+            height: 20,
+        };
+        assert_eq!(fit_cells((1000, 500), (100, 50), font), (100, 25));
+        assert_eq!(fit_cells((100, 1000), (100, 50), font), (10, 50));
+        assert_eq!(fit_cells((1, 1), (0, 0), font), (0, 0));
+    }
+
+    #[test]
+    fn ages() {
+        assert_eq!(age(5), "5s");
+        assert_eq!(age(125), "2m");
+        assert_eq!(age(7200), "2h");
+        assert_eq!(age(200000), "2d");
+    }
+}

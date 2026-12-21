@@ -150,7 +150,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/proto.rs` | Decodes the WeeChat binary messages and their color codes (`parse_colors`). |
 | `src/model.rs` | The buffers, lines and nicks. |
 | `src/app.rs` | The state and the keys. |
-| `src/ui.rs` | Draws the screen. |
+| `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests. `chat.rs` the chat and its rows, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, chip, tab). Each file has `use super::*`. |
 | `src/theme.rs` | The colors and the built-in themes. |
 | `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
 | `src/config.rs` | Reads the config and writes the `[ui]` table back. |
@@ -262,7 +262,7 @@ must change one, change its line too.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
 - The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
-  to colors of the theme (`ink()` in ui.rs), so bots fit the theme; extended colors stay 256
+  to colors of the theme (`ink()` in ui/chat.rs), so bots fit the theme; extended colors stay 256
   colors. A link is drawn over its color.
 - Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
   classic and rail styles a mention has its nick in the warning color and warm text.
@@ -392,7 +392,7 @@ must change one, change its line too.
   U+E0B4 at their ends, and `round_caps` gives each end the chip color in front and the color
   of the cell next to it behind. An active tab has the bg of the page; in minimal mode it runs
   into the row under it. The hover pill uses the same ends.
-- Animations use tachyonfx (`effects()` in ui.rs, `[ui] effects`, on by default): the header
+- Animations use tachyonfx (`effects()` in ui/mod.rs, `[ui] effects`, on by default): the header
   coalesces at start, a new line fades in, a popup sweeps in, F8 fades from the old theme. The
   loop draws at about 30 fps only while `app.fx.is_running()`.
 
@@ -402,7 +402,7 @@ must change one, change its line too.
   selects text like a terminal and copies it with OSC 52 when the button goes up (the client
   keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
 - Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a
-  pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui.rs).
+  pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui/popups.rs).
   Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
   A hovered nick also shows a small card under it (`hover_card`): mode, numbers, rank
   and its last message.
