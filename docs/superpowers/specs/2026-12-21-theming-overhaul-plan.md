@@ -1,6 +1,12 @@
 # tjattui, theming overhaul plan
 
-Date: 2026-12-21. Status: plan, ready to build. Read the repo `CLAUDE.md` first.
+Date: 2026-12-21. Read the repo `CLAUDE.md` first.
+
+Status (2026-12-21): done are popups with `Shadow` and a dark backdrop, the chat scrollbar,
+tachyonfx (phase 7 effects), readable nick colors, `/me`, Nerd Font icons with a plain
+fallback and a nick mark per theme (6.1, part of 2), identicons on the profile page (part of
+6.2), the link popup and the page tabs. Open: phase 1 tokens, the rest of 2 and 3, 4
+reactions, 5 cards, 6.3 SVG, 8 tooling.
 
 The goal: message lines, nicks, reactions, `/me` lines and link cards get a clear look of
 their own in each theme, and the UI uses all that ratatui 0.30, ratatui-image and the terminal
@@ -234,6 +240,21 @@ terminals tell the focus of the window, so keep each effect short.
 2. Update the F6 picker preview so it shows the same fixed scene.
 3. Update `docs/design/HANDOFF.md` on branch `design/handoff` with new screens (helper
    `/tmp/opencode/shot.sh` may be gone; the method is in `CLAUDE.md`, "Check the look").
+
+## More crates to consider
+
+Versions as the research of 2026-12-21 found them. Verify again before you add one.
+
+| Crate | Use here |
+| --- | --- |
+| `tui-big-text` 0.8 | A big name on the profile page, the empty state of a buffer |
+| `throbber-widgets-tui` 0.11 | A spinner while a preview loads or the relay connects |
+| `tui-textarea` | A real editor for the input: selection, undo, multi-line |
+| `nucleo` (helix) | Better fuzzy matching for C-k and C-f |
+| `palette` 0.7 | Oklch mixing for tints and nick colors (phase 1) |
+| `colorgrad` 0.9 | Gradients for rules and the header |
+| `tui-markdown` 0.3 | `*bold*`, `code` and quotes in messages |
+| `resvg` 0.51 | SVG art (phase 6.3) |
 
 ## Order and size
 
