@@ -40,6 +40,8 @@ pub struct Buffer {
     pub ptr: String,
     // Your nick in this buffer (local variable "nick").
     pub me: String,
+    // The IRC server (local variable "server").
+    pub server: String,
     pub number: i64,
     pub full_name: String,
     pub short_name: String,
@@ -95,8 +97,9 @@ impl Buffer {
 #[derive(Debug, Default)]
 pub struct State {
     pub buffers: Vec<Buffer>,
-    // The title and the text of each new private message or mention, for a notification.
-    pub alerts: Vec<(String, String)>,
+    // The full name of the buffer, the title and the text of each new private message or
+    // mention, for a notification.
+    pub alerts: Vec<(String, String, String)>,
 }
 
 pub enum Effect {
@@ -197,13 +200,11 @@ impl State {
                         b.count(&line, level);
                     }
                     let alert = (!line.own && (line.highlight || level >= 2)).then(|| {
-                        let nick = line.nick.clone().unwrap_or_default();
-                        let title = if b.kind == "private" {
-                            nick
-                        } else {
-                            format!("{nick} in {}", b.name())
+                        let title = match &line.nick {
+                            Some(n) if b.kind != "private" => format!("{n} in {}", b.name()),
+                            _ => b.name().to_string(),
                         };
-                        (title, line.message.clone())
+                        (b.full_name.clone(), title, line.message.clone())
                     });
                     b.push(line);
                     self.alerts.extend(alert);
@@ -290,6 +291,7 @@ impl State {
             if let Some(n) = vars.get("nick") {
                 b.me = n.clone();
             }
+            b.server = vars.get("server").cloned().unwrap_or_default();
         }
     }
 }
@@ -496,9 +498,10 @@ mod tests {
         assert_eq!(
             s.alerts,
             [
-                ("kim".to_string(), "from kim".to_string()),
-                ("bo in #a".to_string(), "from bo".to_string())
+                ("irc.x.kim", "kim", "from kim"),
+                ("irc.x.#a", "bo in #a", "from bo")
             ]
+            .map(|(b, t, m)| (b.to_string(), t.to_string(), m.to_string()))
         );
     }
 

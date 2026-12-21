@@ -15,7 +15,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   it off.
 - A right click on a message copies the whole message.
 - `/demo_pm <nick> <text>` in the demo chat sends a private message, for tests.
-
+- `/query <nick>` and `/join <channel>` open the buffer in tjattui, not only in WeeChat.
+- `d` on the profile page of a nick opens a private conversation with that nick.
 - The channel list shows the unread messages and mentions since your last visit at start,
   not only the ones that come while tjattui runs.
 
@@ -30,6 +31,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The keys panel of `F1` is as wide as its longest row, so no description is cut.
 - The `F1` label of minimal mode says what it hides: the channel list, the stat row and the
   footer.
+- The labels of `F1` fit their column, so the key after a label is in line with the others.
+- A hidden buffer gives no desktop notification.
+- A click on the private message chip opens the correct buffer when two servers have a nick of
+  the same name.
 - The install commands use `--locked`. Without it, cargo took a newer rustls that gives a
   deprecation warning.
 

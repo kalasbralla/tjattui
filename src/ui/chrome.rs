@@ -221,7 +221,7 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
             };
             (
                 format!("{} {}{more}", crate::icons::mail(), b.name()),
-                b.name().to_string(),
+                b.full_name.clone(),
             )
         });
     let mut right = Vec::new();

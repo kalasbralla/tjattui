@@ -78,6 +78,8 @@ pub(super) fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
             Span::raw(" "),
             chip("m", t().accent, t().overlay),
             Span::styled(" mention  ", Style::new().fg(t().dim)),
+            chip("d", t().accent, t().overlay),
+            Span::styled(" message  ", Style::new().fg(t().dim)),
             chip("l", t().accent, t().overlay),
             Span::styled(" links in the sidebar  ", Style::new().fg(t().dim)),
             chip("Tab", t().accent, t().overlay),

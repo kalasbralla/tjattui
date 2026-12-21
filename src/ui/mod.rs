@@ -42,7 +42,7 @@ pub const KEYS: [(&str, &str); 40] = [
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
     ("M-1 .. M-0", "buffer 1 to 10"),
-    ("M-a", "next private message, mention or activity"),
+    ("M-a", "next private message or activity"),
     ("M-h", "hide the buffer"),
     ("click", "a buffer, link, image, video or nick"),
     ("drag", "select text in the chat, it is copied"),
@@ -582,6 +582,14 @@ mod tests {
         let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
         assert!((4..=6).contains(&at), "line 5 is at row {at}");
         assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    // A label has its own column of 36 cells, before the key.
+    #[test]
+    fn toggles_fit_their_column() {
+        for (label, _) in crate::app::TOGGLES {
+            assert!(label.width() < 36, "{label}");
+        }
     }
 
     #[test]

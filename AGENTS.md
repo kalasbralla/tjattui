@@ -304,6 +304,10 @@ must change one, change its line too.
   `_buffer_line_added`, so not from the sync) gives a desktop notification with OSC 777
   (`notify` in app.rs, `[ui] notify`). Control codes are taken out of the text, which comes from
   others. The terminal decides when to show it: foot shows it only without focus.
+- `/query`, `/join` and their aliases `/q` and `/j` also open the buffer in the client (`opens`
+  and `App::follow` in app.rs), as WeeChat does. The buffer comes from the relay after the
+  command, so the client waits for it for at most 15 s, and a change of buffer by hand stops
+  the wait. `-noswitch` is respected. `d` on a profile page sends `/query`.
 - A right click on a message copies its whole text with OSC 52 (`Chat::texts`, one entry for
   each screen row).
 - The chat has a little air: an empty row under each day rule, and between two speakers by
@@ -375,7 +379,7 @@ must change one, change its line too.
   the rank, 8 number tiles and a week by hour heatmap at the top (facts in
   `src/profile.rs`); from 120 x 34 a band with talks with, top words and buffers; then its
   messages, links and images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
-  puts the nick in the input, Esc goes back.
+  puts the nick in the input, `d` opens a private conversation, Esc goes back.
 - The messages of a profile are drawn by `chat_rows` from a buffer with only the lines of the
   nick, so they look like the chat log, with day rules.
 - F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who

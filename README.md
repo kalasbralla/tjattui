@@ -315,7 +315,8 @@ to select and copy text (OSC 52). A right click on a message copies the whole me
 A private message opens its buffer under "direct messages" in the channel list. In minimal
 mode, which has no channel list, the header shows a chip with the sender (and `+n` for more
 senders). A click on the chip or `Alt-A` opens the conversation. To start one, type
-`/query <nick>`.
+`/query <nick>`, or press `d` on the profile page of the nick. `/query` and `/join` open the
+buffer in tjattui too.
 
 tjattui also asks the terminal for a desktop notification for each private message and
 mention (OSC 777). foot shows it when its window has no focus. Set `notify = false` in `[ui]`

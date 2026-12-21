@@ -21,7 +21,7 @@ use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
 pub const TOGGLES: [(&str, &str); 12] = [
-    ("minimal: no channel list, stat row or footer", "F4"),
+    ("minimal: only chat and sidebar", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
     ("dashboard: stat row", "F5"),
@@ -31,8 +31,8 @@ pub const TOGGLES: [(&str, &str); 12] = [
     ("nerd font icons", ""),
     ("animations", ""),
     ("channel name on a chip in the input", ""),
-    ("mentions panel: only the open channel", ""),
-    ("notify: private messages and mentions", ""),
+    ("mentions panel: open channel only", ""),
+    ("notify: private messages, mentions", ""),
 ];
 
 pub const MENU: [(&str, &str); 10] = [
@@ -60,7 +60,7 @@ pub enum Target {
     // A page: chat, gallery or daily.
     View(&'static str),
     Nick(String),
-    // A buffer by its short name.
+    // A buffer by its full name, else by its short name.
     Buffer(String),
     // Text for the input, as a reaction.
     Insert(String),
@@ -200,6 +200,8 @@ pub struct App {
     pub input: String,
     pub cursor: usize,
     pub scroll: usize,
+    // The server and the name of a buffer that a /query or a /join opens, and when it was sent.
+    follow: Option<(String, String, std::time::Instant)>,
     // Lines that came in the open buffer while it was scrolled back, since the last draw.
     pub keep: usize,
     pub chat_height: usize,
@@ -341,6 +343,7 @@ impl App {
             cursor: 0,
             scroll: 0,
             keep: 0,
+            follow: None,
             chat_height: 10,
             conn: Conn::Connecting,
             ui,
@@ -467,11 +470,12 @@ impl App {
                     }
                 }
                 self.scan_offers();
-                for (title, body) in std::mem::take(&mut self.state.alerts) {
-                    if self.ui.notify {
+                for (buffer, title, body) in std::mem::take(&mut self.state.alerts) {
+                    if self.ui.notify && !self.ui.hidden_buffers.contains(&buffer) {
                         notify(&title, &body);
                     }
                 }
+                self.follow_opened();
                 let after = self.buffer().map(|b| b.pushed);
                 if let (Some(a), Some(b)) = (before, after)
                     && self.scroll > 0
@@ -592,6 +596,7 @@ impl App {
     }
 
     fn select(&mut self, full_name: String) {
+        self.follow = None;
         self.glow();
         // The buffer that we leave is read up to its last line. The marker of the new one is
         // where we left it, if lines came after that.
@@ -950,6 +955,32 @@ impl App {
         self.hist = None;
         if let Some(b) = self.buffer() {
             self.send(format!("input {} {}", b.ptr, text));
+            self.follow = opens(&text).map(|(server, name)| {
+                let server = server.unwrap_or_else(|| b.server.clone());
+                (server, name, std::time::Instant::now())
+            });
+            self.follow_opened();
+        }
+    }
+
+    // Opens the buffer of the last /query or /join, once WeeChat has made it.
+    fn follow_opened(&mut self) {
+        let Some((server, name, at)) = &self.follow else {
+            return;
+        };
+        if at.elapsed().as_secs() >= 15 {
+            self.follow = None;
+            return;
+        }
+        let full = self
+            .state
+            .buffers
+            .iter()
+            .filter(|b| b.kind == "private" || b.kind == "channel")
+            .find(|b| b.server == *server && b.name().eq_ignore_ascii_case(name))
+            .map(|b| b.full_name.clone());
+        if let Some(full) = full {
+            self.select(full);
         }
     }
 
@@ -1348,11 +1379,11 @@ impl App {
                 self.open_profile(n);
             }
             Target::Buffer(name) => {
-                let full = self
-                    .state
-                    .buffers
+                let all = &self.state.buffers;
+                let full = all
                     .iter()
-                    .find(|b| b.name() == name)
+                    .find(|b| b.full_name == name)
+                    .or_else(|| all.iter().find(|b| b.name() == name))
                     .map(|b| b.full_name.clone());
                 if let Some(full) = full {
                     self.go_view("chat");
@@ -1422,6 +1453,14 @@ impl App {
             KeyCode::Char('l') => {
                 self.nick_filter = Some(nick);
                 self.profile = None;
+            }
+            // A private conversation. A draft in the input stays.
+            KeyCode::Char('d') => {
+                self.profile = None;
+                let draft = std::mem::replace(&mut self.input, format!("/query {nick}"));
+                self.submit();
+                self.input = draft;
+                self.cursor = self.input.chars().count();
             }
             KeyCode::Char('m') => {
                 let text = if self.input.is_empty() {
@@ -2356,6 +2395,34 @@ fn copy_osc52(text: &str) {
     let _ = out.flush();
 }
 
+// The server (from -server) and the name of the buffer that a /query or a /join opens. /q and
+// /j are the default aliases of WeeChat. Of a list of names, the first one opens.
+fn opens(text: &str) -> Option<(Option<String>, String)> {
+    let mut words = text.split_whitespace();
+    let cmd = words.next()?.to_lowercase();
+    if !["/query", "/q", "/join", "/j"].contains(&cmd.as_str()) {
+        return None;
+    }
+    let mut server = None;
+    while let Some(w) = words.next() {
+        match w {
+            "-server" => server = Some(words.next()?.to_string()),
+            "-noswitch" => return None,
+            _ => {
+                let name = w.split(',').next().filter(|n| !n.is_empty())?;
+                let bare = cmd.starts_with("/j") && !name.starts_with(['#', '&', '+', '!']);
+                let name = if bare {
+                    format!("#{name}")
+                } else {
+                    name.to_string()
+                };
+                return Some((server, name));
+            }
+        }
+    }
+    None
+}
+
 // OSC 777 asks the terminal for a desktop notification. foot shows it only when its window
 // has no focus (foot.ini(5), desktop-notifications). The text comes from others: no control codes.
 fn notify(title: &str, body: &str) {
@@ -2436,6 +2503,21 @@ mod tests {
         assert!(fuzzy("srm", "#stylesroom").is_some());
         assert!(fuzzy("xyz", "#stylesroom").is_none());
         assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
+    }
+
+    #[test]
+    fn finds_the_buffer_that_a_command_opens() {
+        let name = |s: &str| opens(s).map(|(srv, n)| (srv.unwrap_or_default(), n));
+        let some = |srv: &str, n: &str| Some((srv.to_string(), n.to_string()));
+        assert_eq!(name("/query zed hi there"), some("", "zed"));
+        assert_eq!(name("/q zed"), some("", "zed"));
+        assert_eq!(name("/query -server oftc zed"), some("oftc", "zed"));
+        assert_eq!(name("/join #a,#b key"), some("", "#a"));
+        assert_eq!(name("/j rust"), some("", "#rust"));
+        assert_eq!(name("/query -noswitch zed"), None);
+        assert_eq!(name("/join"), None);
+        assert_eq!(name("/msg zed hi"), None);
+        assert_eq!(name("say /query zed"), None);
     }
 
     #[test]
