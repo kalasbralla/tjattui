@@ -4440,7 +4440,11 @@ fn draw_nicks(
 // A click opens its buffer.
 fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
     let mut all: Vec<(i64, String, String, String, String)> = Vec::new();
-    for b in app.shown() {
+    let here = app.ui.mentions_here.then(|| app.current.clone()).flatten();
+    for b in app
+        .shown()
+        .filter(|b| here.as_ref().is_none_or(|h| *h == b.full_name))
+    {
         for l in b.lines.iter().filter(|l| l.highlight) {
             all.push((
                 l.time,

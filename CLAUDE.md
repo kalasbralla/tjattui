@@ -142,7 +142,8 @@ not a service.
 - The chat is always a box titled with the buffer, its members and its lines, also in minimal
   mode. A mention drops your nick at its start (`model::strip_me`, `Buffer::me` from the local
   variable `nick`): `tugg: hi` shows `hi`, in the chat and in the mentions panel. The mentions
-  panel names the buffer only when it is not the open one. A video site keeps its thumbnail in
+  panel names the buffer only when it is not the open one. `[ui] mentions_here` (F1) makes it
+  list only the mentions of the open buffer. A video site keeps its thumbnail in
   a narrow links panel.
 - The chat has a little air: an empty row under each day rule, and between two speakers by
   `[ui] air`: `pause` (default, when 3 minutes passed), `speaker` (each change) or `off`. A row
