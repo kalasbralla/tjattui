@@ -516,7 +516,7 @@ impl App {
     pub fn on_tick(&mut self) {
         self.check_config();
         self.ticks += 1;
-        if self.ticks % 30 == 0 {
+        if self.ticks.is_multiple_of(30) {
             self.save_marks();
         }
     }
