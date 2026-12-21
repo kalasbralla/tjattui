@@ -20,7 +20,7 @@ use crate::theme;
 use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 12] = [
+pub const TOGGLES: [(&str, &str); 13] = [
     ("minimal: only chat and sidebar", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
@@ -33,6 +33,7 @@ pub const TOGGLES: [(&str, &str); 12] = [
     ("channel name on a chip in the input", ""),
     ("mentions panel: open channel only", ""),
     ("notify: private messages, mentions", ""),
+    ("previews: download posted links", ""),
 ];
 
 pub const MENU: [(&str, &str); 10] = [
@@ -509,6 +510,9 @@ impl App {
     }
 
     pub fn request_previews(&mut self) {
+        if !self.ui.previews {
+            return;
+        }
         let Some(b) = self.buffer() else {
             return;
         };
@@ -755,6 +759,7 @@ impl App {
             u.input_chip,
             u.mentions_here,
             u.notify,
+            u.previews,
         ];
         v[i]
     }
@@ -774,6 +779,7 @@ impl App {
             &mut u.input_chip,
             &mut u.mentions_here,
             &mut u.notify,
+            &mut u.previews,
         ];
         if let Some(v) = v.into_iter().nth(i) {
             *v = !*v;

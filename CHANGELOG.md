@@ -14,6 +14,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - A desktop notification for each private message and mention (OSC 777). `[ui] notify` turns
   it off.
 - A right click on a message copies the whole message.
+- `[ui] previews = false` stops all previews, so tjattui connects only to your relay.
 - A home-manager module: `programs.tjattui` with `settings` for `config.toml`.
 - `nix flake check` runs clippy, the format checks and an end to end test against a real IRC
   server and WeeChat. CI runs it on x86_64 and aarch64, tests the install from source and looks

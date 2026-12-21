@@ -337,7 +337,10 @@ mention (OSC 777). foot shows it when its window has no focus. Set `notify = fal
 
 Previews are downloaded automatically for the newest links of the open buffer. This means that
 the sites of links that others post see your IP address. Video sites are queried with yt-dlp.
-Previews do not go to private, loopback or link-local addresses. [SECURITY.md](SECURITY.md)
+Previews do not go to private, loopback or link-local addresses.
+
+To stop all previews, set `previews = false` in `[ui]` (or on the `F1` page). Then tjattui
+connects only to your relay by itself. [SECURITY.md](SECURITY.md)
 has more.
 
 ## How it is built and tested

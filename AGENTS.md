@@ -216,6 +216,8 @@ must change one, change its line too.
   `HTTP`, which gave "bad message length 1213486160" before) and a TLS record (RFC 8446 5.1),
   and `relay::login` has a timeout of 10 s for the connect, the handshake and the init. The
   setup prints the error after `failed:`, the header shows it after `down:`.
+- `[ui] previews = false` (F1) stops all automatic downloads (`App::request_previews`), so the
+  client connects only to the relay. It is on by default.
 - Links come from other people. So previews do not go to private, loopback, link-local or
   CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
   8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the

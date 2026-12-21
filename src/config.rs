@@ -120,6 +120,8 @@ pub struct UiConfig {
     pub mentions_here: bool,
     // A desktop notification for a private message or a mention (OSC 777).
     pub notify: bool,
+    // Download previews of the links that others post.
+    pub previews: bool,
     // The cells of the nick column in the classic and rail styles, 3 to 20: with the sidebar,
     // and without it.
     pub nick_width: u16,
@@ -159,6 +161,7 @@ impl Default for UiConfig {
             input_chip: false,
             mentions_here: false,
             notify: true,
+            previews: true,
             nick_width: 12,
             nick_width_full: 12,
             air: Air::Pause,
@@ -346,6 +349,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("input_chip", input_chip, ui.input_chip);
     put!("mentions_here", mentions_here, ui.mentions_here);
     put!("notify", notify, ui.notify);
+    put!("previews", previews, ui.previews);
     put!("nick_width", nick_width, ui.nick_width as i64);
     put!(
         "nick_width_full",

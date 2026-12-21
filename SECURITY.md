@@ -27,6 +27,8 @@ The client downloads a preview for the newest links of the open buffer, without 
 Thus the site of a link sees your IP address and the User-Agent `tjattui/<version>`. Links of
 video sites go to `yt-dlp`. Video files go to `ffmpeg` and `ffprobe`.
 
+Set `previews = false` in `[ui]` to stop this. Then the client downloads nothing by itself.
+
 The client has these limits:
 
 - Previews do not go to private, loopback or link-local addresses, also not after a redirect.
