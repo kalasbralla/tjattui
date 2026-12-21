@@ -266,6 +266,8 @@ pub struct App {
     pub fx_theme: Option<(ratatui::style::Color, ratatui::style::Color)>,
     pub fx_popup: bool,
     pub fx_started: bool,
+    // The mention bubbles glow until then.
+    pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
     pub selection: Option<(Position, Position)>,
     pub search: Option<Search>,
@@ -373,6 +375,7 @@ impl App {
             fx_theme: None,
             fx_popup: false,
             fx_started: false,
+            pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
             selection: None,
             search: None,
@@ -445,6 +448,13 @@ impl App {
                     && (1..=3).contains(&b.saturating_sub(a))
                 {
                     self.fx_new_line = true;
+                    if self
+                        .buffer()
+                        .and_then(|b| b.lines.last())
+                        .is_some_and(|l| l.highlight)
+                    {
+                        self.glow();
+                    }
                 }
                 if self.buffer().is_none() {
                     let pick = self
@@ -514,7 +524,30 @@ impl App {
         self.previews.insert(url, p);
     }
 
+    fn glow(&mut self) {
+        self.pulse_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
+    }
+
+    pub fn pulsing(&self) -> bool {
+        self.ui.effects
+            && self
+                .pulse_until
+                .is_some_and(|u| std::time::Instant::now() < u)
+    }
+
+    // A wave from 0 to 1 with a period of 1.4 s while the mentions glow, else 0.
+    pub fn pulse(&self) -> f32 {
+        if !self.pulsing() {
+            return 0.0;
+        }
+        let s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| (d.as_millis() % 1_400_000) as f32 / 1000.0);
+        (1.0 - (s * std::f32::consts::TAU / 1.4).cos()) / 2.0
+    }
+
     fn select(&mut self, full_name: String) {
+        self.glow();
         // The buffer that we leave is read up to its last line. The marker of the new one is
         // where we left it, if lines came after that.
         if let Some(b) = self.buffer()
