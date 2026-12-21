@@ -1845,8 +1845,10 @@ fn draw_main(f: &mut Frame, app: &mut App) {
         (body.width * 3 / 10).clamp(34, 62)
     };
     let min_chat = if compact { 70 } else { 50 };
-    let side =
-        app.ui.side_panels && !app.ui.panels.is_empty() && body.width >= list_w + side_w + min_chat;
+    // The sidebar gets narrower to fit, down to 28 columns, before it hides.
+    let room = body.width.saturating_sub(list_w + min_chat);
+    let side_w = side_w.min(room);
+    let side = app.ui.side_panels && !app.ui.panels.is_empty() && side_w >= 28;
     let [list, center, right] = Layout::horizontal([
         Constraint::Length(list_w),
         Constraint::Fill(1),
@@ -2439,8 +2441,37 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
             Style::new().fg(t().dim).italic(),
         )));
     }
-    for r in wrap(&topic, inner_w) {
-        rows.push(Line::from(rainbow(&topic[r])).style(Style::new().bold()));
+    match &app.topic_edit {
+        // The edited text on an input field, with a block cursor.
+        Some((text, cur)) => {
+            let field = Style::new().fg(t().bright).bg(t().overlay);
+            let mut chars: Vec<String> = text.chars().map(String::from).collect();
+            chars.push(" ".to_string());
+            let mut row: Vec<Span> = Vec::new();
+            let mut w = 0;
+            for (i, c) in chars.into_iter().enumerate() {
+                let st = if i == *cur {
+                    field.add_modifier(Modifier::REVERSED)
+                } else {
+                    field
+                };
+                let sp = Span::styled(c, st);
+                if w + sp.width() > inner_w {
+                    row.push(Span::styled(" ".repeat(inner_w - w), field));
+                    rows.push(Line::from(std::mem::take(&mut row)));
+                    w = 0;
+                }
+                w += sp.width();
+                row.push(sp);
+            }
+            row.push(Span::styled(" ".repeat(inner_w.saturating_sub(w)), field));
+            rows.push(Line::from(row));
+        }
+        None => {
+            for r in wrap(&topic, inner_w) {
+                rows.push(Line::from(rainbow(&topic[r])).style(Style::new().bold()));
+            }
+        }
     }
     rows.push(Line::default());
     let changes: Vec<&model::Line> = b.lines.iter().rev().filter(|l| l.topic).collect();
@@ -2501,12 +2532,21 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
             title(&format!("topic of {}", b.name())),
         ]))
         .title_bottom(
-            Line::from(vec![
-                Span::styled(" e ", Style::new().fg(t().accent).bold()),
-                Span::styled("edit  ", Style::new().fg(t().dim)),
-                Span::styled("any other key ", Style::new().fg(t().accent).bold()),
-                Span::styled("closes ", Style::new().fg(t().dim)),
-            ])
+            Line::from(if app.topic_edit.is_some() {
+                vec![
+                    Span::styled(" Enter ", Style::new().fg(t().accent).bold()),
+                    Span::styled("set the topic  ", Style::new().fg(t().dim)),
+                    Span::styled("Esc ", Style::new().fg(t().accent).bold()),
+                    Span::styled("stop editing ", Style::new().fg(t().dim)),
+                ]
+            } else {
+                vec![
+                    Span::styled(" e ", Style::new().fg(t().accent).bold()),
+                    Span::styled("or a click edits  ", Style::new().fg(t().dim)),
+                    Span::styled("any other key ", Style::new().fg(t().accent).bold()),
+                    Span::styled("closes ", Style::new().fg(t().dim)),
+                ]
+            })
             .right_aligned(),
         )
         .padding(Padding::new(2, 2, 1, 1))

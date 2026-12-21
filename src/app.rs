@@ -215,6 +215,8 @@ pub struct App {
     // The popup with the full topic and its history.
     pub topic_view: bool,
     pub link_info: Option<String>,
+    // The topic while it is edited in its popup, and the cursor in chars.
+    pub topic_edit: Option<(String, usize)>,
     pub info_hits: Vec<(Rect, InfoHit)>,
     pub info_rect: Option<Rect>,
     pub menu_rect: Option<Rect>,
@@ -340,6 +342,7 @@ impl App {
             menu: false,
             topic_view: false,
             link_info: None,
+            topic_edit: None,
             info_hits: Vec::new(),
             info_rect: None,
             menu_rect: None,
@@ -723,6 +726,10 @@ impl App {
         ];
         if let Some(v) = v.into_iter().nth(i) {
             *v = !*v;
+        }
+        // A sidebar with no panels left gets the default panels again.
+        if i == 2 && self.ui.side_panels && self.ui.panels.is_empty() {
+            self.ui.panels = config::PANELS.iter().map(|p| p.to_string()).collect();
         }
         self.save();
     }
@@ -1479,14 +1486,14 @@ impl App {
         }
     }
 
-    // The topic goes to the input as a /topic command, to change and send.
-    fn edit_topic(&mut self) {
+    // The topic becomes editable in its popup; Enter sends it as /topic.
+    fn start_topic_edit(&mut self) {
         let topic = self
             .buffer()
             .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
             .unwrap_or_default();
-        self.input = format!("/topic {topic}");
-        self.cursor = self.input.chars().count();
+        let n = topic.chars().count();
+        self.topic_edit = Some((topic, n));
     }
 
     fn info_act(&mut self, h: InfoHit) {
@@ -1752,9 +1759,13 @@ impl App {
                 }
                 if self.topic_view {
                     if self.info_rect.is_some_and(|r| r.contains(pos)) {
-                        self.edit_topic();
+                        if self.topic_edit.is_none() {
+                            self.start_topic_edit();
+                        }
+                    } else {
+                        self.topic_edit = None;
+                        self.topic_view = false;
                     }
-                    self.topic_view = false;
                     return;
                 }
                 if self.link_info.is_some() {
@@ -2058,9 +2069,51 @@ impl App {
         if self.topic_view {
             if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                 self.quit = true;
+                return;
+            }
+            if let Some((text, cur)) = self.topic_edit.as_mut() {
+                let at = |s: &str, c: usize| s.char_indices().nth(c).map_or(s.len(), |(i, _)| i);
+                let n = text.chars().count();
+                match k.code {
+                    KeyCode::Enter => {
+                        let topic = text.trim().to_string();
+                        if let Some(b) = self.buffer() {
+                            self.send(format!("input {} /topic {topic}", b.ptr));
+                        }
+                        self.toast("topic sent".to_string());
+                        self.topic_edit = None;
+                        self.topic_view = false;
+                    }
+                    KeyCode::Esc => self.topic_edit = None,
+                    KeyCode::Left => *cur = cur.saturating_sub(1),
+                    KeyCode::Right => *cur = (*cur + 1).min(n),
+                    KeyCode::Home => *cur = 0,
+                    KeyCode::End => *cur = n,
+                    KeyCode::Backspace if *cur > 0 => {
+                        let i = at(text, *cur - 1);
+                        text.remove(i);
+                        *cur -= 1;
+                    }
+                    KeyCode::Delete if *cur < n => {
+                        let i = at(text, *cur);
+                        text.remove(i);
+                    }
+                    KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        text.clear();
+                        *cur = 0;
+                    }
+                    KeyCode::Char(c) => {
+                        let i = at(text, *cur);
+                        text.insert(i, c);
+                        *cur += 1;
+                    }
+                    _ => {}
+                }
+                return;
             }
             if k.code == KeyCode::Char('e') {
-                self.edit_topic();
+                self.start_topic_edit();
+                return;
             }
             self.topic_view = false;
             return;

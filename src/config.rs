@@ -116,7 +116,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            minimal: false,
+            minimal: true,
             buffer_list: true,
             side_panels: true,
             stats: true,

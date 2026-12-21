@@ -57,8 +57,8 @@ not a service.
   `docs/superpowers/specs/`.
 - The header has no channel chip. The topic is a rainbow of the nick palette of the theme (else
   its accents); a click opens a popup with the full topic and the history of changes (lines
-  with the tag `irc_topic`, `Line::topic`). `e` or a click in it puts `/topic <topic>` in the
-  input to edit. The theming plan is
+  with the tag `irc_topic`, `Line::topic`). `e` or a click in it makes the topic an input
+  field in the popup (`App::topic_edit`); Enter sends `/topic`, Esc stops editing. The theming plan is
   `docs/superpowers/specs/2026-12-21-theming-overhaul-plan.md`.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
@@ -185,6 +185,9 @@ not a service.
 - Check the look without a window: run the client in tmux, `capture-pane -e`, then charm-freeze
   to SVG with `-b` set to the theme bg, and `rsvg-convert` to PNG. freeze drops the color of
   bold text that follows a color code, so faint bold text in the PNG is not a bug.
+- Minimal mode with the sidebar is the default (`minimal = true`). The sidebar gets narrower
+  to fit, down to 28 columns, before it hides. F2 with no panels left (all closed with `×`)
+  brings back the default panels.
 - The layout is responsive. Below 90 columns or 16 rows the client is minimal, also with
   `minimal = false`. The sidebar shows when the chat keeps 50 columns (70 in minimal mode). A
   thumbnail in the images grid has the size of the chat thumbnail, so the protocol is not
