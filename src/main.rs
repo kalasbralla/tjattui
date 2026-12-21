@@ -9,6 +9,7 @@ mod profile;
 mod proto;
 mod react;
 mod relay;
+mod setup;
 mod theme;
 mod transfer;
 mod ui;
@@ -32,6 +33,13 @@ use crate::app::App;
 async fn main() -> Result<()> {
     // reqwest is built with rustls-no-provider, so it needs a process default provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
+    let asked = std::env::args().nth(1).as_deref() == Some("setup");
+    if asked || (config::needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin())) {
+        setup::run(&config::path()).await?;
+        if asked {
+            return Ok(());
+        }
+    }
     let cfg = config::load()?;
     theme::init(cfg.theme, cfg.ui.theme.as_deref());
     let (tx, mut rx) = unbounded_channel();

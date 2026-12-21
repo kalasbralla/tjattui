@@ -360,7 +360,7 @@ Expected: no warnings, `test result: ok`, the 4 new tests among them.
 nix develop -c cargo build --release
 t=$(mktemp -d)
 nix shell nixpkgs#weechat -c weechat-headless --dir "$t/wc" \
-  -r "/set relay.network.bind_address 127.0.0.1;/set relay.network.password screens;/relay add weechat 9411" >/dev/null 2>&1 &
+  -r "/set relay.network.bind_address 127.0.0.1;/set relay.network.password screens;/relay add ipv4.weechat 9411" >/dev/null 2>&1 &
 wc=$!; sleep 3
 printf 'tcp://127.0.0.1:9411\nwrong\n127.0.0.1:9411\nscreens\n' | XDG_CONFIG_HOME="$t/cfg" target/release/tjattui setup
 ls -l "$t/cfg/tjattui"; grep -E "^(url|password_command)" "$t/cfg/tjattui/config.toml"
@@ -506,7 +506,7 @@ mkdir -p "$tmp/weechat/python/autoload" "$tmp/config/tjattui" "$tmp/state" docs/
 cp scripts/seed.py "$tmp/weechat/python/autoload/"
 printf '[ui]\neffects = false\n' >"$tmp/config/tjattui/config.toml"
 weechat-headless --dir "$tmp/weechat" \
-  -r "/set relay.network.bind_address 127.0.0.1;/set relay.network.password screens;/relay add weechat $port" \
+  -r "/set relay.network.bind_address 127.0.0.1;/set relay.network.password screens;/relay add ipv4.weechat $port" \
   >/dev/null 2>&1 &
 wc=$!
 for _ in $(seq 50); do

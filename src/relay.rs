@@ -130,12 +130,8 @@ pub fn spawn(
     tx
 }
 
-async fn session(
-    url: &str,
-    password: &str,
-    events: &UnboundedSender<Event>,
-    cmds: &mut UnboundedReceiver<String>,
-) -> Result<()> {
+// Connect, log in and ask the version, the same steps as a real session.
+async fn login(url: &str, password: &str) -> Result<(Rx, Tx, Vec<u8>, String)> {
     let (mut rx, mut tx) = timeout(Duration::from_secs(10), connect(url))
         .await
         .context("connect timed out")?
@@ -177,6 +173,21 @@ async fn session(
         },
         Err(_) => bail!("relay closed the connection after init (wrong password?)"),
     };
+    Ok((rx, tx, acc, version))
+}
+
+// The setup uses this to test an address and a password.
+pub async fn check(url: &str, password: &str) -> Result<String> {
+    Ok(login(url, password).await?.3)
+}
+
+async fn session(
+    url: &str,
+    password: &str,
+    events: &UnboundedSender<Event>,
+    cmds: &mut UnboundedReceiver<String>,
+) -> Result<()> {
+    let (mut rx, mut tx, mut acc, version) = login(url, password).await?;
 
     for c in sync_commands() {
         tx.send(&c).await?;

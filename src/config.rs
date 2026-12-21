@@ -232,6 +232,12 @@ pub fn path() -> PathBuf {
     base.join("tjattui").join("config.toml")
 }
 
+// No file and not both overrides: a new user, who gets the setup.
+pub fn needs_setup() -> bool {
+    !path().exists()
+        && (env::var_os("TJATTUI_URL").is_none() || env::var_os("TJATTUI_PASSWORD").is_none())
+}
+
 pub fn load() -> Result<Settings> {
     let path = path();
     let cfg: Config = match fs::read_to_string(&path) {
@@ -247,7 +253,7 @@ pub fn load() -> Result<Settings> {
     let url = env::var("TJATTUI_URL").ok().or(cfg.url);
     let Some(url) = url else {
         bail!(
-            "no relay url: set `url` in {} or TJATTUI_URL",
+            "no relay url: run `tjattui setup`, or set `url` in {} or TJATTUI_URL",
             path.display()
         );
     };
@@ -276,7 +282,7 @@ pub fn load() -> Result<Settings> {
                 .to_string()
         }
         (None, None) => bail!(
-            "no password: set `password_command` in {} or TJATTUI_PASSWORD",
+            "no password: run `tjattui setup`, or set `password_command` in {} or TJATTUI_PASSWORD",
             path.display()
         ),
     };
