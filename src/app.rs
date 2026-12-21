@@ -48,6 +48,16 @@ pub enum Target {
     Url(String),
     Menu,
     Topic,
+    // The popup with the facts of a link and where it was posted.
+    Info(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InfoHit {
+    Open,
+    Copy,
+    // A line by its time and text.
+    Jump(i64, String),
 }
 
 const HINT_KEYS: &str = "asdfghjklqwertyuiopzxcvbnm";
@@ -194,6 +204,9 @@ pub struct App {
     pub menu: bool,
     // The popup with the full topic and its history.
     pub topic_view: bool,
+    pub link_info: Option<String>,
+    pub info_hits: Vec<(Rect, InfoHit)>,
+    pub info_rect: Option<Rect>,
     pub menu_rect: Option<Rect>,
     pub buffer_hits: Vec<(Rect, String)>,
     // From the last draw: the body, the edges that a drag moves, the sidebar panels, and the
@@ -307,6 +320,9 @@ impl App {
             viewer: None,
             menu: false,
             topic_view: false,
+            link_info: None,
+            info_hits: Vec::new(),
+            info_rect: None,
             menu_rect: None,
             buffer_hits: Vec::new(),
             body: Rect::default(),
@@ -1197,6 +1213,7 @@ impl App {
             Target::Url(u) => self.open_url(&u, browser),
             Target::Menu => self.menu = true,
             Target::Topic => self.topic_view = true,
+            Target::Info(u) => self.link_info = Some(u),
         }
     }
 
@@ -1356,6 +1373,28 @@ impl App {
         hits.sort_by_key(|h| std::cmp::Reverse(h.time));
         hits.truncate(40);
         hits
+    }
+
+    fn info_act(&mut self, h: InfoHit) {
+        let Some(url) = self.link_info.clone() else {
+            return;
+        };
+        match h {
+            InfoHit::Open => {
+                self.link_info = None;
+                self.open_url(&url, false);
+            }
+            InfoHit::Copy => {
+                copy_osc52(&url);
+                self.toast("link copied".to_string());
+            }
+            InfoHit::Jump(time, message) => {
+                self.link_info = None;
+                self.scroll = 0;
+                self.jump = Some((time, message.clone()));
+                self.flash = Some((time, message, std::time::Instant::now()));
+            }
+        }
     }
 
     fn go_hit(&mut self, i: usize) {
@@ -1584,6 +1623,14 @@ impl App {
                 }
                 if self.topic_view {
                     self.topic_view = false;
+                    return;
+                }
+                if self.link_info.is_some() {
+                    match find(&self.info_hits, pos) {
+                        Some(h) => self.info_act(h),
+                        None if self.info_rect.is_some_and(|r| r.contains(pos)) => {}
+                        None => self.link_info = None,
+                    }
                     return;
                 }
                 if self.menu {
@@ -1831,6 +1878,39 @@ impl App {
         }
         if self.menu {
             self.on_menu_key(k);
+            return;
+        }
+        if self.link_info.is_some() {
+            let jumps: Vec<InfoHit> = self
+                .info_hits
+                .iter()
+                .filter(|(_, h)| matches!(h, InfoHit::Jump(..)))
+                .map(|(_, h)| h.clone())
+                .fold(Vec::new(), |mut v, h| {
+                    if !v.contains(&h) {
+                        v.push(h);
+                    }
+                    v
+                });
+            match k.code {
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.quit = true
+                }
+                KeyCode::Char('o') | KeyCode::Enter => self.info_act(InfoHit::Open),
+                KeyCode::Char('y') => self.info_act(InfoHit::Copy),
+                KeyCode::Char('j') => {
+                    if let Some(h) = jumps.into_iter().next() {
+                        self.info_act(h);
+                    }
+                }
+                KeyCode::Char(c @ '1'..='9') => {
+                    if let Some(h) = jumps.into_iter().nth(c as usize - '1' as usize) {
+                        self.info_act(h);
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => self.link_info = None,
+                _ => {}
+            }
             return;
         }
         if self.topic_view {

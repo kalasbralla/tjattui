@@ -88,6 +88,10 @@ not a service.
 - Animations use tachyonfx (`effects()` in ui.rs, `[ui] effects`, on by default): the header
   coalesces at start, a new line fades in, a popup sweeps in, F8 fades from the old theme. The
   loop draws at about 30 fps only while `app.fx.is_running()`.
+- A click on a card of the links panel opens a popup like a search result (`draw_link_info`):
+  the address as crumbs, the title, the facts, the text and the thumbnail, then the posts of the
+  link with the replies of the next 15 minutes. A click on a post, `j` or `1`-`5` jumps to it
+  in the chat; `o` opens the link and `y` copies it. A hint label still opens the link.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

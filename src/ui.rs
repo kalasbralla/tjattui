@@ -15,7 +15,7 @@ use tachyonfx::{Interpolation, Motion, fx};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
-    App, Conn, Drag, ICON_ROW, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
+    App, Conn, Drag, ICON_ROW, InfoHit, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
     hint_label, panel_size,
 };
 use crate::config::{MsgStyle, PANELS, UiConfig};
@@ -187,6 +187,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_hints(f, app);
     draw_menu(f, app);
     draw_topic(f, app);
+    draw_link_info(f, app);
     draw_picker(f, app);
     draw_switcher(f, app);
     draw_search(f, app);
@@ -1621,6 +1622,262 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         };
         app.hits.push((hit, Target::Topic));
     }
+}
+
+// A link as a search result: the address, the title, the facts and the text, then each post of
+// it in the buffer with the replies after it. A click on a post jumps to it in the chat.
+fn draw_link_info(f: &mut Frame, app: &mut App) {
+    app.info_hits.clear();
+    app.info_rect = None;
+    let Some(url) = app.link_info.clone() else {
+        return;
+    };
+    let Some(b) = app.buffer() else {
+        app.link_info = None;
+        return;
+    };
+    let area = f.area();
+    let w = 96.min(area.width.saturating_sub(4)).max(30);
+    let iw = w.saturating_sub(4) as usize;
+    let card = match app.previews.get(&url) {
+        Some(Preview::Card(c)) => Some(c.card.clone()),
+        _ => None,
+    };
+    let small = match app.previews.get(&url) {
+        Some(Preview::Card(c)) => c
+            .thumb
+            .as_ref()
+            .and_then(|t| t.mini.as_ref())
+            .map(|m| (m.cols, m.rows)),
+        _ => None,
+    };
+    let gap = small.map_or(0, |(c, _)| c as usize + 2);
+    let tw = iw.saturating_sub(gap).max(10);
+    // (row, what a click on it does)
+    let mut rows: Vec<(Line<'static>, Option<InfoHit>)> = Vec::new();
+    let shown = url
+        .split_once("://")
+        .map_or(url.as_str(), |(_, r)| r)
+        .trim_end_matches('/');
+    let shown = shown.strip_prefix("www.").unwrap_or(shown);
+    let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
+    let crumbs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let mut addr = vec![Span::styled(
+        host.to_string(),
+        Style::new().fg(t().success).bold(),
+    )];
+    for c in crumbs.iter().take(4) {
+        addr.push(Span::styled(" › ", Style::new().fg(t().dim)));
+        addr.push(Span::styled(c.to_string(), Style::new().fg(t().soft)));
+    }
+    let addr = fit_spans(addr, tw);
+    rows.push((Line::from(addr), Some(InfoHit::Open)));
+    let title_text = card
+        .as_ref()
+        .map(|c| c.title.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| shown.to_string());
+    for r in wrap(&title_text, tw).into_iter().take(2) {
+        rows.push((
+            Line::from(Span::styled(
+                title_text[r].to_string(),
+                Style::new().fg(t().accent).bold().underlined(),
+            )),
+            Some(InfoHit::Open),
+        ));
+    }
+    if let Some(c) = &card {
+        let mut facts = vec![Span::styled(
+            c.site.clone(),
+            Style::new().fg(t().accent2).bold(),
+        )];
+        for m in card_meta(c) {
+            facts.push(Span::styled(format!(" · {m}"), Style::new().fg(t().dim)));
+        }
+        rows.push((Line::from(fit_spans(facts, tw)), None));
+        for r in wrap(&c.text, tw).into_iter().take(5) {
+            rows.push((
+                Line::from(Span::styled(
+                    c.text[r].to_string(),
+                    Style::new().fg(t().soft),
+                )),
+                None,
+            ));
+        }
+    } else {
+        let state = match app.previews.get(&url) {
+            Some(Preview::Loading) => "loading the page",
+            _ => "no preview of this page",
+        };
+        rows.push((
+            Line::from(Span::styled(state, Style::new().fg(t().dim).italic())),
+            None,
+        ));
+    }
+    while rows.len() < small.map_or(0, |(_, r)| r) {
+        rows.push((Line::default(), None));
+    }
+    rows.push((Line::default(), None));
+    // The posts of the link, newest first, each with the lines that came in the 15 minutes
+    // after it.
+    let now = Local::now().timestamp();
+    let posts: Vec<usize> = b
+        .lines
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, l)| l.urls.iter().any(|r| l.message[r.clone()] == url))
+        .map(|(i, _)| i)
+        .take(5)
+        .collect();
+    rows.push((
+        Line::from(vec![
+            title("discussion"),
+            Span::styled(
+                match posts.len() {
+                    1 => "posted once".to_string(),
+                    n => format!("posted {n} times"),
+                },
+                Style::new().fg(t().dim),
+            ),
+        ]),
+        None,
+    ));
+    for (n, &i) in posts.iter().enumerate() {
+        let l = &b.lines[i];
+        let who = nick_of(l);
+        let jump = InfoHit::Jump(l.time, l.message.clone());
+        rows.push((
+            Line::from(vec![
+                chip((n + 1).to_string(), t().bg, t().accent2),
+                Span::raw(" "),
+                Span::styled(who.clone(), Style::new().fg(nick_color(&who)).bold()),
+                Span::styled(
+                    format!("  {} · {} ago", clock(l.time), age(now - l.time)),
+                    Style::new().fg(t().dim),
+                ),
+            ]),
+            Some(jump.clone()),
+        ));
+        let text = l.message.replace(url.as_str(), "🔗");
+        let text = text.trim();
+        if !text.is_empty() && text != "🔗" {
+            rows.push((
+                Line::from(vec![
+                    Span::raw("    "),
+                    Span::styled(
+                        fit_left(text, iw.saturating_sub(4)),
+                        Style::new().fg(t().fg),
+                    ),
+                ]),
+                Some(jump.clone()),
+            ));
+        }
+        let replies = b.lines[i + 1..]
+            .iter()
+            .filter(|r| matches!(r.kind, Kind::Msg | Kind::Action))
+            .take_while(|r| r.time - l.time <= 900)
+            .take(4);
+        for r in replies {
+            let rn = nick_of(r);
+            rows.push((
+                Line::from(vec![
+                    Span::styled("    ↳ ", Style::new().fg(t().line)),
+                    Span::styled(rn.clone(), Style::new().fg(nick_color(&rn))),
+                    Span::styled(
+                        format!(
+                            " {}",
+                            fit_left(&r.message, iw.saturating_sub(8 + rn.width()))
+                        ),
+                        Style::new().fg(t().soft),
+                    ),
+                ]),
+                Some(InfoHit::Jump(r.time, r.message.clone())),
+            ));
+        }
+    }
+    let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let rect = centered(area, w, h);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .title(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
+            title("link"),
+        ]))
+        .title_bottom(
+            Line::from(vec![
+                Span::styled(" o ", Style::new().fg(t().accent).bold()),
+                Span::styled("open  ", Style::new().fg(t().dim)),
+                Span::styled("y ", Style::new().fg(t().accent).bold()),
+                Span::styled("copy  ", Style::new().fg(t().dim)),
+                Span::styled("j 1-5 ", Style::new().fg(t().accent).bold()),
+                Span::styled("jump  ", Style::new().fg(t().dim)),
+                Span::styled("Esc ", Style::new().fg(t().accent).bold()),
+                Span::styled("close ", Style::new().fg(t().dim)),
+            ])
+            .right_aligned(),
+        )
+        .padding(Padding::horizontal(1))
+        .border_style(Style::new().fg(t().accent2))
+        .style(Style::new().bg(t().surface).fg(t().fg));
+    let inner = block.inner(rect);
+    lift(f, rect, true);
+    let hits: Vec<(Rect, InfoHit)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (*i as u16) < inner.height)
+        .filter_map(|(i, (_, h))| {
+            h.clone().map(|h| {
+                (
+                    Rect {
+                        y: inner.y + i as u16,
+                        height: 1,
+                        ..inner
+                    },
+                    h,
+                )
+            })
+        })
+        .collect();
+    f.render_widget(
+        Paragraph::new(rows.into_iter().map(|(l, _)| l).collect::<Vec<_>>()).block(block),
+        rect,
+    );
+    if let Some((c, r)) = small
+        && let Some(m) = app
+            .previews
+            .get_mut(&url)
+            .and_then(Preview::thumb_mut)
+            .and_then(|t| t.mini.as_mut())
+    {
+        let slot = Rect {
+            x: inner.right().saturating_sub(c),
+            y: inner.y,
+            width: c.min(inner.width),
+            height: (r as u16).min(inner.height),
+        };
+        f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+    }
+    app.info_hits = hits;
+    app.info_rect = Some(rect);
+}
+
+// The spans cut to w cells.
+fn fit_spans(spans: Vec<Span<'static>>, w: usize) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut left = w;
+    for s in spans {
+        let sw = s.width();
+        if sw <= left {
+            left -= sw;
+            out.push(s);
+        } else {
+            out.push(Span::styled(fit_left(&s.content, left), s.style));
+            break;
+        }
+    }
+    out
 }
 
 // The full topic, then the changes of the topic, newest first.
@@ -3553,9 +3810,10 @@ fn draw_link_cards(
         ));
         f.render_widget(p, inner);
     }
+    // A click opens the popup of the link, a hint label opens the link.
     for (r, url) in hits {
         app.spots.push((r.x, r.y, Target::Url(url.clone())));
-        app.hits.push((r, Target::Url(url)));
+        app.hits.push((r, Target::Info(url)));
     }
 }
 
