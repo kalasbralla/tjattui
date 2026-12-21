@@ -276,6 +276,8 @@ pub struct App {
     pub chat_rect: Rect,
     // The sidebar was on screen in the last draw.
     pub side_shown: bool,
+    // A mention was on screen in the last draw.
+    pub mention_shown: bool,
     pub selection: Option<(Position, Position)>,
     pub search: Option<Search>,
     // The line that the next draw puts in the middle, and the one that it lights up.
@@ -386,6 +388,7 @@ impl App {
             pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
             side_shown: true,
+            mention_shown: false,
             selection: None,
             search: None,
             jump: None,
@@ -544,15 +547,26 @@ impl App {
                 .is_some_and(|u| std::time::Instant::now() < u)
     }
 
-    // A wave from 0 to 1 with a period of 1.4 s while the mentions glow, else 0.
+    // The glow of mentions: a wave from 0 to 1 every 1.4 s in the 6 s after a new mention or a
+    // change of buffer, else a slow soft breath of 3 s up to 0.35.
     pub fn pulse(&self) -> f32 {
-        if !self.pulsing() {
+        if !self.ui.effects {
             return 0.0;
         }
         let s = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| (d.as_millis() % 1_400_000) as f32 / 1000.0);
-        (1.0 - (s * std::f32::consts::TAU / 1.4).cos()) / 2.0
+            .map_or(0.0, |d| (d.as_millis() % 4_200_000) as f32 / 1000.0);
+        let wave = |p: f32| (1.0 - (s * std::f32::consts::TAU / p).cos()) / 2.0;
+        if self.pulsing() {
+            wave(1.4)
+        } else {
+            0.35 * wave(3.0)
+        }
+    }
+
+    // A mention is on screen and breathes, so the loop draws 10 times a second.
+    pub fn breathing(&self) -> bool {
+        self.ui.effects && self.mention_shown
     }
 
     fn select(&mut self, full_name: String) {

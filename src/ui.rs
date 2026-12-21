@@ -117,6 +117,8 @@ fn nick_spans(nick: &str, color: Color) -> Vec<Span<'static>> {
 }
 
 thread_local! {
+    // The glow of mentions in this frame (App::pulse), for the classic and rail styles.
+    static GLOW: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     // True while the sidebar is on screen, for the width of the nick column.
     static SIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     // The colors of the nicks of the open buffer, each one of its own (Theme::assign).
@@ -2956,9 +2958,11 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             jump: app.jump.as_ref().map(|(t, m)| (*t, m.as_str())),
             flash,
             pulse: app.pulse(),
+            shine: app.pulsing(),
         },
     );
     let len = b.lines.len().max(1);
+    app.mention_shown = chat.mention;
     app.jump = None;
     if std::mem::take(&mut app.fx_new_line) && chat.scroll == 0 && app.ui.effects {
         let n = (chat.newest as u16).min(inner.height);
@@ -3095,6 +3099,8 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
 
 pub struct Chat {
     pub rows: Vec<Line<'static>>,
+    // A mention is on the screen.
+    pub mention: bool,
     pub scroll: usize,
     // The first screen row, the URL and the cells of each image slot that is fully on the
     // screen.
@@ -3178,6 +3184,8 @@ pub struct ChatOpts<'a> {
     pub flash: Option<(i64, &'a str)>,
     // From 0 to 1 and back: the glow of the mention bubbles.
     pub pulse: f32,
+    // The 6 s after a new mention: a shine sweeps over its text.
+    pub shine: bool,
 }
 
 pub fn chat_rows(
@@ -3195,7 +3203,9 @@ pub fn chat_rows(
         jump,
         flash,
         pulse,
+        shine,
     } = opts;
+    GLOW.set(pulse);
     let is = |l: &model::Line, t: Option<(i64, &str)>| {
         t.is_some_and(|(time, msg)| l.time == time && l.message == msg)
     };
@@ -3285,7 +3295,7 @@ pub fn chat_rows(
         };
         let v = short.as_ref().unwrap_or(v);
         let body = match ui.style {
-            MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse),
+            MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse, shine),
             MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps, nick_w(ui) - 1),
             MsgStyle::Classic => line_rows(v, older, width, ui.timestamps, nick_w(ui)),
         };
@@ -3368,6 +3378,9 @@ pub fn chat_rows(
         slots.sort_by_key(|s| s.0);
     }
     let below = spans.iter().filter(|&&(_, end, _)| end <= scroll).count();
+    let mention = spans
+        .iter()
+        .any(|&(start, end, l)| l.highlight && start < scroll + height && end > scroll);
     let newest = spans.first().map_or(0, |&(s, e, _)| e - s);
     let urls = spans
         .into_iter()
@@ -3391,6 +3404,7 @@ pub fn chat_rows(
         lines.push(row.line);
     }
     Chat {
+        mention,
         rows: lines,
         scroll,
         slots,
@@ -3731,10 +3745,15 @@ fn nick_of(l: &model::Line) -> String {
 fn styles(l: &model::Line, color: Color) -> (Style, Style) {
     match l.kind {
         // A mention: the nick in the warning color and warm text, with no background.
-        Kind::Msg if l.highlight => (
-            Style::new().fg(t().warning).bold(),
-            Style::new().fg(theme::mix(t().warning, t().bright, 0.45)),
-        ),
+        Kind::Msg if l.highlight => {
+            let g = GLOW.get();
+            (
+                Style::new()
+                    .fg(theme::mix(t().bright, t().warning, 0.6 * g))
+                    .bold(),
+                Style::new().fg(theme::mix(t().warning, t().bright, 0.35 + 0.3 * g)),
+            )
+        }
         Kind::Msg => (Style::new().fg(color).bold(), Style::new().fg(t().fg)),
         Kind::Action => (
             Style::new().fg(color).bold(),
@@ -3942,6 +3961,7 @@ fn slack_rows(
     width: usize,
     timestamps: bool,
     pulse: f32,
+    shine: bool,
 ) -> Vec<Row> {
     let nick = nick_of(l);
     let color = nick_color(&nick);
@@ -4001,7 +4021,7 @@ fn slack_rows(
     }
     // Mentions and your own messages are speech bubbles. A mention glows while pulse moves.
     if talk && l.highlight && !l.message.is_empty() {
-        out.extend(mention_rows(l, text_w, pulse));
+        out.extend(mention_rows(l, text_w, pulse, shine));
         return out;
     }
     if l.kind == Kind::Msg && l.own && !l.message.is_empty() {
@@ -4070,14 +4090,14 @@ fn slack_rows(
 
 // A message that mentions you: no background, but a glowing bar at the left and warm text. While
 // the glow runs (pulse > 0), a shine sweeps over the text, once every 1.4 s.
-fn mention_rows(l: &model::Line, text_w: usize, pulse: f32) -> Vec<Row> {
-    let bar = theme::mix(t().warning, t().bg, 0.8 + 0.2 * pulse);
+fn mention_rows(l: &model::Line, text_w: usize, pulse: f32, shine: bool) -> Vec<Row> {
+    let bar = theme::mix(t().warning, t().bg, 0.55 + 0.45 * pulse);
     let warm = theme::mix(t().warning, t().bright, 0.45);
     let base = Style::new().fg(warm);
     let rows = wrap(&l.message, text_w);
     let total = l.message.chars().count().max(1) as f32;
     // Where the shine is, from 0 to 1, and the chars of the text before each row.
-    let shine = (pulse > 0.0).then(|| {
+    let shine = shine.then(|| {
         let ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());

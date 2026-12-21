@@ -157,6 +157,9 @@ not a service.
   under the input, so it does not touch the bottom edge.
 - Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
   classic and rail styles a mention has its nick in the warning color and warm text.
+- A mention on screen breathes: a soft glow of 3 s up to 0.35 (`App::pulse`, `GLOW` for the
+  classic and rail styles), drawn 10 times a second while `App::breathing` (about 2 % CPU). The
+  6 s after a new mention pulse strongly with the shine.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

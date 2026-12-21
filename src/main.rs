@@ -99,6 +99,9 @@ async fn main() -> Result<()> {
                 _ = tick.tick() => app.on_tick(),
                 // About 30 frames a second while an animation runs.
                 _ = tokio::time::sleep(Duration::from_millis(33)), if app.fx.is_running() || app.pulsing() => {}
+                // A mention on screen breathes slowly: 10 frames a second are enough.
+                _ = tokio::time::sleep(Duration::from_millis(100)),
+                    if app.breathing() && !app.fx.is_running() && !app.pulsing() => {}
             }
             if app.quit {
                 app.save_marks();
