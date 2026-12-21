@@ -7,6 +7,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Fixed
+
+- The chat stays in place when new lines come while you are scrolled back.
+
 ## [0.1.0] - 2026-12-21
 
 The first public release. tjattui is a terminal client for the WeeChat relay protocol. AI

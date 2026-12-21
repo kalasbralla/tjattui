@@ -1074,7 +1074,7 @@ fn shade(n: u64, max: u64) -> &'static str {
     }
 }
 
-// The stats of one day: the numbers, the hours, a leaderboard, who talks when, awards, words and
+// The stats of one day: the numbers, the hours, a leaderboard, who talks when, words and
 // mentions. Left and Right go to the other days.
 fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
     let back = app.daily.unwrap_or(0);
@@ -1263,81 +1263,10 @@ fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
         rows.push(Line::from(spans));
     }
     f.render_widget(Paragraph::new(rows), inner);
-    // Awards, words and mentions.
-    let [awards, words, ment] = Layout::horizontal([
-        Constraint::Fill(2),
-        Constraint::Fill(1),
-        Constraint::Fill(1),
-    ])
-    .spacing(1)
-    .areas(bottom);
-    let block = panel(title("awards"));
-    let inner = block.inner(awards);
-    f.render_widget(block, awards);
-    let award = |icon: &str, name: &str, who: Option<&daily::Talker>, what: String| {
-        Line::from(vec![
-            Span::styled(format!("{icon} "), Style::new().fg(t().warning).bold()),
-            Span::styled(format!("{name:<14}"), Style::new().fg(t().soft)),
-            match who {
-                Some(tk) => Span::styled(
-                    format!("{:<14}", fit_left(&tk.nick, 14)),
-                    Style::new().fg(nick_color(&tk.nick)).bold(),
-                ),
-                None => Span::styled("-", Style::new().fg(t().dim)),
-            },
-            Span::styled(what, Style::new().fg(t().dim)),
-        ])
-    };
-    let mut rows = vec![
-        award(
-            "✎",
-            "chatterbox",
-            d.board.first(),
-            d.board
-                .first()
-                .map_or(String::new(), |t| format!("{} messages", t.msgs)),
-        ),
-        award(
-            "☀",
-            "early bird",
-            d.early(),
-            d.early().map_or(String::new(), |t| clock(t.first)),
-        ),
-        award(
-            "☾",
-            "night owl",
-            d.late(),
-            d.late().map_or(String::new(), |t| clock(t.last)),
-        ),
-        award(
-            "↗",
-            "link dropper",
-            d.most(|t| t.links),
-            d.most(|t| t.links)
-                .map_or(String::new(), |t| format!("{} links", t.links)),
-        ),
-        award(
-            "?",
-            "curious",
-            d.most(|t| t.questions),
-            d.most(|t| t.questions)
-                .map_or(String::new(), |t| format!("{} questions", t.questions)),
-        ),
-    ];
-    if let Some((nick, text)) = &d.longest {
-        let tk = d.board.iter().find(|t| &t.nick == nick);
-        rows.push(award(
-            "¶",
-            "novelist",
-            tk,
-            format!("{} chars", text.chars().count()),
-        ));
-        rows.push(Line::from(Span::styled(
-            fit_left(&format!("  “{text}”"), inner.width as usize),
-            Style::new().fg(t().soft).italic(),
-        )));
-    }
-    f.render_widget(Paragraph::new(rows), inner);
+    // Words and mentions.
+    let [words, ment] = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
+        .spacing(1)
+        .areas(bottom);
     let list = |f: &mut Frame, a: Rect, name: &str, items: &[(String, usize)], nicks: bool| {
         let block = panel(title(name));
         let inner = block.inner(a);
@@ -2970,6 +2899,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             flash,
             pulse: app.pulse(),
             shine: app.pulsing(),
+            keep: app.keep,
         },
     );
     let len = b.lines.len().max(1);
@@ -3098,6 +3028,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         app.jump_rect = Some(r);
     }
     app.scroll = chat.scroll;
+    app.keep = 0;
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
     // The edge after the nick column can be dragged, in the classic and rail styles.
@@ -3208,6 +3139,8 @@ pub struct ChatOpts<'a> {
     pub pulse: f32,
     // The 6 s after a new mention: a shine sweeps over its text.
     pub shine: bool,
+    // Lines that came while the chat was scrolled back: the scroll grows by their rows.
+    pub keep: usize,
 }
 
 pub fn chat_rows(
@@ -3226,6 +3159,7 @@ pub fn chat_rows(
         flash,
         pulse,
         shine,
+        keep,
     } = opts;
     GLOW.set(pulse);
     let is = |l: &model::Line, t: Option<(i64, &str)>| {
@@ -3233,7 +3167,7 @@ pub fn chat_rows(
     };
     // The rows of the jump target, from the bottom, once the loop has passed it.
     let mut target: Option<(usize, usize)> = None;
-    let enough = |n: usize, target: Option<(usize, usize)>| match (jump, target) {
+    let enough = |n: usize, target: Option<(usize, usize)>, scroll: usize| match (jump, target) {
         (Some(_), None) => false,
         (_, Some((s, e))) => n > (s + e) / 2 + height / 2,
         _ => n >= height + scroll,
@@ -3241,6 +3175,10 @@ pub fn chat_rows(
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let addr = |l: &model::Line| l as *const model::Line as usize;
+    // The newest line that was there before the kept lines came.
+    let mut scroll = scroll;
+    let mut old = (scroll > 0 && keep > 0 && keep < b.lines.len())
+        .then(|| addr(&b.lines[b.lines.len() - 1 - keep]));
     let (reacts, hidden) = crate::react::reactions(&b.lines);
     let hidden: HashSet<usize> = hidden.into_iter().map(|i| addr(&b.lines[i])).collect();
     let reacts: HashMap<usize, Vec<crate::react::Reaction>> = reacts
@@ -3272,6 +3210,10 @@ pub fn chat_rows(
     let mut pending: std::collections::VecDeque<&model::Line> = Default::default();
     while let Some(l) = pending.pop_front().or_else(|| iter.next()) {
         let start = rows.len();
+        if old.is_some_and(|o| addr(l) <= o) {
+            scroll += start;
+            old = None;
+        }
         if l.kind == Kind::Event && pending.is_empty() {
             let mut run = vec![l];
             while let Some(o) = iter.peek()
@@ -3295,7 +3237,7 @@ pub fn chat_rows(
                 {
                     rows.push(day_rule(b, l.time, width));
                 }
-                if enough(rows.len(), target) {
+                if enough(rows.len(), target, scroll) {
                     break;
                 }
                 continue;
@@ -3371,7 +3313,7 @@ pub fn chat_rows(
         {
             rows.push(day_rule(b, l.time, width));
         }
-        if enough(rows.len(), target) {
+        if enough(rows.len(), target, scroll) {
             break;
         }
     }
@@ -5543,6 +5485,32 @@ mod tests {
         let at = rows.iter().position(|r| r.ends_with("line 5")).unwrap();
         assert!((4..=6).contains(&at), "line 5 is at row {at}");
         assert_eq!(chat.rows[at].style.bg, Some(t().mention));
+    }
+
+    #[test]
+    fn keeps_the_view_when_lines_come() {
+        use crate::preview::tests;
+        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let shown = |b: &Buffer, keep| {
+            let opts = ChatOpts {
+                keep,
+                ..ChatOpts::default()
+            };
+            let chat = chat_rows(b, 40, 10, 12, &ui, &Cache::default(), opts);
+            chat.rows.iter().map(text).collect::<Vec<String>>()
+        };
+        let before = shown(&b, 0);
+        let mut more = b.lines[..3].to_vec();
+        for (i, l) in more.iter_mut().enumerate() {
+            l.message = format!("new {i}");
+        }
+        b.lines.extend(more);
+        assert_eq!(shown(&b, 3), before);
     }
 
     #[test]

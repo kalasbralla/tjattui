@@ -199,6 +199,8 @@ pub struct App {
     pub input: String,
     pub cursor: usize,
     pub scroll: usize,
+    // Lines that came in the open buffer while it was scrolled back, since the last draw.
+    pub keep: usize,
     pub chat_height: usize,
     pub conn: Conn,
     pub ui: UiConfig,
@@ -335,6 +337,7 @@ impl App {
             input: String::new(),
             cursor: 0,
             scroll: 0,
+            keep: 0,
             chat_height: 10,
             conn: Conn::Connecting,
             ui,
@@ -459,6 +462,11 @@ impl App {
                 }
                 self.scan_offers();
                 let after = self.buffer().map(|b| b.pushed);
+                if let (Some(a), Some(b)) = (before, after)
+                    && self.scroll > 0
+                {
+                    self.keep += (b - a) as usize;
+                }
                 if let (Some(a), Some(b)) = (before, after)
                     && (1..=3).contains(&b.saturating_sub(a))
                 {

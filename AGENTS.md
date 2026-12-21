@@ -344,6 +344,8 @@ must change one, change its line too.
 - A popup floats (`lift`): the screen behind it goes dark (not for the theme picker, which is
   a live preview) and a ratatui `Shadow` with the `dimmed` effect falls to its lower right. A
   scrollbar shows at the right edge of the chat only while it is scrolled back.
+- While the chat is scrolled back, new lines do not move the view: the scroll grows by their
+  rows (`App::keep`, `ChatOpts::keep`).
 - A click on a card of the links panel opens a popup like a search result (`draw_link_info`):
   the address as crumbs, the title, the facts, the text and the thumbnail, then the posts of the
   link with the replies of the next 15 minutes. A click on a post, `j` or `1`-`5` jumps to it
