@@ -92,6 +92,8 @@ pub struct UiConfig {
     pub image_size: ImageSize,
     // The images in a row of the images panel.
     pub grid_cols: u16,
+    // Short animations (tachyonfx): a new line fades in, popups sweep in, F8 fades the theme.
+    pub effects: bool,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -120,6 +122,7 @@ impl Default for UiConfig {
             hide_image_urls: true,
             image_size: ImageSize::Medium,
             grid_cols: 3,
+            effects: true,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -270,6 +273,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("hide_image_urls", hide_image_urls, ui.hide_image_urls);
     put!("image_size", image_size, ui.image_size.name());
     put!("grid_cols", grid_cols, ui.grid_cols as i64);
+    put!("effects", effects, ui.effects);
     put!(
         "panels",
         panels,

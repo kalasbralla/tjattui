@@ -230,6 +230,13 @@ pub struct App {
     // The last drawn screen, the inner area of the chat, and the start and end of a text
     // selection that a drag makes there.
     pub screen: ratatui::buffer::Buffer,
+    // The running animations, the time of the last frame, and what starts one at the next draw.
+    pub fx: tachyonfx::EffectManager<&'static str>,
+    pub fx_last: std::time::Instant,
+    pub fx_new_line: bool,
+    pub fx_theme: Option<(ratatui::style::Color, ratatui::style::Color)>,
+    pub fx_popup: bool,
+    pub fx_started: bool,
     pub chat_rect: Rect,
     pub selection: Option<(Position, Position)>,
     pub search: Option<Search>,
@@ -324,6 +331,12 @@ impl App {
             gallery: false,
             tile_cols: crate::preview::TILE_COLS,
             screen: Default::default(),
+            fx: Default::default(),
+            fx_last: std::time::Instant::now(),
+            fx_new_line: false,
+            fx_theme: None,
+            fx_popup: false,
+            fx_started: false,
             chat_rect: Rect::default(),
             selection: None,
             search: None,
@@ -376,6 +389,7 @@ impl App {
             }
             Event::Down(reason) => self.conn = Conn::Down(reason),
             Event::Message(m) => {
+                let before = self.buffer().map(|b| b.lines.len());
                 match self
                     .state
                     .apply(&m, self.current.as_deref(), &self.ui.ignored_nicks)
@@ -390,6 +404,12 @@ impl App {
                     }
                 }
                 self.scan_offers();
+                let after = self.buffer().map(|b| b.lines.len());
+                if let (Some(a), Some(b)) = (before, after)
+                    && (1..=3).contains(&b.saturating_sub(a))
+                {
+                    self.fx_new_line = true;
+                }
                 if self.buffer().is_none() {
                     let pick = self
                         .shown()
@@ -681,6 +701,8 @@ impl App {
     }
 
     fn random_theme(&mut self) {
+        let old = theme::get();
+        self.fx_theme = Some((old.fg, old.bg));
         theme::select(theme::random_other());
         let name = theme::get().name.clone();
         self.toast(format!("theme {name}"));

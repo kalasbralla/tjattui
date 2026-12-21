@@ -11,6 +11,7 @@ use ratatui::widgets::{
     ScrollbarOrientation, ScrollbarState, Shadow, Sparkline,
 };
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
+use tachyonfx::{Interpolation, Motion, fx};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{
@@ -87,6 +88,8 @@ fn nick_color(nick: &str) -> Color {
 }
 
 thread_local! {
+    // The area of the popup of this frame, for its sweep in.
+    static POPUP: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
     // True while the sidebar draws its panels as sections of one box.
     static SECTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -188,6 +191,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_switcher(f, app);
     draw_search(f, app);
     draw_viewer(f, app);
+    effects(f, app);
 }
 
 fn menu_button(f: &mut Frame, app: &mut App, x: u16, y: u16) {
@@ -325,9 +329,52 @@ fn lift(f: &mut Frame, rect: Rect, dim: bool) {
             }
         }
     }
+    POPUP.set(Some(rect));
     let shadow = Shadow::custom(ratatui::widgets::dimmed()).offset(Offset::new(2, 1));
     f.render_widget(&shadow, rect);
     f.render_widget(Clear, rect);
+}
+
+// The animations of tachyonfx run over the drawn buffer, at the end of each frame.
+fn effects(f: &mut Frame, app: &mut App) {
+    let now = std::time::Instant::now();
+    let dt = (now - app.fx_last).min(std::time::Duration::from_millis(50));
+    app.fx_last = now;
+    let popup = POPUP.take();
+    if !app.ui.effects {
+        app.fx_theme = None;
+        return;
+    }
+    let area = f.area();
+    if !app.fx_started {
+        app.fx_started = true;
+        let header = Rect { height: 1, ..area };
+        app.fx
+            .add_effect(fx::coalesce((900, Interpolation::QuadOut)).with_area(header));
+    }
+    if let Some((fg, bg)) = app.fx_theme.take() {
+        app.fx.add_unique_effect(
+            "theme",
+            fx::fade_from(fg, bg, (450, Interpolation::QuadOut)).with_area(area),
+        );
+    }
+    if let Some(r) = popup
+        && !app.fx_popup
+    {
+        app.fx.add_unique_effect(
+            "popup",
+            fx::sweep_in(
+                Motion::UpToDown,
+                6,
+                0,
+                t().surface,
+                (220, Interpolation::QuadOut),
+            )
+            .with_area(r),
+        );
+    }
+    app.fx_popup = popup.is_some();
+    app.fx.process_effects(dt, f.buffer_mut(), area);
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -2084,6 +2131,16 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     );
     let len = b.lines.len().max(1);
     app.jump = None;
+    if std::mem::take(&mut app.fx_new_line) && chat.scroll == 0 && app.ui.effects {
+        let n = (chat.newest as u16).min(inner.height);
+        let r = Rect {
+            y: inner.bottom() - n,
+            height: n,
+            ..inner
+        };
+        app.fx
+            .add_effect(fx::fade_from_fg(t().bg, (600, Interpolation::QuadOut)).with_area(r));
+    }
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
     // A scrollbar on the right edge, only while the chat is scrolled back.
     if chat.scroll > 0 {
@@ -2203,6 +2260,8 @@ pub struct Chat {
     pub nicks: Vec<(usize, usize, usize, String)>,
     // The lines of the buffer below the screen, for the scrollbar.
     pub below: usize,
+    // The rows of the newest line, at the bottom.
+    pub newest: usize,
 }
 
 // The part of a link on one row. start is true when the part has the start of the URL.
@@ -2412,6 +2471,7 @@ pub fn chat_rows(
         slots.sort_by_key(|s| s.0);
     }
     let below = spans.iter().filter(|&&(_, end, _)| end <= scroll).count();
+    let newest = spans.first().map_or(0, |&(s, e, _)| e - s);
     let urls = spans
         .into_iter()
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
@@ -2439,6 +2499,7 @@ pub fn chat_rows(
         links,
         nicks,
         below,
+        newest,
     }
 }
 

@@ -94,6 +94,8 @@ async fn main() -> Result<()> {
                     }
                 }
                 _ = tick.tick() => app.on_tick(),
+                // About 30 frames a second while an animation runs.
+                _ = tokio::time::sleep(Duration::from_millis(33)), if app.fx.is_running() => {}
             }
             if app.quit {
                 app.save_marks();
