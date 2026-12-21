@@ -2941,6 +2941,24 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let x = (lead_w(&app.ui) + 2) as u16;
     for (row, url, rows, cols, small, cut) in chat.slots {
+        if url.starts_with("shape:") {
+            let col = url
+                .split(':')
+                .nth(2)
+                .and_then(|c| c.parse::<u16>().ok())
+                .unwrap_or(0);
+            let slot = Rect {
+                x: inner.x + col,
+                y: inner.y + row as u16,
+                width: inner.width.saturating_sub(col).min(cols),
+                height: 1,
+            };
+            if let Some(p) = app.shape(&url) {
+                f.render_stateful_widget(StatefulImage::default(), slot, p);
+                DRAWN.with_borrow_mut(|d| d.push(slot));
+            }
+            continue;
+        }
         let widget = match cut {
             Some(clip_top) => StatefulImage::default().resize(Resize::Crop(Some(CropOptions {
                 clip_top,
@@ -3809,13 +3827,32 @@ fn slack_rows(
     let mut out = Vec::new();
     if talk && !cont {
         let avatar = if l.highlight { t().warning } else { color };
-        let mut spans = vec![
-            Span::styled(
-                format!(" {}  ", crate::icons::nick(&t().name)),
-                Style::new().fg(avatar),
-            ),
-            Span::styled(nick.clone(), Style::new().fg(color).bold()),
-        ];
+        // The nick of a mention is a pill that pulses with the glow.
+        let mut spans = if l.highlight {
+            let (a, b) = caps();
+            let glow = theme::mix(t().warning, t().bg, 0.3 + 0.5 * pulse);
+            vec![
+                Span::styled(
+                    format!(" {} ", crate::icons::nick(&t().name)),
+                    Style::new().fg(avatar),
+                ),
+                Span::styled(
+                    format!("{a}{nick}{b}"),
+                    Style::new()
+                        .fg(theme::mix(t().bg, t().bright, pulse * 0.6))
+                        .bg(glow)
+                        .bold(),
+                ),
+            ]
+        } else {
+            vec![
+                Span::styled(
+                    format!(" {}  ", crate::icons::nick(&t().name)),
+                    Style::new().fg(avatar),
+                ),
+                Span::styled(nick.clone(), Style::new().fg(color).bold()),
+            ]
+        };
         if timestamps {
             spans.push(Span::styled(
                 format!("  {}", clock(l.time)),
@@ -3829,11 +3866,7 @@ fn slack_rows(
     // Mentions and your own messages are speech bubbles. A mention glows while pulse moves.
     if l.kind == Kind::Msg && (l.highlight || l.own) && !l.message.is_empty() {
         let c = if l.highlight {
-            theme::mix(
-                theme::mix(t().accent2, t().warning, pulse),
-                t().bg,
-                0.2 + 0.14 * pulse,
-            )
+            theme::mix(t().warning, t().bg, 0.2)
         } else {
             theme::mix(t().accent, t().bg, 0.22)
         };
@@ -3891,7 +3924,8 @@ fn slack_rows(
         }
         out.push(row);
     }
-    if let Some(bg) = tint {
+    // Your own messages are bubbles in this style, so a header row of yours gets no band.
+    if let Some(bg) = tint.filter(|_| !l.own) {
         for row in &mut out {
             row.line = std::mem::take(&mut row.line).style(Style::new().bg(bg));
         }
@@ -3909,13 +3943,26 @@ fn bubble(l: &model::Line, text_w: usize, c: Color) -> Vec<Row> {
         .max()
         .unwrap_or(0);
     let pad = " ".repeat(AVATAR_W - 1);
-    let edge = |a: &str, mid: &str, b: &str| {
-        Row::new(Line::from(vec![
-            Span::raw(pad.clone()),
-            Span::styled(format!("{a}{}{b}", mid.repeat(bw + 2)), Style::new().fg(c)),
-        ]))
+    // The top and the bottom row are images with round corners (App::shape).
+    let hex = match c {
+        Color::Rgb(r, g, b) => format!("{r:02x}{g:02x}{b:02x}"),
+        _ => "000000".to_string(),
     };
-    let mut out = vec![edge("▟", "▄", "▖")];
+    let cols = bw + 4;
+    let edge = |top: bool| Row {
+        image: Some((
+            format!(
+                "shape:{}:{}:{cols}:{hex}",
+                if top { "top" } else { "bot" },
+                AVATAR_W - 1
+            ),
+            1,
+            cols as u16,
+            false,
+        )),
+        ..Row::new(Line::raw(""))
+    };
+    let mut out = vec![edge(true)];
     let base = Style::new().fg(t().bright);
     for r in rows {
         let w = l.message[r.clone()].width();
@@ -3944,7 +3991,7 @@ fn bubble(l: &model::Line, text_w: usize, c: Color) -> Vec<Row> {
         row.line.push_span(Span::styled("▌", Style::new().fg(c)));
         out.push(row);
     }
-    out.push(edge("▝", "▀", "▘"));
+    out.push(edge(false));
     out
 }
 
@@ -4929,9 +4976,11 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 4, 0, &ui, &Cache::default(), ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[1], format!("   ▟{}▖", "▄".repeat(13)));
         assert_eq!(rows[2], "   ▐ hello there ▌");
-        assert_eq!(rows[3], format!("   ▝{}▘", "▀".repeat(13)));
+        let keys: Vec<&str> = chat.slots.iter().map(|s| s.1.as_str()).collect();
+        assert_eq!(keys.len(), 2);
+        assert!(keys[0].starts_with("shape:top:3:15:"));
+        assert!(keys[1].starts_with("shape:bot:3:15:"));
     }
 
     #[test]

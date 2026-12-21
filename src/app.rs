@@ -256,6 +256,8 @@ pub struct App {
     pub tile_cols: u16,
     // The identicons of nicks, by nick and theme.
     pub avatars: std::collections::HashMap<String, preview::Mini>,
+    // The round edges of speech bubbles, by their key and the theme.
+    pub shapes: std::collections::HashMap<String, StatefulProtocol>,
     // The last drawn screen, the inner area of the chat, and the start and end of a text
     // selection that a drag makes there.
     pub screen: ratatui::buffer::Buffer,
@@ -365,6 +367,7 @@ impl App {
             gallery: false,
             tile_cols: crate::preview::TILE_COLS,
             avatars: Default::default(),
+            shapes: Default::default(),
             hover: None,
             hover_nick: None,
             pointer: false,
@@ -1814,6 +1817,23 @@ impl App {
                 th.mini = Some(preview::tile(&self.picker, &th.full, cols, bg));
             }
         }
+    }
+
+    // A key "shape:<top|bot>:<col>:<cols>:<rrggbb>" of a bubble edge.
+    pub fn shape(&mut self, key: &str) -> Option<&mut StatefulProtocol> {
+        let mut p = key.strip_prefix("shape:")?.split(':');
+        let top = p.next()? == "top";
+        let _col = p.next()?;
+        let cols: u16 = p.next()?.parse().ok()?;
+        let v = u32::from_str_radix(p.next()?, 16).ok()?;
+        let fill = ratatui::style::Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let bg = theme::get().bg;
+        let picker = &self.picker;
+        Some(
+            self.shapes
+                .entry(format!("{key}:{}", theme::get().name))
+                .or_insert_with(|| preview::bubble_edge(picker, top, cols, fill, bg)),
+        )
     }
 
     pub fn avatar(&mut self, nick: &str, cols: u16) -> &mut preview::Mini {

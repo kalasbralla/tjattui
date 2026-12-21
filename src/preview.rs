@@ -151,6 +151,63 @@ pub fn round(img: &DynamicImage, bg: ratatui::style::Color) -> DynamicImage {
     DynamicImage::ImageRgba8(out)
 }
 
+// The top or the bottom row of a speech bubble: a fill with round corners of nearly a row, from
+// the middle of the first cell to the middle of the last, on bg. The middle rows have the half
+// block sides that meet it.
+pub fn bubble_edge(
+    picker: &Picker,
+    top: bool,
+    cols: u16,
+    fill: ratatui::style::Color,
+    bg: ratatui::style::Color,
+) -> StatefulProtocol {
+    let rgb = |c: ratatui::style::Color| match c {
+        ratatui::style::Color::Rgb(r, g, b) => [r as f32, g as f32, b as f32],
+        _ => [0.0; 3],
+    };
+    let (f, b) = (rgb(fill), rgb(bg));
+    let fs = picker.font_size();
+    let (fw, fh) = (fs.width.max(1) as f32, fs.height.max(1) as f32);
+    let w = (cols as f32 * fw) as u32;
+    let h = fh as u32;
+    let (x0, x1) = (fw / 2.0, w as f32 - fw / 2.0);
+    let r = (fh * 0.8).min((x1 - x0) / 2.0);
+    let mut img = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        // The distance from the open edge: the top row is round at its top.
+        let py = if top {
+            y as f32 + 0.5
+        } else {
+            h as f32 - y as f32 - 0.5
+        };
+        for x in 0..w {
+            let px = x as f32 + 0.5;
+            let k = if px < x0 || px > x1 {
+                // Half a pixel of soft edge at the sides.
+                (0.5 - (x0 - px).max(px - x1)).clamp(0.0, 1.0)
+            } else {
+                let cx = if px < x0 + r {
+                    Some(x0 + r)
+                } else if px > x1 - r {
+                    Some(x1 - r)
+                } else {
+                    None
+                };
+                match cx {
+                    Some(cx) if py < r => {
+                        let d = ((px - cx).powi(2) + (py - r).powi(2)).sqrt();
+                        (r - d + 0.5).clamp(0.0, 1.0)
+                    }
+                    _ => 1.0,
+                }
+            };
+            let m = |i: usize| (f[i] * k + b[i] * (1.0 - k)).round() as u8;
+            img.put_pixel(x, y, image::Rgba([m(0), m(1), m(2), 255]));
+        }
+    }
+    picker.new_resize_protocol(DynamicImage::ImageRgba8(img))
+}
+
 // A 5 x 5 identicon of the nick, mirrored as a GitHub avatar, in a square of cols cells.
 pub fn identicon(
     picker: &Picker,
