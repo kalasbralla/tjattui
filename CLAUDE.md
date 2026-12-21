@@ -128,8 +128,9 @@ not a service.
   text stays in the column of the other messages. The nick of a mention is a pill that pulses
   for 6 s (`App::pulse`, `pulse_until`) after a new mention or a change of buffer; the loop
   draws at 30 fps only then. Your header rows have no band.
-- Each nick of the open buffer has a color of its own (`Theme::assign`, set each frame in the
-  `NICKS` thread local that `nick_color` reads): a free entry of the palette, else a hue at the
+- Each nick of the open buffer has a color of its own (`Theme::assign`, in the `NICKS`
+  thread local that `nick_color` reads; made again only when the nicks or the theme change, as
+  it takes about 60 ms for 650 nicks): a free entry of the palette, else a hue at the
   golden angle. Colors near `accent`, `accent2` and `warning` are left out, as the header, the
   footer and mentions use them; the topic rainbow uses only the accents.
 - The look of a nick is part of the theme (`NickLook`: bold, pill, underline, brackets;

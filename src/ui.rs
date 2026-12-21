@@ -123,6 +123,9 @@ thread_local! {
     static SIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     // The colors of the nicks of the open buffer, each one of its own (Theme::assign).
     static NICKS: std::cell::RefCell<HashMap<String, Color>> = std::cell::RefCell::new(HashMap::new());
+    // The theme and the names that NICKS was made for. Theme::assign takes about 60 ms for a
+    // channel of 650 nicks, so it runs only when they change.
+    static NICKS_OF: std::cell::RefCell<(usize, Vec<String>)> = const { std::cell::RefCell::new((usize::MAX, Vec::new())) };
     // The images of this frame. A popup removes the ones under it, as a sixel would cover it.
     static DRAWN: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
     // The area of the popup of this frame, for its sweep in.
@@ -265,7 +268,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         v
     });
-    NICKS.set(t().assign(&names));
+    let key = (theme::index(), names);
+    if NICKS_OF.with_borrow(|k| *k != key) {
+        NICKS.set(t().assign(&key.1));
+        NICKS_OF.set(key);
+    }
     DRAWN.with_borrow_mut(Vec::clear);
     app.hits.clear();
     app.spots.clear();
