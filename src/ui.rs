@@ -3864,13 +3864,12 @@ fn slack_rows(
         out.push(row);
     }
     // Mentions and your own messages are speech bubbles. A mention glows while pulse moves.
-    if l.kind == Kind::Msg && (l.highlight || l.own) && !l.message.is_empty() {
-        let c = if l.highlight {
-            theme::mix(t().warning, t().bg, 0.2)
-        } else {
-            theme::mix(t().accent, t().bg, 0.22)
-        };
-        out.extend(bubble(l, text_w, c));
+    if talk && l.highlight && !l.message.is_empty() {
+        out.extend(mention_rows(l, text_w, pulse));
+        return out;
+    }
+    if l.kind == Kind::Msg && l.own && !l.message.is_empty() {
+        out.extend(bubble(l, text_w, theme::mix(t().accent, t().bg, 0.22)));
         return out;
     }
     let (lead, text_style) = match l.kind {
@@ -3929,6 +3928,60 @@ fn slack_rows(
         for row in &mut out {
             row.line = std::mem::take(&mut row.line).style(Style::new().bg(bg));
         }
+    }
+    out
+}
+
+// A message that mentions you: no background, but a glowing bar at the left and warm text. While
+// the glow runs (pulse > 0), a shine sweeps over the text, once every 1.4 s.
+fn mention_rows(l: &model::Line, text_w: usize, pulse: f32) -> Vec<Row> {
+    let bar = theme::mix(t().warning, t().bg, 0.8 + 0.2 * pulse);
+    let warm = theme::mix(t().warning, t().bright, 0.45);
+    let base = Style::new().fg(warm);
+    let rows = wrap(&l.message, text_w);
+    let total = l.message.chars().count().max(1) as f32;
+    // Where the shine is, from 0 to 1, and the chars of the text before each row.
+    let shine = (pulse > 0.0).then(|| {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        (ms % 1400) as f32 / 1400.0 * 1.4 - 0.2
+    });
+    let mut before = 0usize;
+    let mut out = Vec::new();
+    for r in rows {
+        let n = l.message[r.clone()].chars().count();
+        let (spans, links) = styled_range(&l.message, r, &l.urls, &l.paint, base);
+        let spans = match shine {
+            Some(s) => {
+                let mut v = Vec::new();
+                let mut i = before;
+                for sp in spans {
+                    if sp.style.fg != Some(warm) {
+                        i += sp.content.chars().count();
+                        v.push(sp);
+                        continue;
+                    }
+                    for ch in sp.content.chars() {
+                        let d = (i as f32 / total - s).abs();
+                        let k = (1.0 - d * 8.0).clamp(0.0, 1.0);
+                        let mut st = sp.style.fg(theme::mix(t().bright, warm, k));
+                        if k > 0.4 {
+                            st = st.bold();
+                        }
+                        v.push(Span::styled(ch.to_string(), st));
+                        i += 1;
+                    }
+                }
+                v
+            }
+            None => spans,
+        };
+        before += n;
+        out.push(text_row(
+            vec![Span::raw("  "), Span::styled("┃ ", Style::new().fg(bar))],
+            (spans, links),
+        ));
     }
     out
 }

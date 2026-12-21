@@ -121,13 +121,16 @@ not a service.
   The reaction line is hidden, and the message gets a row of chips (emoji and count, accent
   when one is yours). A click on a chip puts the same reaction in the input. IRCv3
   `+draft/react` tags are not read yet.
-- In the slack style a mention and your own message are speech bubbles (`bubble()`). The top
+- In the slack style a mention has no background (`mention_rows`): a `┃` bar in the warning
+  color, warm text, and while it glows a shine sweeps over the text, from the clock at draw
+  time so it follows the scroll.
+- In the slack style your own message is a speech bubble (`bubble()`). The top
   and the bottom row are images with round corners (`preview::bubble_edge`, keys
   `shape:<top|bot>:<col>:<cols>:<rrggbb>`, cached in `App::shapes`), the middle rows have `▐ ▌`
   half block sides that meet them. There is no "mention" chip: the nick of a mention is a pill
   that pulses for 6 s (`App::pulse`, `pulse_until`) after a new mention or a change of buffer;
-  the loop draws at 30 fps only then. The bubble does not pulse, as its edges are images.
-  Your own bubble is in the accent, and your header rows have no band.
+  the loop draws at 30 fps only then. Your bubble is in the accent, and your header rows have
+  no band.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
