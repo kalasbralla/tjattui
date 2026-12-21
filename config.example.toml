@@ -1,20 +1,16 @@
 # Copy to ~/.config/tjattui/config.toml.
 # TJATTUI_URL and TJATTUI_PASSWORD override these values.
 
-# elf, over the tailnet (Caddy front door, modules/server/weechat-relay.nix)
-url = "wss://weechat.ganska.lat/weechat"
-# fraktal, direct to the relay
+# The WeeChat relay: tcp://, ws:// or wss://. Behind a TLS proxy:
+url = "wss://weechat.example.org/weechat"
+# Direct to the relay port:
 # url = "tcp://127.0.0.1:9000"
 
-# Command that prints the relay password on stdout.
-# On fraktal the agenix env file has it:
-# password_command = "sed -n 's/^WEECHAT_RELAY_PASSWORD=//p' /run/agenix/weechat-env"
+# A command that prints the relay password on stdout. The password is never read from this file.
 password_command = "pass show weechat-relay"
 
-# Colors. The keys are the local.theme.color tokens of the nixos repo, 6 hex digits.
-# Leave out [theme] for the Grafana dark default. Without `nicks`, nick colors are
-# accent, accent2, success and bright. Get the values with
-# nix eval --json ~/misc/dev/nixos#nixosConfigurations.elf.config.home-manager.users.tugg.local.theme.color
+# Colors as 6 hex digits. This table is the theme `nixos` in the F6 picker.
+# Without `nicks`, each nick gets a hue from its hash.
 # [theme]
 # bg = "24273a"
 # surface = "1e2030"
@@ -29,16 +25,34 @@ password_command = "pass show weechat-relay"
 # accent = "8aadf4"
 # accent2 = "c6a0f6"
 # nicks = ["8aadf4", "c6a0f6", "a6da95", "f4dbd6"]
+# nick_look = "pill"     # bold, pill, underline or brackets
 
-# Layout and buffer filter. The F1 settings page writes this table, and keeps
-# the comments and the other tables of this file. If the file is read-only
-# (for example made by Nix), changes from the settings page last until exit.
+# Layout and filters. The F1 settings page writes only the keys that it changes, and keeps the
+# comments of this file. If the file is read-only (for example made by Nix), changes last until
+# exit. The values below are the defaults.
 # [ui]
-# minimal = false        # F4, show only the chat and the input line
-# buffer_list = true     # F3
-# side_panels = true     # F2, nicks and links
-# stats = true
+# minimal = true            # F4
+# buffer_list = true        # F3
+# side_panels = true        # F2
+# stats = true              # F5
 # timestamps = true
 # joins_parts = true
-# hidden_buffers = ["core.weechat", "irc.server.libera"]   # full buffer names, Alt-H adds the current buffer
-# ignored_nicks = ["dubotnik"]   # lines from these nicks are not shown
+# style = "slack"           # slack, rail or classic
+# hide_image_urls = true
+# image_size = "medium"     # small, medium or large
+# grid_cols = 3             # tiles in a row of the images panel
+# effects = true            # animations
+# nerd_icons = true         # needs a Nerd Font, else plain glyphs
+# input_chip = false
+# mentions_here = false     # the mentions panel shows only the open buffer
+# nick_width = 12           # nick column with the sidebar, 3 to 20
+# nick_width_full = 12      # nick column without the sidebar
+# air = "pause"             # off, pause or speaker
+# panels = ["images", "links", "mentions", "nicks", "stats"]
+# list_width = 26
+# side_width = 0            # 0 is 30 percent of the window
+# theme = "tjattis"         # a name from the F6 picker
+# app_name = "tjattis"
+# app_icon = "♥"
+# hidden_buffers = ["core.weechat"]   # full buffer names, Alt-H adds the current buffer
+# ignored_nicks = ["somebot"]         # lines from these nicks are dropped

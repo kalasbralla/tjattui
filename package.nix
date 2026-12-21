@@ -35,6 +35,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "A ratatui client for the WeeChat relay";
+    license = lib.licenses.mit;
     mainProgram = "tjattui";
     platforms = lib.platforms.linux;
   };

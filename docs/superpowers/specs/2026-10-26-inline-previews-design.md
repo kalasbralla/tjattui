@@ -6,7 +6,7 @@ Date: 2026-10-26
 
 Show a preview under each chat message that has a link. A web page gets a small card (a
 simplified SERP). An image gets a thumbnail. The previews replace the title lines of the channel
-bot `dubotnik`, which is now in `ignored_nicks`. The previews work in minimal mode.
+bot of the channel, which is now in `ignored_nicks`. The previews work in minimal mode.
 
 ## Decisions
 

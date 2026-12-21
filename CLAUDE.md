@@ -33,12 +33,11 @@ not a service.
 
 - The config is `$XDG_CONFIG_HOME/tjattui/config.toml`. `TJATTUI_URL` and `TJATTUI_PASSWORD`
   override it. The password comes from `password_command`, never from the file.
-- Only plain password auth (`password_hash_algo=plain`). wss and the tailnet give the encryption.
+- Only plain password auth (`password_hash_algo=plain`). Use wss or a private network for the encryption.
 - The sync asks for `first_line(*)` of each buffer, so the client gets each line that WeeChat
-  keeps in memory (`weechat.history.max_buffer_lines_number`, 4096 on fraktal). Older lines are
-  only in the logs on fraktal, which the relay cannot read. The relay messages use zlib.
-- The `[theme]` keys are the `local.theme.color` tokens of the NixOS repo, so Nix can pass that
-  attrset directly.
+  keeps in memory (`weechat.history.max_buffer_lines_number`). Older lines are
+  only in the logs of WeeChat, which the relay cannot read. The relay messages use zlib.
+- The `[theme]` keys are 12 color tokens, so Nix can pass an attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
 - The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
@@ -77,8 +76,7 @@ not a service.
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
 - Minimal mode has a row of air under the header, with a `▔` hairline in the color of the header,
   and an empty row above the input.
-- A panel has a rounded box (`panel()`). The sidebar is one box with sections, as batikdruid
-  drew it: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
+- A panel has a rounded box (`panel()`). The sidebar is one box with sections, as in the design: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
   only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
   the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
   scrolls it (`scroll_of`, `↑n` in its title). The links panel leaves out the images. M-g or the
@@ -141,7 +139,7 @@ not a service.
   `[ui] input_chip = true` (F1) puts it on a chip.
 - The chat is always a box titled with the buffer, its members and its lines, also in minimal
   mode. A mention drops your nick at its start (`model::strip_me`, `Buffer::me` from the local
-  variable `nick`): `tugg: hi` shows `hi`, in the chat and in the mentions panel. The mentions
+  variable `nick`): `me: hi` shows `hi`, in the chat and in the mentions panel. The mentions
   panel names the buffer only when it is not the open one. `[ui] mentions_here` (F1) makes it
   list only the mentions of the open buffer. A video site keeps its thumbnail in
   a narrow links panel.
@@ -185,7 +183,7 @@ not a service.
   synapse are in the F6 picker.
 - The client saves only the `[ui]` keys that it changed, and it reads the file again on each
   tick when its time changes. So an edit by hand applies at once and is never overwritten.
-- Minimal mode (F4) grew from design 2d of the Claude Design project "Tjattui UI Design Request":
+- Minimal mode (F4) grew from a design study:
   the nick right aligned once per run of the same nick, a `▎` rail in the nick color (dimmer on
   the next rows), and the time at the right edge when it changes. The full layout keeps the time
   and prefix gutter. Both tint your own lines and mentions, show joins and parts as `→` and `←`,
@@ -232,29 +230,11 @@ not a service.
 - A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
 - The picker probes kitty for shared memory transmission (ratatui-image 12).
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
-  On `elf` it holds `dubotnik`, the channel bot that posted link titles.
 - Mouse capture is on for clicks and the wheel. A drag in the chat, on no link, image or nick,
   selects text like a terminal and copies it with OSC 52 when the button goes up (the client
   keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package.
-
-## Where it runs
-
-- Only on `elf`. The NixOS repo installs it in `modules/elf/tjattui.nix`, as a niri scratchpad
-  on Mod+I in a foot window with the app-id `tjattui`. foot gives it 14 x 10 pixels of padding
-  (`footclient -o pad=14x10`, NixOS repo commit 03adbc9), as the client can pad only in cells. foot shows images with sixel.
-- Develop locally. Do not update the NixOS input during development. Mod+I starts
-  `target/release/tjattui` of this checkout when it is there (NixOS repo commit 19deda7), else
-  the package of the flake input. So after `nix develop -c cargo build --release`, close the
-  window and press Mod+I to run the new build.
-- WeeChat on fraktal loads 4096 lines of each log into a new buffer (`logger.look.backlog`). The
-  NixOS repo has it in `modules/server/weechat.nix`, and it was set live through the relay.
-- The relay is WeeChat on `fraktal`, behind Caddy at `wss://weechat.ganska.lat/weechat`
-  (`modules/server/weechat-relay.nix` in the NixOS repo).
-- `~/.config/tjattui/config.toml` on `elf` is written by hand. Nix does not make it.
-- The repo is the private `kalasbralla/tjattui`. To update `elf`, push, then run
-  `sudo nix flake update tjattui` in the NixOS repo.
 
 ## Test live
 

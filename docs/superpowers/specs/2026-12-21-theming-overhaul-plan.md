@@ -26,7 +26,7 @@ restart the client (see "Workflow").
 | tachyonfx | 0.25.3, depends on `ratatui-core ^0.1.2` (the lock has 0.1.2) | crates.io API, dependencies of 0.25.3 |
 | resvg | 0.51.0 (SVG to pixels, pure Rust) | crates.io |
 | ratatui-image | 12.0.0 in the lock: sixel, kitty, iTerm2, halfblocks | Cargo.lock |
-| Font on elf | foot uses `JetBrainsMono Nerd Font:size=12` | `~/.config/foot/foot.ini` |
+| Font of the test terminal | foot uses `JetBrainsMono Nerd Font:size=12` | `~/.config/foot/foot.ini` |
 
 Verify a version again before you add a crate. Do not guess an API: read docs.rs.
 
@@ -41,7 +41,7 @@ These are true for each design in this plan. Do not plan around them.
 3. **Sub-cell shapes only with glyphs.** Half blocks `▀▄`, eighth blocks `▁..█ ▏..▉`, quadrants,
    sextants and octants give 2 to 8 "pixels" per cell, but each cell still has only 2 colors.
    Octants and sextants need a font that has them; foot draws block glyphs itself, so they are
-   safe on elf.
+   safe in foot.
 4. **Images are cell rectangles.** ratatui-image puts a bitmap in a rectangle of whole cells.
    Images do not overlap text and have no transparency against the cell bg. Each new image costs
    an encode (sixel) and a transfer. Keep the count on screen small, reuse protocols
@@ -78,7 +78,7 @@ These are true for each design in this plan. Do not plan around them.
 ## Phase 1: semantic tokens
 
 Add tokens so no draw function mixes colors by hand. All are made in `Theme::finish()` from the
-12 base tokens, so the `[theme]` table of the NixOS repo needs no change.
+12 base tokens, so the `[theme]` table of a config needs no change.
 
 | Token | Made from | Use |
 | --- | --- | --- |
@@ -117,11 +117,11 @@ passes for each theme.
    stable for the session (a `HashMap` in `App`), so a color never changes while you read.
 3. The avatar chip: today it is the initial on the nick color. Option A (text): two letters
    on the nick color. Option B (image, see phase 6): a 2 x 1 cell identicon bitmap. Start with A.
-4. Mentions of a nick in the text (`batikdruid:` at the start, or the nick anywhere) are drawn in
+4. Mentions of a nick in the text (`nick:` at the start, or the nick anywhere) are drawn in
    that nick color, bold. Your own nick in a message stays the `mention` style.
 5. The nick list and the channel list use the same color and the same chip as the chat.
 
-Done when: the nick list of #styrelserummet shows no two neighbours with the same color in
+Done when: the nick list of a busy channel shows no two neighbours with the same color in
 tjattis, catppuccin-latte and grafana.
 
 ## Phase 3: message lines
@@ -292,6 +292,6 @@ input; the user does it.
 ## Open decisions for the user
 
 1. Do reaction lines count as messages in the daily stats?
-2. Default of `[ui] icons`: `nerd` (elf has the font) or `plain`?
+2. Default of `[ui] icons`: `nerd` (the test terminal has the font) or `plain`?
 3. Effects on by default?
 4. Identicon avatars, or keep the letter chips?

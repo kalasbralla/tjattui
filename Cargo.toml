@@ -2,6 +2,9 @@
 name = "tjattui"
 version = "0.1.0"
 edition = "2024"
+description = "A ratatui terminal client for the WeeChat relay protocol"
+license = "MIT"
+repository = "https://github.com/kalasbralla/tjattui"
 
 [dependencies]
 anyhow = "1"
