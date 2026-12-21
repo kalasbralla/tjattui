@@ -1,42 +1,109 @@
 # tjattui
 
-A terminal client for the [WeeChat relay](https://weechat.org/files/doc/stable/weechat_relay_weechat.en.html),
-made with [ratatui](https://ratatui.rs). It connects to a running WeeChat over `tcp://`, `ws://`
-or `wss://` and shows its buffers, lines and nicks in a Slack-like layout: a channel list, the
-chat, and a sidebar with images, links, mentions, nicks and stats. Closing tjattui does not stop
-WeeChat.
+A terminal client for [WeeChat](https://weechat.org), made with [ratatui](https://ratatui.rs).
+It connects to the [WeeChat relay](https://weechat.org/files/doc/stable/weechat_relay_weechat.en.html)
+of a running WeeChat and shows your IRC in a Slack-like layout: a channel list, the chat with
+link cards and images, and a sidebar with images, links, mentions, nicks and stats. WeeChat
+stays your IRC client, so you stay connected when tjattui is closed.
 
-- Inline link previews: cards from the og tags of web pages, thumbnails of images, video cards
+![tjattui with a channel, link cards, images, reactions and the sidebar](docs/screens/chat.png)
+
+## Features
+
+- **Link previews.** Cards from the og tags of web pages, image thumbnails, and video cards
   from yt-dlp. Images show with sixel (foot and others), the kitty protocol, or halfblocks.
-- Muted inline video playback with ffmpeg, and mpv for sound.
-- Themes with a live picker, three message styles, a profile page per nick, daily stats, search
-  and a fuzzy buffer switcher.
-- Reactions in the fallback form `nick: 👍`.
+- **Video.** Muted inline playback with ffmpeg, and mpv for sound.
+- **Themes.** 17 built-in themes with a live picker (F6), and your own colors in the config.
+  Three message styles: slack, rail and classic.
+- **Stats and profiles.** Daily stats of a channel (F7), and a profile page for each nick.
+- **Fast to move around.** A fuzzy buffer switcher (Ctrl-K), search in one or all buffers
+  (Ctrl-F), hint labels for links and images (Ctrl-O), and the mouse.
+- **Reactions** in the fallback form `nick: 👍`, shown as chips under the message.
 
-## Requirements
+| Theme picker (F6) | Daily stats (F7) |
+| --- | --- |
+| ![theme picker](docs/screens/themes.png) | ![daily stats](docs/screens/daily.png) |
+| **Small window** | **Gallery (Alt-G)** |
+| ![minimal layout in a small window](docs/screens/narrow.png) | ![image gallery](docs/screens/gallery.png) |
 
-- A WeeChat relay with the `weechat` protocol and `password_hash_algo` set to `plain`. Use TLS
-  (`wss://` through a proxy) or a private network, because the password is sent as is.
-- A terminal with true color. A [Nerd Font](https://www.nerdfonts.com) for the icons, or set
-  `nerd_icons = false`.
-- Optional on the `PATH`: `ffmpeg` and `ffprobe` (video cards and playback), `yt-dlp` (video
-  sites), `mpv` (video with sound), `xdg-open` (links). The Nix package adds ffmpeg and yt-dlp.
+The pictures show a made-up chat (`scripts/screens.sh`). They show the images as halfblocks.
+In a terminal with sixel or the kitty protocol, the images are sharp.
 
-## Run
+## Install
 
-With Nix:
+tjattui is made for Linux. It is not tested on macOS, but you can try to build it there.
 
-```sh
-mkdir -p ~/.config/tjattui
-cp config.example.toml ~/.config/tjattui/config.toml   # then set url and password_command
-nix run github:kalasbralla/tjattui
-```
+### From source
 
-With cargo:
+You need a recent stable Rust (tested with 1.98, from [rustup](https://rustup.rs) or your
+distribution) and a C compiler.
 
 ```sh
 cargo install --git https://github.com/kalasbralla/tjattui
 ```
+
+These tools are optional. When they are on the `PATH`, tjattui uses them:
+
+| Tool | For |
+| --- | --- |
+| `ffmpeg`, `ffprobe` | video cards and inline video |
+| `yt-dlp` | cards of YouTube, Vimeo and other video sites |
+| `mpv` | video with sound |
+| `xdg-open` | opening links |
+
+### With Nix
+
+Try it:
+
+```sh
+nix run github:kalasbralla/tjattui
+```
+
+To install it, add the flake as an input of your NixOS or home-manager config:
+
+```nix
+# flake.nix
+inputs.tjattui.url = "github:kalasbralla/tjattui";
+
+# a NixOS module
+environment.systemPackages = [ inputs.tjattui.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+
+# or a home-manager module
+home.packages = [ inputs.tjattui.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+The Nix package includes ffmpeg and yt-dlp.
+
+## Connect to WeeChat
+
+1. In WeeChat, make a relay with a password:
+
+   ```
+   /secure set relay <password>
+   /set relay.network.password "${sec.data.relay}"
+   /relay add weechat 9000
+   ```
+
+2. Start `tjattui`. The first time, it asks for the relay address and the password, tests
+   them, and saves them:
+
+   ```
+   Relay address [tcp://127.0.0.1:9000]: chat.example.org:9000
+   Relay password:
+   Connecting to tcp://chat.example.org:9000 ... connected to WeeChat 4.10.6.
+   Saved ~/.config/tjattui/config.toml and ~/.config/tjattui/password.
+   ```
+
+   Run `tjattui setup` to change them later. The address can be `host`, `host:port`, or a
+   `tcp://`, `ws://`, `wss://` or `https://` address.
+
+tjattui sends the password as plain text. On a private network or over a VPN, a `tcp://`
+address is fine. Over the internet, put the relay behind a TLS proxy (for example Caddy or
+nginx) and use its `wss://` address. The relay option `relay.network.password_hash_algo` must
+allow `plain`; the default `*` does.
+
+For the best look, use a terminal with true color and a [Nerd Font](https://www.nerdfonts.com).
+Without a Nerd Font, set `nerd_icons = false` (F1).
 
 ## Configuration
 
@@ -46,7 +113,7 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default `~/.config/tjattui/c
 | Key | Meaning |
 | --- | --- |
 | `url` | Relay address. `TJATTUI_URL` overrides it. |
-| `password_command` | Shell command that prints the relay password. `TJATTUI_PASSWORD` overrides it. |
+| `password_command` | Shell command that prints the relay password. `tjattui setup` sets it to read `password` next to the config (mode 600). `TJATTUI_PASSWORD` overrides it. |
 | `[theme]` | Your own colors as 6 hex digits. It shows as the theme `nixos` in the picker. |
 | `[ui]` | Layout, style and filters. The F1 settings page writes this table. |
 
@@ -89,7 +156,7 @@ to select and copy text (OSC 52). `Shift` and drag gives the selection of the te
 Previews are downloaded automatically for the newest links of the open buffer. This means that
 the sites of links that others post see your IP address. Video sites are queried with yt-dlp.
 
-## Nix
+## Configure with Nix
 
 All settings are keys in `config.toml`, so Nix can make the file. A home-manager example:
 
@@ -110,6 +177,7 @@ xdg.configFile."tjattui/config.toml".source = (pkgs.formats.toml { }).generate "
 nix develop -c cargo test
 nix develop -c cargo clippy --all-targets
 nix build
+scripts/screens.sh    # make the pictures in docs/screens again
 ```
 
 A flake build uses only the files that git tracks. Run `git add` on a new file before `nix run`.

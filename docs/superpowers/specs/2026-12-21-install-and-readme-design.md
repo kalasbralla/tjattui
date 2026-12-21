@@ -52,7 +52,7 @@ A new user must not have to write a config by hand.
 ## 3. Screenshots
 
 `scripts/screens.sh`, run by hand, not in CI. All tools come from `nix shell`: `weechat`
-(`weechat-headless`), `tmux`, `charm-freeze`, `librsvg` (`rsvg-convert`).
+(`weechat-headless`), `tmux`, `python3`, `chromium`.
 
 1. Start `weechat-headless` with `--dir` in a temp folder. It loads a relay on `127.0.0.1` with
    a fixed test password. The default `password_hash_algo` `*` accepts plain.
@@ -66,12 +66,13 @@ A new user must not have to write a config by hand.
 4. For each shot, send its keys and wait until the screen does not change: chat at 160x45
    (sidebar) and 100x30 (minimal), F6 theme picker, F7 daily stats, Alt-G gallery. A profile
    needs a mouse click, so it has no picture.
-5. `tmux capture-pane -e`, then `freeze` to SVG with `-b` set to the theme bg, then
-   `rsvg-convert` to `docs/screens/<name>.png`. The PNGs are committed.
+5. `tmux capture-pane -p -e`, then `scripts/ansi2html.py` draws each cell as HTML (halfblocks
+   as two exact halves), and a headless Chromium makes `docs/screens/<name>.png` at 2x. The
+   PNGs are committed. charm-freeze and rsvg-convert were tried first: freeze cuts the last
+   cell of a chip, and neither draws color emoji.
 6. Stop tmux and WeeChat and delete the temp folder.
 
-`capture-pane` captures text only, so thumbnails show as halfblocks in the pictures. freeze
-drops the color of bold text after a color code (see `CLAUDE.md`), which is accepted.
+`capture-pane` captures text only, so thumbnails show as halfblocks in the pictures.
 
 ## Testing
 

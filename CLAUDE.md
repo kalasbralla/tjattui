@@ -24,6 +24,12 @@ not a service.
 - `src/app.rs` has the state and the keys. `src/ui.rs` draws the screen. `src/theme.rs` has the
   colors.
 - `src/config.rs` reads the config and writes the `[ui]` table back.
+- `src/setup.rs` is `tjattui setup`: it asks for the relay address and password, tests them
+  with `relay::check` and writes the config and the `password` file (mode 600). It also runs
+  at start when there is no config and stdin is a terminal.
+- `scripts/screens.sh` makes the README pictures in `docs/screens/` from a made-up chat
+  (`scripts/seed.py` in `weechat-headless`). `scripts/ansi2html.py` draws the tmux capture
+  cell by cell and Chromium makes the PNG. Run it by hand after a visible change.
 - `src/preview.rs` downloads links, reads the og tags of web pages and holds the preview cache.
 - `src/emoji.rs` has the emoji shortcodes and the commands for Tab.
 - `src/transfer.rs` sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code>
@@ -34,7 +40,8 @@ not a service.
 ## Decisions
 
 - The config is `$XDG_CONFIG_HOME/tjattui/config.toml`. `TJATTUI_URL` and `TJATTUI_PASSWORD`
-  override it. The password comes from `password_command`, never from the file.
+  override it. The password comes from `password_command`, never from the config file; `tjattui setup`
+  keeps it in a separate file.
 - Only plain password auth (`password_hash_algo=plain`). Use wss or a private network for the encryption.
 - The sync asks for `first_line(*)` of each buffer, so the client gets each line that WeeChat
   keeps in memory (`weechat.history.max_buffer_lines_number`). Older lines are
@@ -213,9 +220,9 @@ not a service.
   bottom edge of the chat shows its visible part (`Resize::Crop`). Cards in the chat and in the links panel show it
   at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
   card.
-- Check the look without a window: run the client in tmux, `capture-pane -e`, then charm-freeze
-  to SVG with `-b` set to the theme bg, and `rsvg-convert` to PNG. freeze drops the color of
-  bold text that follows a color code, so faint bold text in the PNG is not a bug.
+- Check the look without a window: `scripts/screens.sh`, or run the client in tmux,
+  `capture-pane -p -e`, then `scripts/ansi2html.py` and a headless Chromium screenshot. Do not
+  use charm-freeze: it cuts the last cell of a chip and drops colors of bold text.
 - Minimal mode with the sidebar is the default (`minimal = true`). The sidebar gets narrower
   to fit, down to 28 columns, before it hides. F2 with no panels left (all closed with `×`)
   brings back the default panels.
