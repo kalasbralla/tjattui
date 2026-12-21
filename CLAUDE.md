@@ -57,7 +57,8 @@ not a service.
   `docs/superpowers/specs/`.
 - The header has no channel chip. The topic is a rainbow of the nick palette of the theme (else
   its accents); a click opens a popup with the full topic and the history of changes (lines
-  with the tag `irc_topic`, `Line::topic`). The theming plan is
+  with the tag `irc_topic`, `Line::topic`). `e` or a click in it puts `/topic <topic>` in the
+  input to edit. The theming plan is
   `docs/superpowers/specs/2026-12-21-theming-overhaul-plan.md`.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
@@ -82,6 +83,8 @@ not a service.
   the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
   scrolls it (`scroll_of`, `↑n` in its title). The links panel leaves out the images. M-g or the
   `▦` of the images panel opens the gallery page with all images.
+- A sixel image would cover a popup, so `lift` blanks each image of the frame (`DRAWN`) that is
+  under the popup or its shadow. Popups have a padding of 2 columns and 1 row.
 - A popup floats (`lift`): the screen behind it goes dark (not for the theme picker, which is
   a live preview) and a ratatui `Shadow` with the `dimmed` effect falls to its lower right. A
   scrollbar shows at the right edge of the chat only while it is scrolled back.
@@ -92,6 +95,10 @@ not a service.
   the address as crumbs, the title, the facts, the text and the thumbnail, then the posts of the
   link with the replies of the next 15 minutes. A click on a post, `j` or `1`-`5` jumps to it
   in the chat; `o` opens the link and `y` copies it. A hint label still opens the link.
+- Icons come from `src/icons.rs`: Font Awesome glyphs of Nerd Fonts, or plain glyphs with
+  `[ui] nerd_icons = false` (F1). Each theme has its own mark before a nick (`icons::nick`, a
+  heart in tjattis), in the place of the old letter chip. Channels, servers, panel titles and
+  link sites have icons.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.

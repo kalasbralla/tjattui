@@ -20,7 +20,7 @@ use crate::theme;
 use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
-pub const TOGGLES: [(&str, &str); 7] = [
+pub const TOGGLES: [(&str, &str); 9] = [
     ("minimal: chat and input only", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
@@ -28,6 +28,8 @@ pub const TOGGLES: [(&str, &str); 7] = [
     ("timestamps", ""),
     ("joins, parts and quits", ""),
     ("hide the links of images", ""),
+    ("nerd font icons", ""),
+    ("animations", ""),
 ];
 
 pub const MENU: [(&str, &str); 10] = [
@@ -661,6 +663,8 @@ impl App {
             &mut u.timestamps,
             &mut u.joins_parts,
             &mut u.hide_image_urls,
+            &mut u.nerd_icons,
+            &mut u.effects,
         ]
         .into_iter()
         .nth(i)
@@ -1378,6 +1382,16 @@ impl App {
         hits
     }
 
+    // The topic goes to the input as a /topic command, to change and send.
+    fn edit_topic(&mut self) {
+        let topic = self
+            .buffer()
+            .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        self.input = format!("/topic {topic}");
+        self.cursor = self.input.chars().count();
+    }
+
     fn info_act(&mut self, h: InfoHit) {
         let Some(url) = self.link_info.clone() else {
             return;
@@ -1625,6 +1639,9 @@ impl App {
                     return;
                 }
                 if self.topic_view {
+                    if self.info_rect.is_some_and(|r| r.contains(pos)) {
+                        self.edit_topic();
+                    }
                     self.topic_view = false;
                     return;
                 }
@@ -1929,6 +1946,9 @@ impl App {
         if self.topic_view {
             if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                 self.quit = true;
+            }
+            if k.code == KeyCode::Char('e') {
+                self.edit_topic();
             }
             self.topic_view = false;
             return;

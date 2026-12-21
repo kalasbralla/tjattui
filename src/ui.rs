@@ -88,6 +88,8 @@ fn nick_color(nick: &str) -> Color {
 }
 
 thread_local! {
+    // The images of this frame. A popup removes the ones under it, as a sixel would cover it.
+    static DRAWN: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
     // The area of the popup of this frame, for its sweep in.
     static POPUP: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
     // True while the sidebar draws its panels as sections of one box.
@@ -113,6 +115,11 @@ fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
 
 fn title(s: &str) -> Span<'static> {
     Span::styled(format!(" {s} "), Style::new().fg(t().accent).bold())
+}
+
+// A title with an icon before it.
+fn ititle(icon: &str, s: &str) -> Span<'static> {
+    Span::styled(format!(" {icon} {s} "), Style::new().fg(t().accent).bold())
 }
 
 fn chip(s: impl Into<String>, fg: Color, bg: Color) -> Span<'static> {
@@ -157,6 +164,8 @@ fn rainbow(s: &str) -> Vec<Span<'static>> {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    crate::icons::set_nerd(app.ui.nerd_icons);
+    DRAWN.with_borrow_mut(Vec::clear);
     app.hits.clear();
     app.spots.clear();
     app.nick_hits.clear();
@@ -186,8 +195,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_selection(f, app);
     draw_hints(f, app);
     draw_menu(f, app);
-    draw_topic(f, app);
     draw_link_info(f, app);
+    draw_topic(f, app);
     draw_picker(f, app);
     draw_switcher(f, app);
     draw_search(f, app);
@@ -293,6 +302,23 @@ fn lift(f: &mut Frame, rect: Rect, dim: bool) {
         }
     }
     POPUP.set(Some(rect));
+    let cover = Rect {
+        width: rect.width + 2,
+        height: rect.height + 1,
+        ..rect
+    };
+    let under: Vec<Rect> =
+        DRAWN.with_borrow_mut(|d| d.extract_if(.., |r| r.intersects(cover)).collect());
+    let dark = theme::mix(Color::Rgb(0, 0, 0), t().bg, 0.35);
+    for r in under {
+        for y in r.top()..r.bottom().min(f.area().bottom()) {
+            for x in r.left()..r.right().min(f.area().right()) {
+                let c = &mut f.buffer_mut()[(x, y)];
+                c.reset();
+                c.bg = theme::mix(dark, t().bg, 0.55);
+            }
+        }
+    }
     let shadow = Shadow::custom(ratatui::widgets::dimmed()).offset(Offset::new(2, 1));
     f.render_widget(&shadow, rect);
     f.render_widget(Clear, rect);
@@ -441,6 +467,14 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         },
         &mut av.proto,
     );
+    DRAWN.with_borrow_mut(|d| {
+        d.push(Rect {
+            x: who.x,
+            y: who.y,
+            width: av_cols,
+            height: av_rows,
+        })
+    });
     let text_x = who.x + av_cols + 2;
     let side = Rect {
         x: text_x,
@@ -1764,7 +1798,7 @@ fn draw_link_info(f: &mut Frame, app: &mut App) {
     };
     let area = f.area();
     let w = 96.min(area.width.saturating_sub(4)).max(30);
-    let iw = w.saturating_sub(4) as usize;
+    let iw = w.saturating_sub(6) as usize;
     let card = match app.previews.get(&url) {
         Some(Preview::Card(c)) => Some(c.card.clone()),
         _ => None,
@@ -1788,10 +1822,16 @@ fn draw_link_info(f: &mut Frame, app: &mut App) {
     let shown = shown.strip_prefix("www.").unwrap_or(shown);
     let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
     let crumbs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let mut addr = vec![Span::styled(
-        host.to_string(),
-        Style::new().fg(t().success).bold(),
-    )];
+    let mut addr = vec![
+        Span::styled(
+            format!(
+                "{} ",
+                crate::icons::site(&url, card.as_ref().is_some_and(|c| c.video))
+            ),
+            Style::new().fg(t().accent),
+        ),
+        Span::styled(host.to_string(), Style::new().fg(t().success).bold()),
+    ];
     for c in crumbs.iter().take(4) {
         addr.push(Span::styled(" › ", Style::new().fg(t().dim)));
         addr.push(Span::styled(c.to_string(), Style::new().fg(t().soft)));
@@ -1922,7 +1962,7 @@ fn draw_link_info(f: &mut Frame, app: &mut App) {
             ));
         }
     }
-    let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let h = (rows.len() as u16 + 4).min(area.height.saturating_sub(2));
     let rect = centered(area, w, h);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1944,7 +1984,7 @@ fn draw_link_info(f: &mut Frame, app: &mut App) {
             ])
             .right_aligned(),
         )
-        .padding(Padding::horizontal(1))
+        .padding(Padding::new(2, 2, 1, 1))
         .border_style(Style::new().fg(t().accent2))
         .style(Style::new().bg(t().surface).fg(t().fg));
     let inner = block.inner(rect);
@@ -1984,6 +2024,7 @@ fn draw_link_info(f: &mut Frame, app: &mut App) {
             height: (r as u16).min(inner.height),
         };
         f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+        DRAWN.with_borrow_mut(|d| d.push(slot));
     }
     app.info_hits = hits;
     app.info_rect = Some(rect);
@@ -2016,8 +2057,8 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
         return;
     };
     let area = f.area();
-    let w = 90.min(area.width.saturating_sub(4)).max(20);
-    let inner_w = w.saturating_sub(4) as usize;
+    let w = 92.min(area.width.saturating_sub(4)).max(20);
+    let inner_w = w.saturating_sub(6) as usize;
     let mut rows: Vec<Line> = Vec::new();
     let topic = b.title.split_whitespace().collect::<Vec<_>>().join(" ");
     if topic.is_empty() {
@@ -2078,7 +2119,7 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
             rows.push(Line::from(v));
         }
     }
-    let h = (rows.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let h = (rows.len() as u16 + 4).min(area.height.saturating_sub(2));
     let rect = centered(area, w, h);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -2088,13 +2129,20 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
             title(&format!("topic of {}", b.name())),
         ]))
         .title_bottom(
-            Line::from(Span::styled(" any key closes ", Style::new().fg(t().dim))).right_aligned(),
+            Line::from(vec![
+                Span::styled(" e ", Style::new().fg(t().accent).bold()),
+                Span::styled("edit  ", Style::new().fg(t().dim)),
+                Span::styled("any other key ", Style::new().fg(t().accent).bold()),
+                Span::styled("closes ", Style::new().fg(t().dim)),
+            ])
+            .right_aligned(),
         )
-        .padding(Padding::horizontal(1))
+        .padding(Padding::new(2, 2, 1, 1))
         .border_style(Style::new().fg(t().accent2))
         .style(Style::new().bg(t().surface).fg(t().fg));
     lift(f, rect, true);
     f.render_widget(Paragraph::new(rows).block(block), rect);
+    app.info_rect = Some(rect);
 }
 
 pub struct Stats {
@@ -2171,7 +2219,7 @@ fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
 
 fn draw_side_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     let s = stats(b, Local::now().timestamp());
-    let block = panel(title("stats"));
+    let block = panel(ititle(crate::icons::stats(), "stats"));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let cell = |value: usize, name: &str, color: Color| {
@@ -2265,11 +2313,14 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
     let items = image_items(app, nick);
     let skip = scroll_of(app, key, area, items.len());
     let block = panel(Line::from(vec![
-        title(if key == "gallery" {
-            "gallery"
-        } else {
-            "images"
-        }),
+        ititle(
+            crate::icons::image(),
+            if key == "gallery" {
+                "gallery"
+            } else {
+                "images"
+            },
+        ),
         Span::styled(format!("{} ", items.len()), Style::new().fg(t().dim)),
         skipped(skip),
     ]));
@@ -2332,6 +2383,7 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
             height: h,
         };
         f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+        DRAWN.with_borrow_mut(|d| d.push(slot));
         app.hits.push((slot, Target::Url(url.clone())));
         app.spots.push((slot.x, slot.y, Target::Url(url)));
         i += 1;
@@ -2410,20 +2462,26 @@ fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, String)> {
             };
             let (glyph, name) = match b.kind.as_str() {
                 "channel" => (
-                    Span::styled(" # ", Style::new().fg(t().dim)),
+                    Span::styled(
+                        format!(" {} ", crate::icons::channel()),
+                        Style::new().fg(t().dim),
+                    ),
                     b.name().trim_start_matches(['#', '&']),
                 ),
                 "private" => (
                     Span::styled(
-                        format!(
-                            " {} ",
-                            b.name().chars().next().unwrap_or('?').to_uppercase()
-                        ),
-                        Style::new().fg(t().bg).bg(nick_color(b.name())).bold(),
+                        format!(" {} ", crate::icons::nick(&t().name)),
+                        Style::new().fg(nick_color(b.name())),
                     ),
                     b.name(),
                 ),
-                _ => (Span::styled(" ◦ ", Style::new().fg(t().dim)), b.name()),
+                _ => (
+                    Span::styled(
+                        format!(" {} ", crate::icons::server()),
+                        Style::new().fg(t().dim),
+                    ),
+                    b.name(),
+                ),
             };
             let room = width.saturating_sub(5 + badge.width());
             let shown = fit_left(name, room);
@@ -2575,12 +2633,14 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         let thumb = app.previews.get_mut(&url).and_then(Preview::thumb_mut);
         if let Some(frame) = frame {
             f.render_stateful_widget(widget, slot, frame);
+            DRAWN.with_borrow_mut(|d| d.push(slot));
         } else if let Some(th) = thumb {
             let proto = match th.mini.as_mut() {
                 Some(m) if small => &mut m.proto,
                 _ => &mut th.proto,
             };
             f.render_stateful_widget(widget, slot, proto);
+            DRAWN.with_borrow_mut(|d| d.push(slot));
         }
         app.hits.push((slot, Target::Url(url.clone())));
         // The label goes on the bar before the image, so it does not cover the image.
@@ -3356,16 +3416,12 @@ fn slack_rows(
     let text_w = width.saturating_sub(AVATAR_W).max(10);
     let mut out = Vec::new();
     if talk && !cont {
-        let initial = nick
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string();
         let avatar = if l.highlight { t().warning } else { color };
         let mut spans = vec![
-            chip(initial, t().bg, avatar),
-            Span::raw(" "),
+            Span::styled(
+                format!(" {}  ", crate::icons::nick(&t().name)),
+                Style::new().fg(avatar),
+            ),
             Span::styled(nick.clone(), Style::new().fg(color).bold()),
         ];
         if timestamps {
@@ -3601,7 +3657,7 @@ fn draw_nicks(
     skip: usize,
 ) -> Vec<(Rect, String)> {
     let block = panel(Line::from(vec![
-        title("nicks"),
+        ititle(crate::icons::users(), "nicks"),
         Span::styled(format!("{} ", b.nicks.len()), Style::new().fg(t().dim)),
     ]));
     let inner = block.inner(area);
@@ -3691,7 +3747,7 @@ fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
     }
     all.sort_by_key(|m| std::cmp::Reverse(m.0));
     let block = panel(Line::from(vec![
-        title("mentions"),
+        ititle(crate::icons::at(), "mentions"),
         Span::styled(format!("{} ", all.len()), Style::new().fg(t().dim)),
     ]));
     let inner = block.inner(area);
@@ -3796,7 +3852,7 @@ fn draw_link_cards(
             Span::styled(format!("{n} "), Style::new().fg(nick_color(n)).bold()),
             Span::styled("Esc all ", Style::new().fg(t().dim)),
         ]),
-        _ => Line::from(title("links")),
+        _ => Line::from(ititle(crate::icons::link(), "links")),
     });
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -3852,15 +3908,13 @@ fn draw_link_cards(
         let tw = width.saturating_sub(gap);
         let mut rows: Vec<Line> = Vec::new();
         let site = card.map_or(host.to_string(), |c| c.site.clone());
-        let icon = if card.is_some_and(|c| c.video) {
-            "▶ "
-        } else if image {
-            "▣ "
+        let icon = if image {
+            crate::icons::image()
         } else {
-            "↗ "
+            crate::icons::site(&url, card.is_some_and(|c| c.video))
         };
         let mut head = vec![
-            Span::styled(icon, Style::new().fg(t().accent)),
+            Span::styled(format!("{icon} "), Style::new().fg(t().accent)),
             Span::styled(fit_left(&site, tw / 2), Style::new().fg(t().accent2).bold()),
         ];
         let used: usize = head.iter().map(|s| s.width()).sum();
@@ -3921,6 +3975,7 @@ fn draw_link_cards(
                 height: rr as u16,
             };
             f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
+            DRAWN.with_borrow_mut(|d| d.push(slot));
         }
         hits.push((r, url));
         y += h + 1;
@@ -4428,11 +4483,11 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 9, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " A  ann");
+        assert_eq!(rows[0], " \u{f004}  ann");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    see http://h/a");
         assert_eq!(rows[3].trim_end(), "    ▎ h");
-        assert_eq!(rows[6], " B  bob");
+        assert_eq!(rows[6], " \u{f004}  bob");
         assert_eq!(rows[7], "    yo");
         assert_eq!(rows[8], "  → --> ann joined");
         assert_eq!(
@@ -4490,7 +4545,7 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 14, 0, &ui, &cache, ChatOpts::default());
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " A  ann");
+        assert_eq!(rows[0], " \u{f004}  ann");
         assert_eq!(rows[1], "    look wow");
         assert!(!rows.iter().any(|r| r.contains("http://")));
         // The second line is only the image: no text row, just its slot.
@@ -4529,11 +4584,11 @@ mod tests {
         };
         let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
-        assert_eq!(rows[0], " D  dan");
+        assert_eq!(rows[0], " \u{f004}  dan");
         assert_eq!(rows[1], "    hi");
         assert_eq!(rows[2], "    ⇄ 2 joined, 1 left: ann, bob, carl");
         assert!(rows[3].contains("new messages"));
-        assert_eq!(rows[4], " D  dan");
+        assert_eq!(rows[4], " \u{f004}  dan");
         assert_eq!(rows[5], "    yo");
     }
 

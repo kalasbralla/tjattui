@@ -2,6 +2,7 @@ mod app;
 mod config;
 mod daily;
 mod emoji;
+mod icons;
 mod model;
 mod preview;
 mod profile;

@@ -94,6 +94,8 @@ pub struct UiConfig {
     pub grid_cols: u16,
     // Short animations (tachyonfx): a new line fades in, popups sweep in, F8 fades the theme.
     pub effects: bool,
+    // Nerd Font icons, else plain glyphs.
+    pub nerd_icons: bool,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -123,6 +125,7 @@ impl Default for UiConfig {
             image_size: ImageSize::Medium,
             grid_cols: 3,
             effects: true,
+            nerd_icons: true,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -274,6 +277,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("image_size", image_size, ui.image_size.name());
     put!("grid_cols", grid_cols, ui.grid_cols as i64);
     put!("effects", effects, ui.effects);
+    put!("nerd_icons", nerd_icons, ui.nerd_icons);
     put!(
         "panels",
         panels,
