@@ -1,0 +1,140 @@
+# Changelog
+
+All notable changes to this project are in this file.
+
+The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-21
+
+The first public release. tjattui is a terminal client for the WeeChat relay protocol. AI
+coding agents wrote all of its code. A human directed and reviewed the work.
+
+### Added
+
+#### Connection
+
+- A client for the WeeChat relay protocol over `tcp://`, `ws://` and `wss://`, with zlib
+  compression and plain password auth.
+- `tjattui setup`. It asks for the relay address and the password, tests them, and saves
+  `config.toml` and a `password` file (mode 600). It also runs at the first start, when there
+  is no config.
+- The setup accepts `host`, `host:port`, and `tcp://`, `ws://`, `wss://`, `http://` and
+  `https://` addresses.
+- The setup finds the relay of a WeeChat on the same machine. It reads the port from
+  `relay.conf` and offers it as the default address.
+- Connection errors that name the cause and the fix: an HTTP answer (a `tcp://` address that
+  reaches a web server or a proxy), a relay with TLS, a handshake timeout, a wrong password, a
+  relay without plain password auth, a relay with TOTP, and a refused connection.
+- The sync gets each line that WeeChat keeps in memory.
+- The client connects again 5 seconds after a disconnect. A ping each 30 seconds finds a dead
+  connection. A message that you type while offline stays in the input.
+
+#### Chat
+
+- A Slack-like shell: a channel list with sections, the chat with its input, and a sidebar
+  with the panels images, links, mentions, nicks and stats.
+- Three message styles: `slack`, `rail` and `classic`.
+- A minimal mode (`F4`) and a responsive layout for small windows.
+- The colors and attributes of IRC messages.
+- A "new messages" rule above the lines that came after your last visit. The marks stay
+  between runs.
+- Day rules with the messages and people of the day. Three or more events in a row fold into
+  one row.
+- Mentions with a bar, warm text and a soft glow. A mentions panel for all buffers or for the
+  open buffer.
+- Your own messages as soft pills in the slack style.
+- Reactions in the fallback form `nick: 👍`, shown as chips under the message.
+- A color of its own for each nick, with enough contrast on the background of the theme.
+- A rainbow topic in the header. A click opens the full topic, its history and an editor.
+- An input that grows to 6 rows and shows where IRC will split a long message.
+- Tab completion of commands, `:emoji` names and nicks. Up and Down recall the sent lines.
+- `[ui] hidden_buffers` and `[ui] ignored_nicks`.
+
+#### Previews, images and video
+
+- Link cards from the og tags of web pages.
+- Image thumbnails in the chat, in three sizes (`[ui] image_size`).
+- Video cards from yt-dlp for YouTube, Vimeo and other video sites, with oEmbed as the
+  fallback for YouTube. A poster frame and the length for a video file, from ffmpeg and
+  ffprobe.
+- Images with sixel, the kitty graphics protocol or halfblocks. Images have rounded corners.
+- An images grid in the sidebar, a gallery page (`Alt-G`) and a lightbox.
+- Muted inline video with ffmpeg. mpv plays a video with sound.
+- A popup for a link with its details and the discussion around it.
+- Hint labels on links and images (`Ctrl-O`).
+- A filter for the links of one nick (`Alt-U`).
+
+#### Pages and navigation
+
+- Daily stats of a buffer (`F7`): numbers, hours, a leaderboard, a heatmap of who talks when,
+  awards, top words and the most mentioned nicks.
+- A profile page for each nick: an identicon, the rank, number tiles, a week by hour heatmap,
+  and its messages, links and images.
+- A hover card for a nick.
+- Page tabs in the header: chat, gallery, daily and an open profile.
+- A fuzzy buffer switcher (`Ctrl-K`).
+- Search in one buffer or in all buffers (`Ctrl-F`), with a jump to the line.
+- A menu (`F10`).
+- Mouse support: clicks, the wheel, a drag on the column edges, and a drag in the chat that
+  selects and copies text (OSC 52).
+
+#### Themes and look
+
+- 17 built-in themes, a picker with a live preview (`F6`) and a random theme (`F8`).
+- Your own colors in the `[theme]` table.
+- Nerd Font icons, with plain glyphs as the fallback (`[ui] nerd_icons`).
+- Short animations, which `[ui] effects` turns off.
+- A name and an icon for the header (`[ui] app_name`, `[ui] app_icon`).
+
+#### Configuration
+
+- `config.toml` in `$XDG_CONFIG_HOME/tjattui`, and `config.example.toml` with all keys and
+  their defaults.
+- `password_command`, so the password is never in the config file.
+- `TJATTUI_URL` and `TJATTUI_PASSWORD` override the config.
+- A settings page (`F1`) that writes only the keys that it changes and keeps the comments of
+  the file.
+- The client reads the config again when the file changes.
+
+#### Project
+
+- A Nix flake with the package, a dev shell and the checks, for `x86_64-linux` and
+  `aarch64-linux`. The package includes ffmpeg and yt-dlp.
+- CI on each push and pull request: `cargo fmt --check`, clippy with `-D warnings` and
+  `nix flake check`, which builds the package and runs the unit tests.
+- `scripts/demo.sh`: a WeeChat sandbox with a made-up chat and a relay, for tests and for
+  agents.
+- `scripts/screens.sh`: makes the pictures and the animated demo of the README in a headless
+  sway with foot.
+- The README with pictures, an animated demo, the install steps and a troubleshooting table.
+- `AGENTS.md` (the guide for coding agents and the design record), `CONTRIBUTING.md`,
+  `SECURITY.md`, and templates for issues and pull requests.
+- The MIT license.
+
+### Fixed
+
+- A `tcp://` address that reached a web server gave only `bad message length 1213486160`.
+  The client now tells you that the server answered with HTTP, and what to do.
+- The client stopped with a panic in very small windows.
+
+### Security
+
+- Previews do not go to private, loopback or link-local addresses, also not after a
+  redirect.
+- Downloads and image decodes have size limits. Only 4 previews load at the same time.
+- ffmpeg and ffprobe accept only HTTP and known video formats.
+- The relay decoder limits the frame size, the inflated size and the nesting depth.
+- The config and the read marks are written atomically.
+
+### Known limits
+
+- Only Linux is tested.
+- Only plain password auth. Use `wss://` behind a TLS proxy, or a private network.
+- No TLS over `tcp://` and no TOTP.
+- The file transfer between clients is in the code but turned off.
+
+[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kalasbralla/tjattui/releases/tag/v0.1.0

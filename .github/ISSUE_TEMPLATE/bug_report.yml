@@ -1,0 +1,74 @@
+name: Bug report
+description: Something does not work as the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Do not put your relay password, your relay address or
+        private chat lines in this issue. For a security problem, use "Report a vulnerability"
+        in the Security tab and do not open an issue.
+
+        For a connection problem, look at the Troubleshooting section of the README first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What occurred
+      description: The steps, what you expected and what you got.
+      placeholder: |
+        1. I started tjattui with ...
+        2. I pressed ...
+        3. I expected ... but ...
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error text
+      description: >-
+        The exact text. The setup shows it after "failed:", the header of the client shows it
+        after "down:". A panic prints a message when the client stops.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: tjattui version or commit
+      placeholder: 0.1.0, or the output of git rev-parse --short HEAD
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      options:
+        - cargo install --git
+        - nix run or a flake input
+        - built from a checkout
+    validations:
+      required: true
+  - type: dropdown
+    id: address
+    attributes:
+      label: Form of the relay address
+      description: Only the form, not the address.
+      options:
+        - tcp://
+        - ws://
+        - wss://
+        - not a connection problem
+  - type: input
+    id: weechat
+    attributes:
+      label: WeeChat version
+      placeholder: 4.10.6
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal, font and OS
+      placeholder: foot with JetBrainsMono Nerd Font, on NixOS
+  - type: textarea
+    id: config
+    attributes:
+      label: The [ui] table of your config
+      description: Optional. Do not include url or password_command.
+      render: toml

@@ -5,6 +5,10 @@ edition = "2024"
 description = "A ratatui terminal client for the WeeChat relay protocol"
 license = "MIT"
 repository = "https://github.com/kalasbralla/tjattui"
+homepage = "https://github.com/kalasbralla/tjattui"
+readme = "README.md"
+keywords = ["weechat", "irc", "tui", "ratatui", "chat"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = "1"

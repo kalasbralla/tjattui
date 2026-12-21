@@ -1,0 +1,29 @@
+name: Feature request
+description: An idea for tjattui.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you want to do that you cannot do now?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could look or work. A key, a config key or a sketch helps.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Other solutions
+      description: Optional. How you do it today, or how a different client does it.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I can open a pull request for this, written by me or by my agent.

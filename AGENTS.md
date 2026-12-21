@@ -1,0 +1,422 @@
+# AGENTS.md
+
+This file is the guide for coding agents that work on tjattui. It is also the design record
+of the project. Read it before you change a file.
+
+tjattui is a ratatui terminal client for the WeeChat relay protocol, written in Rust. It is
+one binary for one user. It is not a service. It runs on Linux.
+
+AI coding agents wrote all code of this repo. A human directs the work and reviews each
+change. Thus this file is the place where the knowledge of the project stays. Keep it
+correct: when you change a decision, change its line here in the same commit.
+
+## Start here
+
+| You want to | Do this |
+| --- | --- |
+| Get the toolchain | `nix develop`, or install a stable Rust and a C compiler |
+| Run the unit tests | `nix develop -c cargo test` |
+| Run the client against a made-up chat | `scripts/demo.sh`, then the command that it prints |
+| See the screen without a window | [Test live in tmux](#test-live-in-tmux) |
+| Know if a change is done | [Checks](#checks) |
+| Find the code of a feature | [Shape](#shape), then grep for the name in [Decisions](#decisions) |
+
+## Set up
+
+With Nix (recommended):
+
+```sh
+nix develop          # a shell with cargo, rustc, clippy, rustfmt and rust-analyzer
+```
+
+`.envrc` has `use flake`, so direnv loads the same shell. To run one command, put
+`nix develop -c` before it, for example `nix develop -c cargo test`.
+
+Without Nix: install a recent stable Rust (tested with 1.98) and a C compiler. Then use the
+`cargo` commands of this file without `nix develop -c`. The scripts in `scripts/` get their
+tools with `nix shell`, so they need Nix.
+
+## Commands
+
+- `nix develop -c cargo test` runs the unit tests. With Nix, cargo is only in the dev shell.
+- `nix develop -c cargo fmt` formats the Rust code.
+- `nix develop -c cargo build --release` makes `target/release/tjattui`.
+- `nix build` builds `package.nix`. `buildRustPackage` runs `cargo test` in the build.
+- `nix run` starts the client with `~/.config/tjattui/config.toml`. Without a config, it runs
+  the setup first.
+- `nix flake check` builds the package. There is no module to check.
+- `nix fmt` formats the Nix files with nixfmt.
+- `scripts/demo.sh` starts a WeeChat with a made-up chat and a relay. See
+  [Test live in tmux](#test-live-in-tmux).
+- `scripts/screens.sh` makes the pictures in `docs/screens`. See
+  [Make the pictures](#make-the-pictures).
+
+## Checks
+
+A change is done when these three commands pass. CI (`.github/workflows/ci.yml`) runs the same
+commands on each push to `main` and on each pull request.
+
+```sh
+nix develop -c cargo fmt --check
+nix develop -c cargo clippy --all-targets -- -D warnings
+nix flake check
+```
+
+`nix flake check` builds the package, and the build runs `cargo test`. Without Nix, run
+`cargo test` as the third command.
+
+A flake build uses only the files that git tracks. Run `git add` on a new file before
+`nix build`, `nix run` or `nix flake check`. The package source is a file set in
+`package.nix` (`Cargo.toml`, `Cargo.lock`, `config.example.toml`, `src`). Add a new file to it
+if the build or a test reads the file.
+
+## Test live in tmux
+
+Do not test against a real relay. `scripts/demo.sh` gives you a private one:
+
+- It starts `weechat-headless` in a temp folder, with the made-up chat of `scripts/seed.py`.
+- The relay listens on `127.0.0.1:9411`. `TJT_DEMO_PORT` sets a different port.
+- The password is `demo`.
+- It prints the command that connects tjattui to it.
+- Ctrl-C (or a kill of the script) stops WeeChat and deletes the temp folder.
+
+Run the client in tmux on a socket of its own, and read the screen with `capture-pane`:
+
+```sh
+scripts/demo.sh &                       # prints the connect command when the relay is up
+nix develop -c cargo build --release
+
+export XDG_CONFIG_HOME=$(mktemp -d) XDG_STATE_HOME=$(mktemp -d)
+tmux -L tjt new-session -d -x 160 -y 48 \
+  "TJATTUI_URL=tcp://127.0.0.1:9411 TJATTUI_PASSWORD=demo target/release/tjattui"
+
+tmux -L tjt capture-pane -p             # the screen as text, -e keeps the colors
+tmux -L tjt send-keys F7                # press a key, then capture again
+tmux -L tjt send-keys C-c               # exit
+tmux -L tjt kill-server
+kill %1                                 # stop the demo relay, or kill its process id
+```
+
+- Set `XDG_CONFIG_HOME` to an empty folder or to a copy of a config. The F1 settings page
+  writes to the file, so do not use the real config of the user.
+- With `TJATTUI_URL` and `TJATTUI_PASSWORD` set, the client does not ask for the setup.
+- tmux has no sixel, so the images show as halfblocks there. For real images, make the
+  pictures.
+- To test the setup, run `tjattui setup` and pipe the answers in: an address line, then a
+  password line. The setup reads stdin.
+- The demo chat has links. The client downloads their previews from the internet.
+
+## Make the pictures
+
+`scripts/screens.sh` makes `docs/screens/*.png` and `docs/screens/demo.gif` again. It builds
+the release binary, starts `scripts/demo.sh`, and runs tjattui in foot (sixel images) in a
+headless sway. No window opens. `wtype` sends the keys and `grim` takes the pictures. It needs
+the fonts JetBrainsMono Nerd Font and an emoji font on the machine, and it can take some
+minutes.
+
+Run it by hand after a change that you can see. Look at each picture before you commit it.
+
+## Rules
+
+- **No secrets.** Do not put a password, a token, a real host name or a real nick in a file,
+  a test, a commit message or an issue. The tests and `scripts/seed.py` use made-up names.
+- **The password is never in `config.toml`.** It comes from `password_command` or from
+  `TJATTUI_PASSWORD`. The setup writes it to the file `password` (mode 600) next to the
+  config. Do not print a relay password, also not in a log or in the output of a test.
+- **Keep the tests passing.** The unit tests are in a `#[cfg(test)]` module in the source
+  file that they test. Add a test for new logic that has no screen (protocol, model, config,
+  setup, text layout).
+- **Keep the three checks green.** clippy runs with `-D warnings`. Do not turn a lint off to
+  pass.
+- **Simple code.** Use the simplest solution that works. No abstraction for one use. Few
+  comments, at most 2 lines, with a link to the source when a spec is the reason.
+- **Keep the design record.** A new decision gets a line in [Decisions](#decisions). A
+  change that a user sees gets a line in `CHANGELOG.md` under `[Unreleased]`, and the README
+  must stay correct (keys, config keys, error texts).
+- **Do not change the name of a `[ui]` key** without a reason. The config has
+  `deny_unknown_fields`, so an old key in a config of a user stops the start.
+- **Commit style.** A short subject in the imperative that says what changed, for example
+  `Add search with jump` or `Fix panics in small windows`. Put the reason in the body when
+  it is not clear from the subject. One logical change in a commit.
+- **Prose.** Write documentation, comments and commit messages in short, simple sentences
+  (ASD-STE100 Simplified Technical English). Use plain hyphens and straight quotes.
+
+## Shape
+
+| File | Content |
+| --- | --- |
+| `src/main.rs` | The event loop: terminal keys, relay events and a 1 s tick. |
+| `src/relay.rs` | Connects over `tcp://`, `ws://` or `wss://`, does the handshake and the sync. It connects again 5 s after a disconnect. |
+| `src/proto.rs` | Decodes the WeeChat binary messages and their color codes (`parse_colors`). |
+| `src/model.rs` | The buffers, lines and nicks. |
+| `src/app.rs` | The state and the keys. |
+| `src/ui.rs` | Draws the screen. |
+| `src/theme.rs` | The colors and the built-in themes. |
+| `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
+| `src/config.rs` | Reads the config and writes the `[ui]` table back. |
+| `src/setup.rs` | `tjattui setup`: it asks for the relay address and password, tests them with `relay::check` and writes the config and the `password` file (mode 600). It also runs at start when there is no config and stdin is a terminal. |
+| `src/preview.rs` | Downloads links, reads the og tags of web pages and holds the preview cache. |
+| `src/video.rs` | Plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user. |
+| `src/emoji.rs` | The emoji shortcodes and the commands for Tab. |
+| `src/react.rs` | Reads reactions from lines of the form `<nick>: <emoji>`. |
+| `src/daily.rs` | The numbers of the daily stats page. |
+| `src/profile.rs` | The numbers of the profile page of a nick. |
+| `src/transfer.rs` | Sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code> <size> <name>`, and wormhole-rs (magic-wormhole) moves the file, end to end encrypted. Paused, see [Paused features](#paused-features). |
+| `scripts/demo.sh` | A WeeChat with a made-up chat and a relay on `127.0.0.1`, for tests and for the pictures. |
+| `scripts/seed.py` | The made-up chat. It is a WeeChat Python script. |
+| `scripts/screens.sh` | Makes the README pictures and the demo in `docs/screens`. |
+| `docs/superpowers/specs`, `docs/superpowers/plans` | The designs and plans of the larger features. |
+| `config.example.toml` | All config keys with their defaults. The setup starts a new config from it, and a test reads it. |
+| `package.nix`, `flake.nix` | The Nix package, the dev shell and the checks. |
+
+In this file, `C-k` is Ctrl-K and `M-g` is Alt-G.
+
+## Decisions
+
+Each line is a decision that was made on purpose. Do not undo one as a side effect. If you
+must change one, change its line too.
+
+### Config, relay and security
+
+- The config is `$XDG_CONFIG_HOME/tjattui/config.toml`. `TJATTUI_URL` and `TJATTUI_PASSWORD`
+  override it. The password comes from `password_command`, never from the config file; `tjattui setup`
+  keeps it in a separate file.
+- Only plain password auth (`password_hash_algo=plain`). Use wss or a private network for the encryption.
+- The sync asks for `first_line(*)` of each buffer, so the client gets each line that WeeChat
+  keeps in memory (`weechat.history.max_buffer_lines_number`). Older lines are
+  only in the logs of WeeChat, which the relay cannot read. The relay messages use zlib.
+- The `[theme]` keys are 12 color tokens, so Nix can pass an attrset directly.
+- The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
+  file is read-only (from the Nix store), a change lasts until exit.
+- The client saves only the `[ui]` keys that it changed, and it reads the file again on each
+  tick when its time changes. So an edit by hand applies at once and is never overwritten.
+- `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
+- `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
+  aws-lc-rs and its C build out of the package.
+- The setup (`src/setup.rs`) looks for a WeeChat on the same machine: `local_relay` reads
+  `$XDG_CONFIG_HOME/weechat/relay.conf`, then `~/.weechat/relay.conf`, and `relay_port` takes
+  the first plain `weechat` relay of the `[port]` section. A `tls` or `unix` relay and the
+  `api` protocol are left out. The address `tcp://127.0.0.1:<port>` is then the default.
+- A connection error names its cause. `proto::next_frame` sees an HTTP answer (the bytes
+  `HTTP`, which gave "bad message length 1213486160" before) and a TLS record (RFC 8446 5.1),
+  and `relay::login` has a timeout of 10 s for the connect, the handshake and the init. The
+  setup prints the error after `failed:`, the header shows it after `down:`.
+- Links come from other people. So previews do not go to private, loopback, link-local or
+  CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
+  8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the
+  same time (`FETCHES`). The relay decoder limits the size of a frame (`MAX_FRAME`).
+
+### Shell and layout
+
+- The shell is Slack-like: channel list with sections (F3), the chat with its composer, and a
+  sidebar of `[ui] panels` (images grid, link cards, mentions, nicks, stats; F2). A panel has a
+  `×` that hides it.
+  The grips between the columns set `list_width` and `side_width`. A drag saves on release.
+- The header has no channel chip. The topic is a rainbow of the nick palette of the theme (else
+  its accents); a click opens a popup with the full topic and the history of changes (lines
+  with the tag `irc_topic`, `Line::topic`). `e` or a click in it makes the topic an input
+  field in the popup (`App::topic_edit`); Enter sends `/topic`, Esc stops editing. The theming plan is
+  `docs/superpowers/specs/2026-12-21-theming-overhaul-plan.md`.
+- The header has tabs for the pages: chat, gallery, daily, and the nick of an open profile
+  (`Target::View`, `App::go_view`). From 110 columns a tab shows its icon and name, from 70
+  its icon only. A click on the stats panel or the stat row opens daily. On
+  the daily page a nick of the leaderboard or of who talks when opens its profile; on a profile
+  a nick of talks with opens that profile, and a buffer of buffers opens that buffer.
+- The chat is always a box titled with the buffer, its members and its lines, also in minimal
+  mode. A mention drops your nick at its start (`model::strip_me`, `Buffer::me` from the local
+  variable `nick`): `me: hi` shows `hi`, in the chat and in the mentions panel. The mentions
+  panel names the buffer only when it is not the open one. `[ui] mentions_here` (F1) makes it
+  list only the mentions of the open buffer. A video site keeps its thumbnail in
+  a narrow links panel.
+- A panel has a rounded box (`panel()`). The sidebar is one box with sections, as in the design: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
+  only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
+  the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
+  scrolls it (`scroll_of`, `↑n` in its title). The links panel leaves out the images. M-g or the
+  `▦` of the images panel opens the gallery page with all images.
+- The channel name before the input is plain bold text in the color of the connection;
+  `[ui] input_chip = true` (F1) puts it on a chip.
+- The input grows to 6 rows for long text and scrolls with the cursor (`input_rows`,
+  `input_height`). Where WeeChat will split the message (`split_points`: 512 bytes per IRC line
+  less the prefix, with 80 bytes kept for the host, cut at a space), the next part starts on a
+  new row with `✂` in another tone, and a chip says how many messages go out. The field has
+  round ends.
+- Minimal mode with the sidebar is the default (`minimal = true`). The sidebar gets narrower
+  to fit, down to 28 columns, before it hides. F2 with no panels left (all closed with `×`)
+  brings back the default panels.
+- The layout is responsive. Below 90 columns or 16 rows the client is minimal, also with
+  `minimal = false`. The sidebar shows when the chat keeps 50 columns (70 in minimal mode). A
+  thumbnail in the images grid has the size of the chat thumbnail, so the protocol is not
+  resized again.
+- Minimal mode has a row of air under the header, with a `▔` hairline in the color of the header,
+  and an empty row above the input.
+- Minimal mode (F4) grew from a design study:
+  the nick right aligned once per run of the same nick, a `▎` rail in the nick color (dimmer on
+  the next rows), and the time at the right edge when it changes. The full layout keeps the time
+  and prefix gutter. Both tint your own lines and mentions, show joins and parts as `→` and `←`,
+  draw a day rule between days, and draw link cards as a tinted block with a bar.
+- There are no badges (night owl and so on): they were noise. Minimal mode keeps an empty row
+  under the input, so it does not touch the bottom edge.
+
+### Messages
+
+- The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
+  runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
+- The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
+  to colors of the theme (`ink()` in ui.rs), so bots fit the theme; extended colors stay 256
+  colors. A link is drawn over its color.
+- Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
+  classic and rail styles a mention has its nick in the warning color and warm text.
+- In the slack style a mention has no background (`mention_rows`): a `┃` bar in the warning
+  color, warm text, and while it glows a shine sweeps over the text, from the clock at draw
+  time so it follows the scroll.
+- In the slack style your own message is soft pills (`bubble()`): each text row on a faint
+  accent tint (12 %) with round Nerd Font ends, all rows of one width, no padding rows. The
+  text stays in the column of the other messages. The nick of a mention is a pill that pulses
+  for 6 s (`App::pulse`, `pulse_until`) after a new mention or a change of buffer; the loop
+  draws at 30 fps only then. Your header rows have no band.
+- A mention on screen breathes: a soft glow of 3 s up to 0.35 (`App::pulse`, `GLOW` for the
+  classic and rail styles), drawn 10 times a second while `App::breathing` (about 2 % CPU). The
+  6 s after a new mention pulse strongly with the shine.
+- Reactions follow the fallback grammar of tjatt (`src/react.rs`): a line `<nick>: <1 to 3
+  emoji>` reacts on the newest message of that nick in the 10 minutes and 500 lines before it.
+  The reaction line is hidden, and the message gets a row of chips (emoji and count, accent
+  when one is yours). A click on a chip puts the same reaction in the input. IRCv3
+  `+draft/react` tags are not read yet.
+- From tjatt and Slack: a red "new messages" rule above the lines that came after the last
+  visit of a buffer (the marks are in `$XDG_STATE_HOME/tjattui/marks.json`, saved at each
+  change of buffer and at exit), three or more events in a row fold into
+  one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
+- The chat has a little air: an empty row under each day rule, and between two speakers by
+  `[ui] air`: `pause` (default, when 3 minutes passed), `speaker` (each change) or `off`. A row
+  is the smallest step, so the air comes less often rather than thinner. Events do not get it.
+- `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles
+  while the sidebar shows, `nick_width_full` while it does not (`SIDE`, `App::side_shown`). A
+  drag on the edge after the column changes the one in use (`Drag::Gutter`, a `┊` shows while
+  it moves).
+  Below 10 the input prompt is an icon (`icons::talk`), not the channel name.
+  A narrow column (under 10) in the classic style shows the nick only on the first line of a
+  run, without its mode sign and cut with `…`, and the time only when it changes.
+- Each nick of the open buffer has a color of its own (`Theme::assign`, in the `NICKS`
+  thread local that `nick_color` reads; made again only when the nicks or the theme change, as
+  it takes about 60 ms for 650 nicks): a free entry of the palette, else a hue at the
+  golden angle. Colors near `accent`, `accent2` and `warning` are left out, as the header, the
+  footer and mentions use them; the topic rainbow uses only the accents.
+- The look of a nick is part of the theme (`NickLook`: bold, pill, underline, brackets;
+  `[theme] nick_look` for the theme of the config, which is pill by default). The slack header
+  row uses it.
+
+### Previews, images and video
+
+- Inline previews: the 30 newest links of the open buffer and the links on the screen are
+  downloaded automatically. A card is a Slack unfurl: site and facts (author, length, views,
+  date), title, up to 3 rows of text, then the og:image as a thumbnail. Video sites (YouTube,
+  Vimeo and more in `is_video_site`) get the card from `yt-dlp -j`, YouTube falls back to
+  oEmbed. A `video/*` link gets its length from ffprobe and a poster frame from ffmpeg.
+  `image/*` gives a thumbnail in the size of `[ui] image_size`: small 24 x 6 cells (160 px),
+  medium 40 x 12 (320 px, the default) or large 64 x 20 (512 px). F1 changes it, and the
+  thumbnails are made again from the 1024 px copy. Bigger sizes keep a small second protocol for
+  the images grid. `[ui] hide_image_urls` (on by default) hides the link of an image preview in
+  the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
+  `docs/superpowers/specs/`.
+- Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
+  a square tile for the images grid (`preview::tile`, the middle of the image zoomed to fill
+  it, no labels; the tiles touch and a 3 px gap in the color of bg is in the pixels). `[ui]
+  grid_cols` (default 3) sets the tiles in a row of the images panel; the gallery and the
+  profile use the same tile width. 14 x 3 for cards. An image at the top or the
+  bottom edge of the chat shows its visible part (`Resize::Crop`). Cards in the chat and in the links panel show it
+  at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
+  card.
+- Images have rounded corners in their pixels (`preview::round`, blended into the bg of the
+  theme, or the card tint for card thumbnails): chat images, tiles, card thumbnails, avatars.
+- C-o puts hint labels on the menu button, the links and the images on the screen. A click does
+  the same. An image opens a lightbox (Left and Right for the other images of the buffer) from a
+  copy of at most 1024 px, kept in the cache. A link of a video site (YouTube and the others of
+  `is_video_site`) keeps its thumbnail and opens in mpv, with xdg-open as the fallback. A video
+  file plays in its slot, the second time full screen (M-v); Space pauses with SIGSTOP, `m`
+  opens mpv with sound, Esc stops it. The
+  menu (F10 or the `≡` button) has a letter for each item.
+- The picker probes kitty for shared memory transmission (ratatui-image 12).
+- A sixel image would cover a popup, so `lift` blanks each image of the frame (`DRAWN`) that is
+  under the popup or its shadow. Popups have a padding of 2 columns and 1 row.
+
+### Pages, popups and navigation
+
+- A popup floats (`lift`): the screen behind it goes dark (not for the theme picker, which is
+  a live preview) and a ratatui `Shadow` with the `dimmed` effect falls to its lower right. A
+  scrollbar shows at the right edge of the chat only while it is scrolled back.
+- A click on a card of the links panel opens a popup like a search result (`draw_link_info`):
+  the address as crumbs, the title, the facts, the text and the thumbnail, then the posts of the
+  link with the replies of the next 15 minutes. A click on a post, `j` or `1`-`5` jumps to it
+  in the chat; `o` opens the link and `y` copies it. A hint label still opens the link.
+- A click on a nick, in the chat or the nick list, opens the page of the nick in place of the
+  chat, as the profile of tjatt: an identicon (`preview::identicon`, cached in `App::avatars`),
+  the rank, 8 number tiles and a week by hour heatmap at the top (facts in
+  `src/profile.rs`); from 120 x 34 a band with talks with, top words and buffers; then its
+  messages, links and images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
+  puts the nick in the input, Esc goes back.
+- The messages of a profile are drawn by `chat_rows` from a buffer with only the lines of the
+  nick, so they look like the chat log, with day rules.
+- F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who
+  talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,
+  novelist), top words and the most mentioned nicks. Left and Right go to the other days. A day
+  rule in the chat says the messages and people of its day.
+- C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
+  the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
+- C-k, or a click on the buffer name in the chat title or on the input prompt
+  (`Target::Switcher`), opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
+  command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
+  else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
+- A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
+
+### Themes, icons and effects
+
+- Themes live in `theme.rs`: the `[theme]` table is the theme `nixos`, then built-in themes
+  (catppuccin, sakura and bubblegum in pink, tokyo-night, rose-pine, gruvbox, nord, dracula,
+  grafana). F6 opens a picker with a live preview, and Enter saves `[ui] theme`. The UI takes its
+  text colors from `dim`, `soft`, `line` and the tints, which `finish()` mixes from `fg`, `bg` and
+  the accents, so dark `subtle` and `muted` tokens stay readable. A theme without `nicks` gives
+  each nick a hue from its hash. A nick color moves toward `bright` until its contrast on `bg`
+  is 4.5 (WCAG). A `/me` line has a `*`, text between the nick color and `fg`, and a faint tint
+  of the nick color.
+- `[ui] app_name` and `app_icon` set the name and the icon of the header, default `tjattis`
+  and `♥` with the theme `tjattis` (neon pink and cyan with hearts). F1 has rows to edit them.
+  F8 picks a random theme. The cyberspace themes neonwire, ghostmesh, datahaven, koinull and
+  synapse are in the F6 picker.
+- Icons come from `src/icons.rs`: Font Awesome glyphs of Nerd Fonts, or plain glyphs with
+  `[ui] nerd_icons = false` (F1). Each theme has its own mark before a nick (`icons::nick`, a
+  heart in tjattis), in the place of the old letter chip. Channels, servers, panel titles and
+  link sites have icons.
+- Chips and tabs are rounded: `chip()` and `tab()` put the Nerd Font half circles U+E0B6 and
+  U+E0B4 at their ends, and `round_caps` gives each end the chip color in front and the color
+  of the cell next to it behind. An active tab has the bg of the page; in minimal mode it runs
+  into the row under it. The hover pill uses the same ends.
+- Animations use tachyonfx (`effects()` in ui.rs, `[ui] effects`, on by default): the header
+  coalesces at start, a new line fades in, a popup sweeps in, F8 fades from the old theme. The
+  loop draws at about 30 fps only while `app.fx.is_running()`.
+
+### Mouse
+
+- Mouse capture is on for clicks and the wheel. A drag in the chat, on no link, image or nick,
+  selects text like a terminal and copies it with OSC 52 when the button goes up (the client
+  keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
+- Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a
+  pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui.rs).
+  Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
+  A hovered nick also shows a small card under it (`hover_card`): mode, numbers, rank
+  and its last message.
+
+### Paused features
+
+- File transfer is paused (`transfer::ENABLED = false`, and package.nix has no wormhole-rs).
+  When on: `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
+  buffer (WeeChat shows an unknown CTCP in the server buffer, often hidden), only from the last 10
+  minutes. A strip above the input has accept, no, open and dismiss, also M-y and M-n. Files go
+  to `~/Downloads/tjattis`. The code is a random nameplate and 80 random bits; the IRC server sees
+  it, so a quick third party could take the file. Without wormhole-rs on the PATH the client runs
+  it with `nix run nixpkgs#magic-wormhole-rs`.
+
+### Check the look
+
+- Check the look without a window: `scripts/screens.sh` (foot in a headless sway, see
+  [Make the pictures](#make-the-pictures)), or run the client in tmux against
+  `scripts/demo.sh` and read the screen with `capture-pane -p`. tmux shows no sixel images.
