@@ -1159,7 +1159,7 @@ fn draw_daily(f: &mut Frame, app: &mut App, area: Rect) {
             )
             .style(Style::new().fg(t().accent)),
         Rect {
-            width: (24 * per) as u16,
+            width: ((24 * per) as u16).min(spark.width),
             ..spark
         },
     );
@@ -1486,8 +1486,8 @@ fn draw_viewer(f: &mut Frame, app: &mut App) {
     f.render_widget(block, area);
     let (w, h) = fit_cells(size, (inner.width, inner.height), font);
     let slot = Rect {
-        x: inner.x + (inner.width - w) / 2,
-        y: inner.y + (inner.height - h) / 2,
+        x: inner.x + inner.width.saturating_sub(w) / 2,
+        y: inner.y + inner.height.saturating_sub(h) / 2,
         width: w,
         height: h,
     };
@@ -1502,8 +1502,9 @@ fn draw_viewer(f: &mut Frame, app: &mut App) {
 fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
     let text = fit_left(text, w);
     let lower = text.to_lowercase();
+    let q = q.to_lowercase();
     let at = (lower.len() == text.len() && !q.is_empty())
-        .then(|| lower.find(&q.to_lowercase()))
+        .then(|| lower.find(&q))
         .flatten();
     match at {
         Some(i) => vec![
@@ -1524,7 +1525,9 @@ fn draw_search(f: &mut Frame, app: &mut App) {
     let (query, all, sel) = (s.query.clone(), s.all, s.sel);
     let hits = app.search_hits();
     let area = f.area();
-    let h = (hits.len() as u16 * 2 + 6).clamp(8, area.height.saturating_sub(4));
+    let h = (hits.len() as u16 * 2 + 6)
+        .max(8)
+        .min(area.height.saturating_sub(4));
     let rect = centered(area, 96, h);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1808,12 +1811,12 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     }
     app.body = body;
     let list_w = if app.ui.buffer_list && !compact {
-        app.ui.list_width.clamp(16, body.width / 3)
+        app.ui.list_width.max(16).min(body.width / 3)
     } else {
         0
     };
     let side_w = if app.ui.side_width > 0 {
-        app.ui.side_width.clamp(28, body.width * 6 / 10)
+        app.ui.side_width.max(28).min(body.width * 6 / 10)
     } else {
         (body.width * 3 / 10).clamp(34, 62)
     };
@@ -2118,7 +2121,7 @@ fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
             // In minimal mode the active tab runs into the page under it.
             if v == now && app.compact && r.bottom() < f.area().bottom() {
                 let buf = f.buffer_mut();
-                for cx in r.left()..r.right() {
+                for cx in r.left()..r.right().min(buf.area.right()) {
                     let c = &mut buf[(cx, r.y + 1)];
                     c.set_symbol(" ");
                     c.set_bg(t().bg);
@@ -2739,7 +2742,7 @@ fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key
         app.tile_cols.min(inner.width).max(2)
     };
     let per_row = (inner.width / w).max(1);
-    let left = inner.x + (inner.width - per_row * w) / 2;
+    let left = inner.x + inner.width.saturating_sub(per_row * w) / 2;
     let urls: Vec<String> = items.into_iter().skip(skip).map(|(u, _, _)| u).collect();
     app.tiles(&urls[..urls.len().min(1)], w);
     let fit = {
@@ -3098,7 +3101,7 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             width: 1,
             ..inner
         };
-        if app.drag == Some(Drag::Gutter) {
+        if app.drag == Some(Drag::Gutter) && x < inner.right() {
             let buf = f.buffer_mut();
             for y in edge.top()..edge.bottom() {
                 buf[(x, y)].set_symbol("┊").set_fg(t().accent);
@@ -5205,6 +5208,12 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_query_that_lowercase_shortens() {
+        let spans = marked("ßß", "ẞ", 10);
+        assert_eq!(spans[1].content, "ß");
+    }
 
     #[test]
     fn wraps_on_spaces() {
