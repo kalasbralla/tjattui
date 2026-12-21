@@ -92,9 +92,10 @@ async fn main() -> Result<()> {
                         app.on_video(id, ev);
                     }
                 }
-                _ = tick.tick() => app.check_config(),
+                _ = tick.tick() => app.on_tick(),
             }
             if app.quit {
+                app.save_marks();
                 return Ok(());
             }
         }

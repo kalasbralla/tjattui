@@ -138,6 +138,31 @@ pub struct Settings {
     pub path: PathBuf,
 }
 
+// The time of the last read line of each buffer, kept between runs.
+pub fn marks_path() -> PathBuf {
+    let base = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".local/state")
+        });
+    base.join("tjattui").join("marks.json")
+}
+
+pub fn load_marks(path: &Path) -> std::collections::HashMap<String, i64> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_marks(path: &Path, marks: &std::collections::HashMap<String, i64>) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(path, serde_json::to_string(marks)?)?;
+    Ok(())
+}
+
 pub fn path() -> PathBuf {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -274,6 +299,17 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_read_marks() {
+        let dir = env::temp_dir().join(format!("tjattui-marks-{}", std::process::id()));
+        let path = dir.join("state").join("marks.json");
+        assert!(load_marks(&path).is_empty());
+        let marks = [("irc.libera.#a".to_string(), 42)].into();
+        save_marks(&path, &marks).unwrap();
+        assert_eq!(load_marks(&path), marks);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn keeps_keys_changed_by_hand() {

@@ -73,7 +73,8 @@ not a service.
   edge above it. The overlays keep their rounded boxes.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines.
 - From tjatt and Slack: a red "new messages" rule above the lines that came after the last
-  visit of a buffer (the marks live in memory only), three or more events in a row fold into
+  visit of a buffer (the marks are in `$XDG_STATE_HOME/tjattui/marks.json`, saved at each
+  change of buffer and at exit), three or more events in a row fold into
   one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
 - F7 opens the daily stats of the buffer (`src/daily.rs`): numbers, hours, a leaderboard, who
   talks when (a heatmap), awards (chatterbox, early bird, night owl, link dropper, curious,

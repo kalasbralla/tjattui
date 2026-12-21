@@ -231,6 +231,7 @@ pub struct App {
     // The time of the last line read in each buffer, and the one of the open buffer.
     read_marks: std::collections::HashMap<String, i64>,
     pub marker: Option<i64>,
+    ticks: u64,
     // The daily stats page: how many days back from the newest day.
     pub daily: Option<usize>,
     pub tab_hits: Vec<(Rect, usize)>,
@@ -311,8 +312,9 @@ impl App {
             editing: None,
             saved,
             config_mtime: mtime(&config_path),
-            read_marks: Default::default(),
+            read_marks: config::load_marks(&config::marks_path()),
             marker: None,
+            ticks: 0,
             daily: None,
             tab_hits: Vec::new(),
             theme_picker: None,
@@ -438,6 +440,7 @@ impl App {
         {
             let (name, time) = (b.full_name.clone(), last.time);
             self.read_marks.insert(name, time);
+            let _ = config::save_marks(&config::marks_path(), &self.read_marks);
         }
         self.marker = self.read_marks.get(&full_name).copied().filter(|m| {
             self.state
@@ -459,6 +462,17 @@ impl App {
         self.scroll = 0;
         self.hint = None;
         self.nick_filter = None;
+    }
+
+    // At exit the open buffer counts as read up to its last line.
+    pub fn save_marks(&mut self) {
+        if let Some(b) = self.buffer()
+            && let Some(last) = b.lines.last()
+        {
+            let (name, time) = (b.full_name.clone(), last.time);
+            self.read_marks.insert(name, time);
+        }
+        let _ = config::save_marks(&config::marks_path(), &self.read_marks);
     }
 
     pub fn font_size(&self) -> FontSize {
@@ -494,6 +508,16 @@ impl App {
             .map(|b| b.full_name.clone());
         if let Some(name) = pick {
             self.select(name);
+        }
+    }
+
+    // Each second. A closed window kills the client without an exit, so the read marks are also
+    // saved each 30 seconds.
+    pub fn on_tick(&mut self) {
+        self.check_config();
+        self.ticks += 1;
+        if self.ticks % 30 == 0 {
+            self.save_marks();
         }
     }
 
