@@ -166,7 +166,7 @@ pub async fn run(path: &Path) -> Result<()> {
                 println!("failed: {e}");
                 if e.contains("Connection refused") {
                     println!(
-                        "Is WeeChat running with a relay on that port? In WeeChat: /relay list"
+                        "Is WeeChat running with a relay on that port? In WeeChat: /relay listrelay"
                     );
                 }
                 println!("Try again, or press Ctrl-C to stop.");
