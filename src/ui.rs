@@ -274,44 +274,6 @@ fn draw_menu(f: &mut Frame, app: &mut App) {
     app.menu_rect = Some(inner);
 }
 
-pub struct NickStats {
-    pub msgs: usize,
-    // The percent of the messages of the buffer.
-    pub share: usize,
-    pub first: Option<i64>,
-    pub last: Option<i64>,
-    // The messages by the local hour of the day.
-    pub hours: [u64; 24],
-}
-
-pub fn nick_stats(b: &Buffer, nick: &str) -> NickStats {
-    let talk = |l: &&model::Line| matches!(l.kind, Kind::Msg | Kind::Action);
-    let all = b.lines.iter().filter(talk).count();
-    let mine: Vec<&model::Line> = b
-        .lines
-        .iter()
-        .filter(talk)
-        .filter(|l| {
-            l.nick
-                .as_deref()
-                .is_some_and(|n| n.eq_ignore_ascii_case(nick))
-        })
-        .collect();
-    let mut hours = [0u64; 24];
-    for l in &mine {
-        if let Some(t) = Local.timestamp_opt(l.time, 0).single() {
-            hours[chrono::Timelike::hour(&t) as usize] += 1;
-        }
-    }
-    NickStats {
-        msgs: mine.len(),
-        share: (mine.len() * 100).checked_div(all).unwrap_or(0),
-        first: mine.first().map(|l| l.time),
-        last: mine.last().map(|l| l.time),
-        hours,
-    }
-}
-
 // A popup floats: the screen behind it goes dark when dim is set, and a soft shadow falls to
 // its lower right. Then the popup area is cleared.
 fn lift(f: &mut Frame, rect: Rect, dim: bool) {
@@ -397,7 +359,8 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let (nick, tab, scroll) = (p.nick.clone(), p.tab, p.scroll);
     let Some(b) = app.buffer() else { return };
-    let s = nick_stats(b, &nick);
+    let all: Vec<&Buffer> = app.state.buffers.iter().collect();
+    let fx = crate::profile::facts(b, &all, &nick);
     let images = image_items(app, Some(&nick)).len();
     let color = nick_color(&nick);
     let now = Local::now().timestamp();
@@ -413,12 +376,6 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .unwrap_or(("not in the channel", t().dim));
     let since = |t: Option<i64>| t.map_or_else(|| "-".to_string(), |t| age(now - t));
-    let stat = |v: String, label: &str, c: Color| {
-        vec![
-            Span::styled(v, Style::new().fg(c).bold()),
-            Span::styled(format!(" {label}   "), Style::new().fg(t().dim)),
-        ]
-    };
     let mine: Vec<(i64, String)> = b
         .lines
         .iter()
@@ -431,36 +388,22 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .map(|l| (l.time, l.message.clone()))
         .collect();
-    let links = b
-        .lines
-        .iter()
-        .filter(|l| {
-            l.nick
-                .as_deref()
-                .is_some_and(|n| n.eq_ignore_ascii_case(&nick))
-        })
-        .map(|l| l.urls.len())
-        .sum::<usize>();
     let chan = b.name().to_string();
-    let [head, tabs, body] = Layout::vertical([
-        Constraint::Length(8),
-        Constraint::Length(u16::from(area.width < 120)),
+    let wide = area.width >= 120;
+    let band_h = if wide && area.height >= 34 { 8 } else { 0 };
+    let [head, band, tabs, body] = Layout::vertical([
+        Constraint::Length(12),
+        Constraint::Length(band_h),
+        Constraint::Length(u16::from(!wide)),
         Constraint::Fill(1),
     ])
     .areas(area);
-    let initial = nick
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(color))
         .title(Line::from(vec![
-            Span::raw(" "),
-            chip(initial, t().bg, color),
-            Span::styled(format!(" {nick} "), Style::new().fg(color).bold()),
+            Span::styled(format!(" {} ", t().glyph), Style::new().fg(color)),
+            Span::styled("profile ", Style::new().fg(t().dim)),
         ]))
         .title_bottom(Line::from(vec![
             Span::raw(" "),
@@ -474,67 +417,250 @@ fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(" back ", Style::new().fg(t().dim)),
         ]))
         .padding(Padding::horizontal(1))
-        .style(Style::new().bg(t().bg).fg(t().fg));
+        .style(Style::new().bg(theme::mix(color, t().bg, 0.04)).fg(t().fg));
     let inner = block.inner(head);
     f.render_widget(block, head);
-    let [info, chart] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(50)]).areas(inner);
+    let [who, stats, when] = Layout::horizontal([
+        Constraint::Length(44),
+        Constraint::Fill(1),
+        Constraint::Length(if wide { 54 } else { 0 }),
+    ])
+    .spacing(2)
+    .areas(inner);
+    // The avatar, the name, the place and the badges.
+    let av_cols = 14u16.min(who.width);
+    let av = app.avatar(&nick, av_cols);
+    let av_rows = (av.rows as u16).min(who.height);
+    f.render_stateful_widget(
+        StatefulImage::default(),
+        Rect {
+            x: who.x,
+            y: who.y,
+            width: av_cols,
+            height: av_rows,
+        },
+        &mut av.proto,
+    );
+    let text_x = who.x + av_cols + 2;
+    let side = Rect {
+        x: text_x,
+        width: who.right().saturating_sub(text_x),
+        ..who
+    };
+    let mut name = gradient(&nick, color, t().accent2);
+    name.insert(0, Span::raw(""));
     let rows = vec![
+        Line::from(name),
         Line::from(vec![
             Span::styled("● ", Style::new().fg(mode.1)),
             Span::styled(mode.0, Style::new().fg(mode.1).bold()),
-            Span::styled(format!("  {} {chan}", t().glyph), Style::new().fg(t().dim)),
         ]),
+        Line::from(Span::styled(format!("in {chan}"), Style::new().fg(t().dim))),
         Line::default(),
-        Line::from(
-            [
-                stat(s.msgs.to_string(), "messages", t().accent),
-                stat(format!("{}%", s.share), "of the talk", t().accent2),
+        Line::from(if fx.rank > 0 {
+            vec![
+                Span::styled(format!("#{}", fx.rank), Style::new().fg(t().warning).bold()),
+                Span::styled(
+                    format!(" of {} talkers", fx.talkers),
+                    Style::new().fg(t().dim),
+                ),
             ]
-            .concat(),
-        ),
-        Line::from(
-            [
-                stat(links.to_string(), "links", t().success),
-                stat(images.to_string(), "images", t().warning),
-            ]
-            .concat(),
-        ),
-        Line::from(
-            [
-                stat(since(s.last), "since last", t().soft),
-                stat(since(s.first), "since first in the backlog", t().soft),
-            ]
-            .concat(),
-        ),
+        } else {
+            vec![Span::styled(
+                "quiet in the backlog",
+                Style::new().fg(t().dim),
+            )]
+        }),
+        Line::from(vec![
+            Span::styled("seen ", Style::new().fg(t().dim)),
+            Span::styled(format!("{} ago", since(fx.last)), Style::new().fg(t().soft)),
+        ]),
     ];
-    f.render_widget(Paragraph::new(rows), info);
-    let mut axis = String::new();
-    for (col, label) in [(0, "0"), (12, "6"), (24, "12"), (36, "18"), (46, "23")] {
-        axis.push_str(&" ".repeat(col - axis.len()));
-        axis.push_str(label);
+    f.render_widget(Paragraph::new(rows), side);
+    let mut badges: Vec<Span> = Vec::new();
+    let hues = rainbow_stops();
+    for (i, (b, _)) in fx.badges().into_iter().enumerate() {
+        let c = hues[(i * 3 + 1) % hues.len()];
+        badges.push(chip(b, t().bg, c));
+        badges.push(Span::raw(" "));
     }
-    let [ct, cs, ca] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(3),
-        Constraint::Length(1),
-    ])
-    .areas(chart);
     f.render_widget(
-        Line::from(Span::styled(
-            "activity by hour",
-            Style::new().fg(t().accent2).bold(),
-        )),
-        ct,
+        Paragraph::new(Line::from(badges)).wrap(ratatui::widgets::Wrap { trim: true }),
+        Rect {
+            y: side.y + 7,
+            height: side.height.saturating_sub(7),
+            ..side
+        },
     );
-    f.render_widget(
-        Sparkline::default()
-            .data(s.hours.iter().flat_map(|&h| [h, h]).collect::<Vec<_>>())
-            .style(Style::new().fg(color)),
-        cs,
-    );
-    f.render_widget(Line::from(Span::styled(axis, Style::new().fg(t().dim))), ca);
+    // The numbers as tiles, two rows of four.
+    let tiles = [
+        (fx.msgs.to_string(), "messages", t().accent),
+        (format!("{}%", fx.share), "of the talk", t().accent2),
+        (fx.avg_words().to_string(), "words/msg", t().success),
+        (fx.links.to_string(), "links", t().warning),
+        (images.to_string(), "images", t().warning),
+        (fx.questions.to_string(), "questions", t().accent),
+        (fx.days.to_string(), "active days", t().accent2),
+        (format!("{}d", fx.streak), "streak", t().success),
+    ];
+    let tw = (stats.width / 4).max(8);
+    for (i, (v, label, c)) in tiles.into_iter().enumerate() {
+        let r = Rect {
+            x: stats.x + (i as u16 % 4) * tw,
+            y: stats.y + 1 + (i as u16 / 4) * 4,
+            width: tw.saturating_sub(1),
+            height: 3,
+        };
+        if r.bottom() > stats.bottom() || r.right() > stats.right() + 1 {
+            continue;
+        }
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(Span::styled(v, Style::new().fg(c).bold())),
+                Line::from(Span::styled(label, Style::new().fg(t().dim))),
+            ])
+            .block(
+                Block::new()
+                    .borders(Borders::LEFT)
+                    .border_type(BorderType::Thick)
+                    .border_style(Style::new().fg(theme::mix(c, t().bg, 0.6)))
+                    .padding(Padding::left(1)),
+            ),
+            r,
+        );
+    }
+    // When the nick talks: a week by hour heatmap.
+    if when.width > 0 {
+        let max = fx.week.iter().flatten().copied().max().unwrap_or(0).max(1);
+        let mut rows = vec![Line::from(vec![
+            Span::styled("when ", Style::new().fg(t().accent2).bold()),
+            Span::styled(
+                format!("· first {} ago", since(fx.first)),
+                Style::new().fg(t().dim),
+            ),
+        ])];
+        for (d, name) in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+            .iter()
+            .enumerate()
+        {
+            let mut v = vec![Span::styled(format!("{name} "), Style::new().fg(t().dim))];
+            for &n in &fx.week[d] {
+                let c = if n == 0 {
+                    theme::mix(t().line, t().bg, 0.5)
+                } else {
+                    theme::mix(color, t().bg, 0.3 + 0.7 * n as f32 / max as f32)
+                };
+                v.push(Span::styled("■ ", Style::new().fg(c)));
+            }
+            rows.push(Line::from(v));
+        }
+        let mut axis = String::from("   ");
+        for h in (0..24).step_by(6) {
+            axis.push_str(&format!("{h:<12}"));
+        }
+        rows.push(Line::from(Span::styled(axis, Style::new().fg(t().dim))));
+        f.render_widget(Paragraph::new(rows), when);
+    }
     closer(f, app, head, "profile");
+    // Who the nick talks with, its words and its buffers.
+    if band.height > 0 {
+        let [with, words, bufs] = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+        ])
+        .spacing(1)
+        .areas(band);
+        let bar = |n: usize, max: usize, w: usize, c: Color| {
+            let k = (n * w).div_ceil(max.max(1)).min(w);
+            vec![
+                Span::styled("━".repeat(k), Style::new().fg(c)),
+                Span::styled(
+                    "━".repeat(w - k),
+                    Style::new().fg(theme::mix(t().line, t().bg, 0.5)),
+                ),
+            ]
+        };
+        let block = panel(title("talks with"));
+        let inner = block.inner(with);
+        f.render_widget(block, with);
+        let mut rows = Vec::new();
+        let max = fx
+            .talks_to
+            .iter()
+            .chain(&fx.named_by)
+            .map(|(_, n)| *n)
+            .max()
+            .unwrap_or(1);
+        let bw = (inner.width as usize).saturating_sub(22).max(4);
+        for (arrow, list) in [("→", &fx.talks_to), ("←", &fx.named_by)] {
+            for (n, c) in list.iter().take(3) {
+                let nc = nick_color(n);
+                let mut v = vec![
+                    Span::styled(format!("{arrow} "), Style::new().fg(t().dim)),
+                    Span::styled(format!("{:<12} ", fit_left(n, 12)), Style::new().fg(nc)),
+                ];
+                v.extend(bar(*c, max, bw, nc));
+                v.push(Span::styled(format!(" {c}"), Style::new().fg(t().dim)));
+                rows.push(Line::from(v));
+            }
+        }
+        if rows.is_empty() {
+            rows.push(Line::from(Span::styled(
+                "names nobody, nobody names it",
+                Style::new().fg(t().dim).italic(),
+            )));
+        }
+        f.render_widget(Paragraph::new(rows), inner);
+        let block = panel(title("top words"));
+        let inner = block.inner(words);
+        f.render_widget(block, words);
+        let wmax = fx.words_top.first().map_or(1, |w| w.1);
+        let mut spans = Vec::new();
+        for (i, (w, n)) in fx.words_top.iter().enumerate() {
+            let c = hues[i % hues.len()];
+            let mut st =
+                Style::new().fg(theme::mix(c, t().bg, 0.5 + 0.5 * *n as f32 / wmax as f32));
+            if *n * 2 >= wmax {
+                st = st.bold();
+            }
+            spans.push(Span::styled(w.clone(), st));
+            spans.push(Span::styled(format!("{n}  "), Style::new().fg(t().line)));
+        }
+        let mut para = vec![Line::from(spans)];
+        if let Some(l) = &fx.longest {
+            para.push(Line::default());
+            para.push(Line::from(vec![
+                Span::styled("longest ", Style::new().fg(t().dim)),
+                Span::styled(format!("“{l}”"), Style::new().fg(t().soft).italic()),
+            ]));
+        }
+        f.render_widget(
+            Paragraph::new(para).wrap(ratatui::widgets::Wrap { trim: true }),
+            inner,
+        );
+        let block = panel(title("buffers"));
+        let inner = block.inner(bufs);
+        f.render_widget(block, bufs);
+        let bmax = fx.buffers.first().map_or(1, |b| b.1);
+        let bw = (inner.width as usize).saturating_sub(24).max(4);
+        let rows: Vec<Line> = fx
+            .buffers
+            .iter()
+            .enumerate()
+            .map(|(i, (name, n))| {
+                let c = hues[(i * 2) % hues.len()];
+                let mut v = vec![Span::styled(
+                    format!("{:<16} ", fit_left(name, 16)),
+                    Style::new().fg(t().soft),
+                )];
+                v.extend(bar(*n, bmax, bw, c));
+                v.push(Span::styled(format!(" {n}"), Style::new().fg(t().dim)));
+                Line::from(v)
+            })
+            .collect();
+        f.render_widget(Paragraph::new(rows), inner);
+    }
     // The messages, with the day when it is not today.
     let today = day(now);
     let msg_lines = |w: usize| -> Vec<Line<'static>> {
@@ -4476,19 +4602,6 @@ mod tests {
             vec!["Daniel", "▶ 1:02:05", "12.4k views", "2026-12-18"]
         );
         assert_eq!(duration(222), "3:42");
-    }
-
-    #[test]
-    fn counts_nick_stats() {
-        use crate::preview::tests;
-        let mut b = tests::buffer(&["a http://h/1", "b", "c", "d"]);
-        for (l, n) in b.lines.iter_mut().zip(["ann", "bob", "ann", "Ann"]) {
-            l.nick = Some(n.into());
-        }
-        let s = nick_stats(&b, "ANN");
-        assert_eq!(s.msgs, 3);
-        assert_eq!(s.share, 75);
-        assert_eq!(s.hours.iter().sum::<u64>(), 3);
     }
 
     #[test]

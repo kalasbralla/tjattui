@@ -240,6 +240,8 @@ pub struct App {
     pub gallery: bool,
     // The width of a tile in the images grid, set by the images panel.
     pub tile_cols: u16,
+    // The identicons of nicks, by nick and theme.
+    pub avatars: std::collections::HashMap<String, preview::Mini>,
     // The last drawn screen, the inner area of the chat, and the start and end of a text
     // selection that a drag makes there.
     pub screen: ratatui::buffer::Buffer,
@@ -346,6 +348,7 @@ impl App {
             scroll_rects: Vec::new(),
             gallery: false,
             tile_cols: crate::preview::TILE_COLS,
+            avatars: Default::default(),
             screen: Default::default(),
             fx: Default::default(),
             fx_last: std::time::Instant::now(),
@@ -1688,6 +1691,16 @@ impl App {
                 th.mini = Some(preview::tile(&self.picker, &th.full, cols, bg));
             }
         }
+    }
+
+    pub fn avatar(&mut self, nick: &str, cols: u16) -> &mut preview::Mini {
+        let th = theme::get();
+        let key = format!("{}:{}:{cols}", nick.to_lowercase(), th.name);
+        let (fg, bg) = (th.nick(nick), theme::mix(th.nick(nick), th.bg, 0.14));
+        let picker = &self.picker;
+        self.avatars
+            .entry(key)
+            .or_insert_with(|| preview::identicon(picker, nick, fg, bg, cols))
     }
 
     fn close_panel(&mut self, name: &str) {

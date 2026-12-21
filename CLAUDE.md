@@ -123,8 +123,10 @@ not a service.
   is 4.5 (WCAG). A `/me` line has a `*`, text between the nick color and `fg`, and a faint tint
   of the nick color.
 - A click on a nick, in the chat or the nick list, opens the page of the nick in place of the
-  chat, as the profile of tjatt: stats and activity at the top, then its messages, links and
-  images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
+  chat, as the profile of tjatt: an identicon (`preview::identicon`, cached in `App::avatars`),
+  the rank, badges, 8 number tiles and a week by hour heatmap at the top (facts in
+  `src/profile.rs`); from 120 x 34 a band with talks with, top words and buffers; then its
+  messages, links and images (side by side from 120 columns, else tabs). `l` shows its links in the sidebar, `m`
   puts the nick in the input, Esc goes back.
 - Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
   a square tile for the images grid (`preview::tile`, the middle of the image zoomed to fill

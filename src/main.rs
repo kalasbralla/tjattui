@@ -4,6 +4,7 @@ mod daily;
 mod emoji;
 mod model;
 mod preview;
+mod profile;
 mod proto;
 mod relay;
 mod theme;

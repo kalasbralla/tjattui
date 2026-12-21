@@ -112,6 +112,53 @@ pub fn tile(picker: &Picker, img: &DynamicImage, cols: u16, bg: ratatui::style::
     }
 }
 
+// A 5 x 5 identicon of the nick, mirrored as a GitHub avatar, in a square of cols cells.
+pub fn identicon(
+    picker: &Picker,
+    nick: &str,
+    fg: ratatui::style::Color,
+    bg: ratatui::style::Color,
+    cols: u16,
+) -> Mini {
+    let rgb = |c: ratatui::style::Color| match c {
+        ratatui::style::Color::Rgb(r, g, b) => image::Rgba([r, g, b, 255]),
+        _ => image::Rgba([0, 0, 0, 255]),
+    };
+    let f = picker.font_size();
+    let (fw, fh) = (f.width.max(1) as u32, f.height.max(1) as u32);
+    let w = cols as u32 * fw;
+    let rows = (w as f64 / fh as f64).round().max(1.0) as u32;
+    let h = rows * fh;
+    let h32 = nick
+        .to_lowercase()
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let side = w.min(h);
+    let cell = side / 6;
+    let (ox, oy) = ((w - cell * 5) / 2, (h - cell * 5) / 2);
+    let mut img = image::RgbaImage::from_pixel(w, h, rgb(bg));
+    for y in 0..5u32 {
+        for x in 0..3u32 {
+            if h32 >> (y * 3 + x) & 1 == 0 {
+                continue;
+            }
+            for cx in [x, 4 - x] {
+                for py in 0..cell {
+                    for px in 0..cell {
+                        img.put_pixel(ox + cx * cell + px, oy + y * cell + py, rgb(fg));
+                    }
+                }
+            }
+        }
+    }
+    Mini {
+        proto: picker.new_resize_protocol(DynamicImage::ImageRgba8(img)),
+        rows: rows as usize,
+        cols,
+        bg: Some(bg),
+    }
+}
+
 // The image fits into cols x rows cells. Mini keeps the cells that it fills, so the images can
 // sit side by side with no space.
 pub fn mini(picker: &Picker, img: &DynamicImage, (cols, rows): (u16, usize)) -> Mini {
