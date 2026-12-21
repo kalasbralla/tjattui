@@ -18,7 +18,7 @@ use crate::app::{
     App, Conn, Drag, ICON_ROW, InfoHit, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
     hint_label, panel_size,
 };
-use crate::config::{MsgStyle, PANELS, UiConfig};
+use crate::config::{Air, MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
@@ -1831,11 +1831,12 @@ fn draw_main(f: &mut Frame, app: &mut App) {
     ])
     .spacing(if compact { 2 } else { 1 })
     .areas(body);
+    let input_h = input_height(app, center.width);
     let [chat, gap, strip, input] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
         Constraint::Length(u16::from(!app.transfers.is_empty())),
-        Constraint::Length(1),
+        Constraint::Length(input_h),
     ])
     .areas(center);
     let _ = gap;
@@ -3325,9 +3326,16 @@ pub fn chat_rows(
                 .then(|| x.nick.as_deref().map(str::to_lowercase))
                 .flatten()
         };
+        let turn = |o: &model::Line| {
+            speaker(o).is_some() && speaker(l).is_some() && speaker(o) != speaker(l)
+        };
         if let Some(o) = older
             && (day(o.time) != day(l.time)
-                || (speaker(o).is_some() && speaker(l).is_some() && speaker(o) != speaker(l)))
+                || match ui.air {
+                    Air::Off => false,
+                    Air::Pause => turn(o) && l.time - o.time >= 180,
+                    Air::Speaker => turn(o),
+                })
         {
             rows.push(Row::default());
         }
@@ -4805,57 +4813,177 @@ fn draw_transfers(f: &mut Frame, app: &mut App, area: Rect) {
     }
 }
 
-fn draw_input(f: &mut Frame, app: &App, area: Rect) {
+// The prompt before the input: the channel name, a chip or an icon, then " › ".
+fn prompt(app: &App) -> (Span<'static>, Span<'static>) {
     let name = app.buffer().map_or("tjattui", |b| b.name());
-    let prompt_color = match app.conn {
+    let color = match app.conn {
         Conn::Up(_) => t().accent,
         Conn::Connecting => t().warning,
         Conn::Down(_) => t().error,
     };
-    // The channel name as plain bold text in the color of the connection, or as a chip. A
-    // narrow nick column gets an icon instead.
+    // A narrow nick column gets an icon in place of the channel name.
     let narrow = app.ui.style != MsgStyle::Slack && nick_w(&app.ui) < 10;
-    let prompt = if narrow {
+    let p = if narrow {
         Span::styled(
             crate::icons::talk().to_string(),
-            Style::new().fg(prompt_color).bold(),
+            Style::new().fg(color).bold(),
         )
     } else if app.ui.input_chip {
-        chip(name, t().bg, prompt_color)
+        chip(name, t().bg, color)
     } else {
-        Span::styled(name.to_string(), Style::new().fg(prompt_color).bold())
+        Span::styled(name.to_string(), Style::new().fg(color).bold())
     };
-    let sep = Span::styled(" › ", Style::new().fg(t().accent2).bold());
+    (p, Span::styled(" › ", Style::new().fg(t().accent2).bold()))
+}
+
+// Where WeeChat splits a long message, as char indexes: IRC allows 512 bytes for a line with
+// ":nick!user@host PRIVMSG #chan :" and CRLF (RFC 1459, 2.3), and WeeChat splits at a space.
+// The host is not known here, so 80 bytes are kept for it.
+fn split_points(text: &str, chan: &str, me: &str) -> Vec<usize> {
+    if text.starts_with('/') && !text.starts_with("/me ") {
+        return Vec::new();
+    }
+    let limit = 512usize
+        .saturating_sub(2 + 1 + me.len() + 80 + 9 + chan.len() + 2)
+        .max(100);
+    let mut out = Vec::new();
+    let (mut start, mut bytes) = (0usize, 0usize);
+    let mut last_space: Option<(usize, usize)> = None;
+    for (ci, (bi, c)) in text.char_indices().enumerate() {
+        if bi - bytes + c.len_utf8() > limit {
+            let (cut_c, cut_b) = last_space.filter(|&(c0, _)| c0 > start).unwrap_or((ci, bi));
+            out.push(cut_c);
+            start = cut_c;
+            bytes = cut_b;
+            last_space = None;
+        }
+        if c == ' ' {
+            last_space = Some((ci + 1, bi + 1));
+        }
+    }
+    out
+}
+
+// The input in rows of w cells: each part of a split message starts on a new row. Returns the
+// rows as (part, chars), and the row and the column of the cursor.
+// A row of the input: the part that starts on it, and its text.
+type InputRow = (Option<usize>, String);
+
+fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize)) {
+    let (chan, me) = app.buffer().map_or(("", ""), |b| (b.name(), b.me.as_str()));
+    let splits = split_points(&app.input, chan, me);
+    let w = w.max(4);
+    let mut rows: Vec<InputRow> = vec![(None, String::new())];
+    let mut col = 0;
+    let mut cur = (0, 0);
+    let mut part = 0;
+    for (i, c) in app.input.chars().enumerate() {
+        if splits.contains(&i) {
+            part += 1;
+            rows.push((Some(part), String::new()));
+            col = 0;
+        }
+        let cw = c.width().unwrap_or(0);
+        if col + cw > w {
+            rows.push((None, String::new()));
+            col = 0;
+        }
+        if i == app.cursor {
+            cur = (rows.len() - 1, col);
+        }
+        rows.last_mut().unwrap().1.push(c);
+        col += cw;
+    }
+    if app.cursor >= app.input.chars().count() {
+        if col >= w {
+            rows.push((None, String::new()));
+            col = 0;
+        }
+        cur = (rows.len() - 1, col);
+    }
+    (rows, cur)
+}
+
+// The rows that the input needs in a width, at most 6.
+pub fn input_height(app: &App, width: u16) -> u16 {
+    let (p, s) = prompt(app);
+    let w = (width as usize).saturating_sub(p.width() + s.width() + 4);
+    (input_rows(app, w).0.len() as u16).clamp(1, 6)
+}
+
+fn draw_input(f: &mut Frame, app: &App, area: Rect) {
+    let (prompt, sep) = prompt(app);
+    let name = app.buffer().map_or("tjattui", |b| b.name());
     let prompt_w = prompt.width() + sep.width();
     let avail = (area.width as usize).saturating_sub(prompt_w + 4);
-    let before: Vec<char> = app.input.chars().take(app.cursor).collect();
-    let mut skip = 0;
-    while before[skip..]
-        .iter()
-        .map(|c| c.width().unwrap_or(0))
-        .sum::<usize>()
-        > avail
-    {
-        skip += 1;
+    let (rows, (cr, cc)) = input_rows(app, avail);
+    let parts = rows.iter().filter(|r| r.0.is_some()).count() + 1;
+    let h = area.height.max(1) as usize;
+    let top = (cr + 1).saturating_sub(h);
+    let mut lines: Vec<Line> = Vec::new();
+    let mut part = 0;
+    for (i, (start, text)) in rows.iter().enumerate() {
+        if let Some(p) = start {
+            part = *p;
+        }
+        if i < top || i >= top + h {
+            continue;
+        }
+        let lead = if i == 0 {
+            vec![prompt.clone(), sep.clone()]
+        } else if start.is_some() {
+            vec![
+                Span::raw(" ".repeat(prompt_w.saturating_sub(2))),
+                Span::styled("✂ ", Style::new().fg(t().accent2)),
+            ]
+        } else {
+            vec![Span::raw(" ".repeat(prompt_w))]
+        };
+        let color = if part % 2 == 0 {
+            t().bright
+        } else {
+            theme::mix(t().accent2, t().bright, 0.55)
+        };
+        let mut spans = lead;
+        spans.push(Span::styled(text.clone(), Style::new().fg(color)));
+        lines.push(Line::from(spans));
     }
-    let shown: String = app.input.chars().skip(skip).collect();
-    let body = if app.input.is_empty() {
-        Span::styled(
-            format!("message {name} {}", t().glyph),
-            Style::new().fg(t().dim).italic(),
-        )
-    } else {
-        Span::styled(shown, Style::new().fg(t().bright))
-    };
-    let line = Line::from(vec![prompt, sep, body]);
+    if app.input.is_empty() {
+        lines = vec![Line::from(vec![
+            prompt.clone(),
+            sep.clone(),
+            Span::styled(
+                format!("message {name} {}", t().glyph),
+                Style::new().fg(t().dim).italic(),
+            ),
+        ])];
+    }
+    if parts > 1
+        && let Some(last) = lines.last_mut()
+    {
+        let used = last.width();
+        let label = format!("{parts} messages");
+        let pad = (area.width as usize).saturating_sub(used + label.width() + 6);
+        last.push_span(Span::raw(" ".repeat(pad)));
+        last.push_span(chip(label, t().bg, t().accent2));
+    }
     f.render_widget(
-        Paragraph::new(line)
+        Paragraph::new(lines)
             .style(Style::new().bg(t().overlay))
             .block(Block::new().padding(Padding::horizontal(2))),
         area,
     );
-    let cx: usize = before[skip..].iter().map(|c| c.width().unwrap_or(0)).sum();
-    f.set_cursor_position((area.x + 2 + prompt_w as u16 + cx as u16, area.y));
+    // Round ends on each row of the field.
+    let (l, r) = caps();
+    let buf = f.buffer_mut();
+    for y in area.top()..area.bottom() {
+        buf[(area.x, y)].set_symbol(l).set_bg(t().overlay);
+        buf[(area.right() - 1, y)].set_symbol(r).set_bg(t().overlay);
+    }
+    f.set_cursor_position((
+        area.x + 2 + prompt_w as u16 + cc as u16,
+        area.y + (cr - top) as u16,
+    ));
 }
 
 fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
@@ -5092,9 +5220,27 @@ mod tests {
         })
     }
 
+    #[test]
+    fn splits_long_input() {
+        let text = "word ".repeat(200);
+        let cuts = split_points(&text, "#chan", "me");
+        assert!(!cuts.is_empty());
+        // Each cut is after a space, and no part is longer than the limit.
+        let chars: Vec<char> = text.chars().collect();
+        let mut start = 0;
+        for &c in &cuts {
+            assert_eq!(chars[c - 1], ' ');
+            assert!(c - start <= 512);
+            start = c;
+        }
+        assert!(split_points("/join #x", "#chan", "me").is_empty());
+        assert!(split_points("short", "#chan", "me").is_empty());
+    }
+
     fn style(style: MsgStyle) -> UiConfig {
         UiConfig {
             style,
+            air: Air::Speaker,
             ..UiConfig::default()
         }
     }

@@ -43,6 +43,24 @@ impl MsgStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Air {
+    Off,
+    Pause,
+    Speaker,
+}
+
+impl Air {
+    pub fn name(self) -> &'static str {
+        match self {
+            Air::Off => "off",
+            Air::Pause => "pause",
+            Air::Speaker => "speaker",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ImageSize {
     Small,
     Medium,
@@ -102,6 +120,8 @@ pub struct UiConfig {
     // and without it.
     pub nick_width: u16,
     pub nick_width_full: u16,
+    // An empty row between speakers: off, after a pause of 3 minutes, or at each change.
+    pub air: Air,
     // The panels of the sidebar, top to bottom.
     pub panels: Vec<String>,
     // The width of the channel list, and of the sidebar (0: 30 percent of the window).
@@ -135,6 +155,7 @@ impl Default for UiConfig {
             input_chip: false,
             nick_width: 12,
             nick_width_full: 12,
+            air: Air::Pause,
             panels: PANELS.iter().map(|p| p.to_string()).collect(),
             list_width: 26,
             side_width: 0,
@@ -294,6 +315,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
         nick_width_full,
         ui.nick_width_full as i64
     );
+    put!("air", air, ui.air.name());
     put!(
         "panels",
         panels,

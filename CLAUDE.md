@@ -144,8 +144,9 @@ not a service.
   variable `nick`): `tugg: hi` shows `hi`, in the chat and in the mentions panel. The mentions
   panel names the buffer only when it is not the open one. A video site keeps its thumbnail in
   a narrow links panel.
-- The chat has a little air: an empty row under each day rule and between two messages of
-  different speakers (in all three styles). Events do not get it.
+- The chat has a little air: an empty row under each day rule, and between two speakers by
+  `[ui] air`: `pause` (default, when 3 minutes passed), `speaker` (each change) or `off`. A row
+  is the smallest step, so the air comes less often rather than thinner. Events do not get it.
 - `[ui] nick_width` (3 to 20, default 12) is the nick column of the classic and rail styles
   while the sidebar shows, `nick_width_full` while it does not (`SIDE`, `App::side_shown`). A
   drag on the edge after the column changes the one in use (`Drag::Gutter`, a `┊` shows while
@@ -160,6 +161,11 @@ not a service.
 - A mention on screen breathes: a soft glow of 3 s up to 0.35 (`App::pulse`, `GLOW` for the
   classic and rail styles), drawn 10 times a second while `App::breathing` (about 2 % CPU). The
   6 s after a new mention pulse strongly with the shine.
+- The input grows to 6 rows for long text and scrolls with the cursor (`input_rows`,
+  `input_height`). Where WeeChat will split the message (`split_points`: 512 bytes per IRC line
+  less the prefix, with 80 bytes kept for the host, cut at a space), the next part starts on a
+  new row with `✂` in another tone, and a chip says how many messages go out. The field has
+  round ends.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
