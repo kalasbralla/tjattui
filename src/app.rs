@@ -21,7 +21,7 @@ use crate::transfer::{self, Transfer};
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
 pub const TOGGLES: [(&str, &str); 11] = [
-    ("minimal: chat and input only", "F4"),
+    ("minimal: no channel list, stat row or footer", "F4"),
     ("channel list", "F3"),
     ("sidebar: the panels at the right", "F2"),
     ("dashboard: stat row", "F5"),
