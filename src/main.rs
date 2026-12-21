@@ -36,11 +36,7 @@ async fn main() -> Result<()> {
     theme::init(cfg.theme, cfg.ui.theme.as_deref());
     let (tx, mut rx) = unbounded_channel();
     let cmd = relay::spawn(cfg.url, cfg.password, tx);
-    // Wikimedia sites answer 403 without a User-Agent, https://meta.wikimedia.org/wiki/User-Agent_policy
-    let http = reqwest::Client::builder()
-        .user_agent(concat!("tjattui/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(10))
-        .build()?;
+    let http = preview::client()?;
     let (img_tx, mut img_rx) = unbounded_channel();
     let (vid_tx, mut vid_rx) = unbounded_channel();
     let (xfer_tx, mut xfer_rx) = unbounded_channel();
@@ -54,6 +50,13 @@ async fn main() -> Result<()> {
     })
     .unwrap_or_else(|_| Picker::halfblocks());
     execute!(std::io::stdout(), EnableMouseCapture)?;
+    // The hook of ratatui::init restores the screen, but not the mouse mode and the pointer.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        app::set_pointer(false);
+        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+        hook(info);
+    }));
     let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx, xfer_tx);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));

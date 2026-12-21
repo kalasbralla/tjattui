@@ -98,11 +98,17 @@ impl Message {
 struct Reader<'a> {
     b: &'a [u8],
     pos: usize,
+    depth: u8,
 }
+
+// A frame and its inflated body. WeeChat sends a few MB for the first sync of a big setup.
+const MAX_FRAME: usize = 64 << 20;
+// WeeChat nests at most hda, then arr or htb, then a scalar.
+const MAX_DEPTH: u8 = 8;
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        if self.pos + n > self.b.len() {
+        if self.pos.checked_add(n).is_none_or(|end| end > self.b.len()) {
             bail!("truncated message");
         }
         let s = &self.b[self.pos..self.pos + n];
@@ -146,6 +152,16 @@ impl<'a> Reader<'a> {
     }
 
     fn obj(&mut self, kind: &str) -> Result<Obj> {
+        if self.depth == MAX_DEPTH {
+            bail!("objects nested too deep");
+        }
+        self.depth += 1;
+        let o = self.scalar_or_nested(kind);
+        self.depth -= 1;
+        o
+    }
+
+    fn scalar_or_nested(&mut self, kind: &str) -> Result<Obj> {
         Ok(match kind {
             "chr" => Obj::Chr(self.u8()? as i8),
             "int" => Obj::Int(self.i32()?),
@@ -223,7 +239,11 @@ impl<'a> Reader<'a> {
 }
 
 pub fn decode(frame: &[u8]) -> Result<Message> {
-    let mut r = Reader { b: frame, pos: 0 };
+    let mut r = Reader {
+        b: frame,
+        pos: 0,
+        depth: 0,
+    };
     let len = r.i32()? as usize;
     if len != frame.len() {
         bail!(
@@ -236,12 +256,21 @@ pub fn decode(frame: &[u8]) -> Result<Message> {
         0 => frame[5..].to_vec(),
         1 => {
             let mut out = Vec::new();
-            flate2::read::ZlibDecoder::new(&frame[5..]).read_to_end(&mut out)?;
+            flate2::read::ZlibDecoder::new(&frame[5..])
+                .take(MAX_FRAME as u64 + 1)
+                .read_to_end(&mut out)?;
+            if out.len() > MAX_FRAME {
+                bail!("message is larger than {MAX_FRAME} bytes");
+            }
             out
         }
         c => bail!("compressed message (type {c}) not supported"),
     };
-    let mut r = Reader { b: &body, pos: 0 };
+    let mut r = Reader {
+        b: &body,
+        pos: 0,
+        depth: 0,
+    };
     let id = r.str()?.unwrap_or_default();
     let mut objects = Vec::new();
     while r.pos < body.len() {
@@ -256,7 +285,7 @@ pub fn next_frame(acc: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     }
     let len = u32::from_be_bytes(acc[..4].try_into()?) as usize;
-    if len < 5 {
+    if !(5..=MAX_FRAME).contains(&len) {
         bail!("bad message length {len}");
     }
     if acc.len() < len {
@@ -491,6 +520,35 @@ pub fn find_urls(s: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_huge_frame() {
+        let mut acc = vec![0xff, 0xff, 0xff, 0xff, 0];
+        assert!(next_frame(&mut acc).is_err());
+    }
+
+    fn nested(levels: usize) -> Vec<u8> {
+        let mut body = Vec::new();
+        s(&mut body, "id");
+        body.extend(b"arr");
+        for _ in 1..levels {
+            body.extend(b"arr");
+            body.extend(1i32.to_be_bytes());
+        }
+        body.extend(b"int");
+        body.extend(1i32.to_be_bytes());
+        body.extend(7i32.to_be_bytes());
+        let mut frame = ((body.len() + 5) as i32).to_be_bytes().to_vec();
+        frame.push(0);
+        frame.extend(body);
+        frame
+    }
+
+    #[test]
+    fn rejects_deep_nesting() {
+        assert!(decode(&nested(3)).is_ok());
+        assert!(decode(&nested(20)).is_err());
+    }
 
     fn s(b: &mut Vec<u8>, v: &str) {
         b.extend((v.len() as i32).to_be_bytes());

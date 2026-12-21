@@ -59,7 +59,7 @@ pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usiz
         };
         let parent = (i.saturating_sub(LOOKBACK)..i)
             .rev()
-            .take_while(|&j| l.time - lines[j].time <= WINDOW)
+            .take_while(|&j| l.time.saturating_sub(lines[j].time) <= WINDOW)
             .find(|&j| {
                 talk(&lines[j])
                     && !hidden.contains(&j)

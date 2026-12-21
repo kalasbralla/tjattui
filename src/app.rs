@@ -443,7 +443,7 @@ impl App {
             }
             Event::Down(reason) => self.conn = Conn::Down(reason),
             Event::Message(m) => {
-                let before = self.buffer().map(|b| b.lines.len());
+                let before = self.buffer().map(|b| b.pushed);
                 match self
                     .state
                     .apply(&m, self.current.as_deref(), &self.ui.ignored_nicks)
@@ -458,7 +458,7 @@ impl App {
                     }
                 }
                 self.scan_offers();
-                let after = self.buffer().map(|b| b.lines.len());
+                let after = self.buffer().map(|b| b.pushed);
                 if let (Some(a), Some(b)) = (before, after)
                     && (1..=3).contains(&b.saturating_sub(a))
                 {
@@ -915,6 +915,13 @@ impl App {
             }
             return;
         }
+        // The relay task drops the commands of a lost connection, so the text stays in the input.
+        if !matches!(self.conn, Conn::Up(_)) {
+            self.cursor = text.chars().count();
+            self.input = text;
+            self.toast("not connected, the message is not sent");
+            return;
+        }
         if self.history.last() != Some(&text) {
             self.history.push(text.clone());
         }
@@ -1309,6 +1316,7 @@ impl App {
             Target::Info(u) => self.link_info = Some(u),
             Target::View(v) => self.go_view(v),
             Target::Insert(text) => {
+                self.comp = None;
                 self.input = text;
                 self.cursor = self.input.chars().count();
             }
@@ -1402,6 +1410,7 @@ impl App {
                 let at = self.byte_at(self.cursor);
                 self.input.insert_str(at, &text);
                 self.cursor += text.chars().count();
+                self.comp = None;
                 self.profile = None;
             }
             KeyCode::Esc | KeyCode::Char('q') => self.profile = None,
@@ -1898,13 +1907,14 @@ impl App {
         let body = self.body;
         match d {
             Drag::List => {
-                self.ui.list_width = pos.x.saturating_sub(body.x).clamp(16, body.width / 3);
+                self.ui.list_width = pos.x.saturating_sub(body.x).max(16).min(body.width / 3);
             }
             Drag::Side => {
                 self.ui.side_width = body
                     .right()
                     .saturating_sub(pos.x + 1)
-                    .clamp(28, body.width * 6 / 10);
+                    .max(28)
+                    .min(body.width * 6 / 10);
             }
             Drag::Panel(i) => {
                 let (Some((a, an)), Some((b, bn))) = (
@@ -1918,6 +1928,9 @@ impl App {
                     self.ui.panel_sizes.insert(n.clone(), r.height);
                 }
                 let total = a.height + b.height;
+                if total < 6 {
+                    return;
+                }
                 let top = pos.y.saturating_sub(a.y).clamp(3, total.saturating_sub(3));
                 self.ui.panel_sizes.insert(an, top);
                 self.ui.panel_sizes.insert(bn, total - top);
@@ -2347,12 +2360,23 @@ fn find<T: Clone>(list: &[(Rect, T)], pos: Position) -> Option<T> {
 }
 
 fn xdg_open(url: &str) {
-    let _ = Command::new("xdg-open")
-        .arg(url)
+    detach(Command::new("xdg-open").arg(url));
+}
+
+// A thread waits for the child, so it does not stay as a zombie.
+pub fn detach(cmd: &mut Command) -> bool {
+    match cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]

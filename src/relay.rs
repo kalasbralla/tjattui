@@ -7,7 +7,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -25,6 +25,9 @@ pub fn sync_commands() -> Vec<String> {
         "sync".to_string(),
     ]
 }
+
+const WAIT: Duration = Duration::from_secs(10);
+const PING: Duration = Duration::from_secs(30);
 
 pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
 
@@ -141,24 +144,33 @@ async fn session(
 
     tx.send("(handshake) handshake password_hash_algo=plain,compression=zlib")
         .await?;
-    let hs = read_message(&mut rx, &mut acc).await?;
-    let algo = match hs.objects.first() {
+    let hs = timeout(WAIT, read_message(&mut rx, &mut acc))
+        .await
+        .context("handshake timed out")??;
+    let field = |key: &str| match hs.objects.first() {
         Some(Obj::Htb(pairs)) => pairs
             .iter()
-            .find(|(k, _)| k.as_str() == Some("password_hash_algo"))
+            .find(|(k, _)| k.as_str() == Some(key))
             .and_then(|(_, v)| v.as_str())
             .unwrap_or("")
             .to_string(),
         _ => String::new(),
     };
+    let algo = field("password_hash_algo");
     if algo != "plain" {
         bail!("relay does not accept plain password auth (got {algo:?})");
+    }
+    if field("totp") == "on" {
+        bail!("relay asks for TOTP, which tjattui does not support");
     }
 
     tx.send(&format!("init password={}", password.replace(',', "\\,")))
         .await?;
     tx.send("(version) info version").await?;
-    let version = match read_message(&mut rx, &mut acc).await {
+    let version = match timeout(WAIT, read_message(&mut rx, &mut acc))
+        .await
+        .context("init timed out")?
+    {
         Ok(m) => match m.objects.first() {
             Some(Obj::Inf(_, v)) => v.clone().unwrap_or_default(),
             _ => String::new(),
@@ -171,15 +183,25 @@ async fn session(
     }
     let _ = events.send(Event::Connected(version));
 
+    // A half-open connection after a suspend gives no error, so a ping finds it.
+    let mut ping = interval(PING);
+    let mut seen = Instant::now();
     loop {
         tokio::select! {
             chunk = rx.chunk() => {
                 acc.extend(chunk?);
+                seen = Instant::now();
                 while let Some(f) = proto::next_frame(&mut acc)? {
                     if events.send(Event::Message(proto::decode(&f)?)).is_err() {
                         return Ok(());
                     }
                 }
+            }
+            _ = ping.tick() => {
+                if seen.elapsed() > 3 * PING {
+                    bail!("no data from the relay for {} s", (3 * PING).as_secs());
+                }
+                tx.send("ping").await?;
             }
             cmd = cmds.recv() => match cmd {
                 Some(c) => tx.send(&c).await?,

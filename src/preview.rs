@@ -1,4 +1,6 @@
 use std::collections::{HashMap, VecDeque};
+use std::io::Cursor;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -9,6 +11,7 @@ use ratatui_image::protocol::StatefulProtocol;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 use tokio::process::Command;
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 
@@ -24,6 +27,11 @@ const MAX_VIEW: u32 = 1024;
 const MAX_READY: usize = 32;
 const PER_BUFFER: usize = 30;
 const TOOL_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_CARDS: usize = 2000;
+const MAX_TITLE: usize = 200;
+const MAX_TEXT: usize = 400;
+// Downloads, decodes and yt-dlp runs at the same time.
+static FETCHES: Semaphore = Semaphore::const_new(4);
 pub const IMAGE_ROWS: usize = 6;
 pub const IMAGE_COLS: u16 = 24;
 pub const VIDEO_ROWS: usize = 12;
@@ -345,6 +353,10 @@ impl Cache {
             }
             self.ready.push_back(url.clone());
         }
+        if self.map.len() >= MAX_CARDS && !self.map.contains_key(&url) {
+            self.map.clear();
+            self.ready.clear();
+        }
         self.map.insert(url, p);
     }
 }
@@ -396,9 +408,92 @@ pub fn wanted(b: &Buffer, visible: &[String], cache: &Cache) -> Vec<String> {
 }
 
 fn host(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let end = rest.find(['/', ':', '?', '#']).unwrap_or(rest.len());
-    rest[..end].trim_start_matches("www.").to_string()
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_start_matches("www.").to_string())
+        })
+        .unwrap_or_default()
+}
+
+// Links come from other people, so previews do not go to loopback, LAN or tailnet addresses.
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            !(v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_unspecified()
+                || v.is_broadcast()
+                || v.is_multicast()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b)))
+        }
+        IpAddr::V6(v) => match v.to_ipv4_mapped() {
+            Some(v4) => public(IpAddr::V4(v4)),
+            None => {
+                let seg = v.segments()[0];
+                !(v.is_loopback()
+                    || v.is_unspecified()
+                    || v.is_multicast()
+                    || seg & 0xfe00 == 0xfc00
+                    || seg & 0xffc0 == 0xfe80)
+            }
+        },
+    }
+}
+
+// A literal IP in the URL does not go through the resolver, so it is checked here.
+fn public_url(url: &reqwest::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|h| {
+            h.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<IpAddr>()
+                .map_or(true, public)
+        })
+}
+
+struct PublicDns;
+
+impl reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| public(a.ip()))
+                .collect();
+            if addrs.is_empty() {
+                return Err(format!("{} has no public address", name.as_str()).into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+// Wikimedia sites answer 403 without a User-Agent, https://meta.wikimedia.org/wiki/User-Agent_policy
+pub fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("tjattui/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(10))
+        .dns_resolver(std::sync::Arc::new(PublicDns))
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() >= 10 || !public_url(a.url()) {
+                a.stop()
+            } else {
+                a.follow()
+            }
+        }))
+        .build()?)
+}
+
+fn clip(s: String, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s,
+    }
 }
 
 fn decode(s: &str) -> String {
@@ -518,9 +613,12 @@ pub fn parse_card(html: &str, url: &str) -> Option<Card> {
         ])
         .is_some();
     Some(Card {
-        site: get(&["og:site_name"]).unwrap_or_else(|| host(url)),
-        title,
-        text,
+        site: clip(
+            get(&["og:site_name"]).unwrap_or_else(|| host(url)),
+            MAX_TITLE,
+        ),
+        title: clip(title, MAX_TITLE),
+        text: clip(text, MAX_TEXT),
         author: get(&["article:author", "author", "twitter:creator"])
             .filter(|a| !a.starts_with("http"))
             .unwrap_or_default(),
@@ -594,7 +692,7 @@ pub fn ytdlp_card(json: &[u8]) -> Result<Card> {
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .take(400)
+        .take(MAX_TEXT)
         .collect();
     let site = match s("extractor_key").as_str() {
         "Youtube" => "YouTube".to_string(),
@@ -648,6 +746,7 @@ async fn site_card(client: &reqwest::Client, url: &str) -> Result<Card> {
             "--no-playlist",
             "--no-warnings",
             "--skip-download",
+            "--",
             url,
         ],
     )
@@ -666,6 +765,10 @@ async fn site_card(client: &reqwest::Client, url: &str) -> Result<Card> {
     }
 }
 
+// ffmpeg opens the URL itself, so it may not follow a playlist to other hosts or protocols.
+pub const MEDIA_PROTOCOLS: &str = "http,https,tls,tcp";
+pub const MEDIA_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,ogg,gif";
+
 // A direct video file: the file name, the duration from ffprobe and a frame from ffmpeg.
 async fn file_card(url: &str) -> (Card, Option<Pics>) {
     let name = url
@@ -683,6 +786,10 @@ async fn file_card(url: &str) -> (Card, Option<Pics>) {
             "format=duration",
             "-of",
             "csv=p=0",
+            "-protocol_whitelist",
+            MEDIA_PROTOCOLS,
+            "-format_whitelist",
+            MEDIA_FORMATS,
             url,
         ],
     )
@@ -698,6 +805,10 @@ async fn file_card(url: &str) -> (Card, Option<Pics>) {
             "error",
             "-ss",
             "1",
+            "-protocol_whitelist",
+            MEDIA_PROTOCOLS,
+            "-format_whitelist",
+            MEDIA_FORMATS,
             "-i",
             url,
             "-frames:v",
@@ -740,7 +851,7 @@ async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool
 
 async fn decode_pics(body: Vec<u8>, poster: bool) -> Result<Pics> {
     tokio::task::spawn_blocking(move || -> Result<Pics> {
-        let full = shrink(image::load_from_memory(&body)?, MAX_VIEW);
+        let full = shrink(decode_image(&body)?, MAX_VIEW);
         let side = if poster { POSTER_SIDE } else { MAX_SIDE };
         Ok(Pics {
             thumb: shrink(full.clone(), side),
@@ -748,6 +859,17 @@ async fn decode_pics(body: Vec<u8>, poster: bool) -> Result<Pics> {
         })
     })
     .await?
+}
+
+// The default limits of image allow 512 MiB per image, and a small PNG can claim that much.
+fn decode_image(body: &[u8]) -> Result<DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    let mut r = image::ImageReader::new(Cursor::new(body)).with_guessed_format()?;
+    r.limits(limits);
+    Ok(r.decode()?)
 }
 
 async fn read_image(resp: &mut reqwest::Response, poster: bool) -> Result<Pics> {
@@ -773,6 +895,9 @@ fn content_type(resp: &reqwest::Response) -> String {
 // The og:image or the video thumbnail of a card. A card without it is still a card.
 async fn card_pics(client: &reqwest::Client, card: &Card) -> Option<Pics> {
     let url = card.image.as_deref()?;
+    if !public_url(&reqwest::Url::parse(url).ok()?) {
+        return None;
+    }
     let mut resp = client.get(url).send().await.ok()?.error_for_status().ok()?;
     if !content_type(&resp).starts_with("image/") {
         return None;
@@ -781,6 +906,10 @@ async fn card_pics(client: &reqwest::Client, card: &Card) -> Option<Pics> {
 }
 
 async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
+    if !public_url(&reqwest::Url::parse(url)?) {
+        bail!("not a public address");
+    }
+    let _permit = FETCHES.acquire().await?;
     if is_video_site(url)
         && let Ok(card) = site_card(client, url).await
     {
@@ -811,7 +940,10 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
 
 // A received image file, at most MAX_VIEW px, for the big view.
 pub fn load_local(path: &std::path::Path) -> Option<DynamicImage> {
-    Some(shrink(image::open(path).ok()?, MAX_VIEW))
+    Some(shrink(
+        decode_image(&std::fs::read(path).ok()?).ok()?,
+        MAX_VIEW,
+    ))
 }
 
 fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
@@ -1029,6 +1161,27 @@ pub mod tests {
             cache.insert(format!("u{i}"), image());
         }
         assert!(matches!(cache.get("c"), Some(Preview::Card(c)) if c.thumb.is_none()));
+    }
+
+    #[test]
+    fn reads_host_after_userinfo() {
+        assert_eq!(host("https://youtube.com:x@evil.example/"), "evil.example");
+        assert!(!is_video_site("https://youtube.com:x@evil.example/"));
+        assert_eq!(host("https://www.youtube.com/watch?v=1"), "youtube.com");
+    }
+
+    #[test]
+    fn blocks_private_addresses() {
+        let ok = |u: &str| public_url(&reqwest::Url::parse(u).unwrap());
+        assert!(ok("https://example.org/a"));
+        assert!(ok("http://93.184.216.34/"));
+        assert!(!ok("http://127.0.0.1:8080/"));
+        assert!(!ok("http://192.168.1.1/"));
+        assert!(!ok("http://100.100.100.100/"));
+        assert!(!ok("http://[::1]/"));
+        assert!(!ok("http://[::ffff:10.0.0.1]/"));
+        assert!(!ok("http://[fd7a:115c:a1e0::1]/"));
+        assert!(!ok("file:///etc/passwd"));
     }
 
     #[test]

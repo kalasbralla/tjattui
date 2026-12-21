@@ -201,7 +201,27 @@ pub fn save_marks(path: &Path, marks: &std::collections::HashMap<String, i64>) -
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, serde_json::to_string(marks)?)?;
+    write(path, &serde_json::to_string(marks)?)
+}
+
+// A new file and a rename, so a crash does not leave half a file. A symlink or a read-only file
+// gets a direct write, so the link stays and the write still fails.
+fn write(path: &Path, text: &str) -> Result<()> {
+    let meta = fs::symlink_metadata(path).ok();
+    if meta
+        .as_ref()
+        .is_some_and(|m| m.file_type().is_symlink() || m.permissions().readonly())
+    {
+        return Ok(fs::write(path, text)?);
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    if let Some(m) = meta {
+        fs::set_permissions(&tmp, m.permissions())?;
+    }
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -260,6 +280,9 @@ pub fn load() -> Result<Settings> {
             path.display()
         ),
     };
+    if password.contains(['\r', '\n']) {
+        bail!("the password has a line break");
+    }
     Ok(Settings {
         url,
         password,
@@ -347,12 +370,35 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, doc.to_string()).with_context(|| format!("write {}", path.display()))
+    write(path, &doc.to_string()).with_context(|| format!("write {}", path.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Each commented key of the example is a real key with its default value.
+    #[test]
+    fn example_has_real_keys() {
+        let text: String = include_str!("../config.example.toml")
+            .lines()
+            .filter(|l| !l.contains("url = \"tcp://"))
+            .map(|l| match l.strip_prefix("# ") {
+                Some(k) if k.starts_with('[') || k.contains(" = ") => k,
+                _ => l,
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let cfg: Config = toml::from_str(&text).unwrap();
+        let ui = UiConfig {
+            hidden_buffers: Vec::new(),
+            ignored_nicks: Vec::new(),
+            theme: None,
+            ..cfg.ui
+        };
+        assert_eq!(ui, UiConfig::default());
+        Theme::from_config(cfg.theme.unwrap()).unwrap();
+    }
 
     #[test]
     fn keeps_read_marks() {

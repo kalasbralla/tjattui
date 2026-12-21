@@ -92,6 +92,7 @@ async fn stream_url(url: &str) -> Result<String> {
             "--no-warnings",
             "-f",
             "best[height<=480][vcodec!=none]/best[vcodec!=none]/best",
+            "--",
             url,
         ])
         .stdin(Stdio::null())
@@ -151,7 +152,10 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
         match out.read_exact(&mut buf).await {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                pid.store(0, Ordering::Relaxed);
+                return Err(e.into());
+            }
         }
         let img = RgbImage::from_raw(FRAME_W, FRAME_H, buf.clone()).context("bad frame")?;
         if tx
@@ -161,7 +165,9 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
             return Ok(());
         }
     }
-    let res = child.wait_with_output().await?;
+    let res = child.wait_with_output().await;
+    pid.store(0, Ordering::Relaxed);
+    let res = res?;
     if !res.status.success() {
         bail!(
             "ffmpeg failed: {}",
@@ -174,19 +180,13 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
 // mpv plays with sound in its own window. It finds the stream of a site with yt-dlp itself.
 // Without mpv the link goes to xdg-open.
 pub fn open_mpv(url: &str) {
-    let quiet = |c: &mut std::process::Command| {
-        c.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
-    };
-    if !quiet(std::process::Command::new("mpv").args([
+    if !crate::app::detach(std::process::Command::new("mpv").args([
         "--force-window=immediate",
         "--really-quiet",
+        "--",
         url,
     ])) {
-        quiet(std::process::Command::new("xdg-open").arg(url));
+        crate::app::detach(std::process::Command::new("xdg-open").arg(url));
     }
 }
 

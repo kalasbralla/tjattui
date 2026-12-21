@@ -49,6 +49,8 @@ pub struct Buffer {
     pub nicks: Vec<Nick>,
     pub unread: usize,
     pub highlights: usize,
+    // Lines pushed so far. The length stops at MAX_LINES, this does not.
+    pub pushed: u64,
 }
 
 impl Buffer {
@@ -62,7 +64,9 @@ impl Buffer {
 
     fn push(&mut self, line: Line) {
         self.lines.push(line);
-        if self.lines.len() > MAX_LINES {
+        self.pushed += 1;
+        // In steps, so a full buffer does not move all its lines for each new one.
+        if self.lines.len() > MAX_LINES + 500 {
             self.lines.drain(..self.lines.len() - MAX_LINES);
         }
     }
