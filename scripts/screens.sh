@@ -58,20 +58,23 @@ key() {
 }
 
 # The previews come in over some seconds, so wait until the screen stays the same for 2 s.
+# The screen without the header row, whose clock changes each minute.
+look() { grim -g "0,40 ${W}x$((H - 40))" "$1"; }
 settle() {
   local a=$tmp/a.png b=$tmp/b.png
   sleep "${1:-2}"
-  grim "$b"
+  look "$b"
   for _ in $(seq 8); do
     sleep 2
     mv "$b" "$a"
-    grim "$b"
+    look "$b"
     if cmp -s "$a" "$b"; then return; fi
   done
 }
 
 # A foot window that fills an output of $1 x $2 logical pixels at scale 2.
 start() {
+  W=$1 H=$2
   swaymsg -q '[app_id=tjt] kill' || true
   swaymsg -q "output HEADLESS-1 resolution $(($1 * 2))x$(($2 * 2)) scale 2"
   sleep 0.5
@@ -82,12 +85,10 @@ start() {
 }
 
 go() {
-  key -M ctrl k -m ctrl
-  sleep 0.5
+  open -M ctrl k -m ctrl
   key "$1"
-  sleep 0.3
-  key -k Return
   settle 1
+  open -k Return
 }
 
 back() {
@@ -97,11 +98,11 @@ back() {
 
 # Send a key that opens a page or a popup. Send it again when the screen does not change.
 open() {
-  grim "$tmp/before.png"
+  look "$tmp/before.png"
   for _ in 1 2 3; do
     key "$@"
     settle 1
-    grim "$tmp/after.png"
+    look "$tmp/after.png"
     if ! cmp -s "$tmp/before.png" "$tmp/after.png"; then return; fi
   done
   echo "no change after: $*" >&2
@@ -130,14 +131,15 @@ shot chat
 frame 3
 open -k F6
 shot themes
+# Up goes through dark themes only. q closes the picker and restores the theme.
 for _ in 1 2 3 4; do
-  key -k Down
+  key -k Up
   settle 1
   frame 1.2
 done
-back
-key -M ctrl k -m ctrl
-sleep 0.5
+key q
+settle 1
+open -M ctrl k -m ctrl
 key rust
 settle 1
 frame 1.5

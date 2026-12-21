@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/kalasbralla/tjattui/actions/workflows/ci.yml"><img src="https://github.com/kalasbralla/tjattui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff4fa3" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/rust-2024_edition-e6832b?logo=rust&logoColor=white" alt="Rust 2024 edition">
+  <img src="https://img.shields.io/badge/built_with-Rust-e6832b?logo=rust&logoColor=white" alt="Built with Rust">
   <a href="#with-nix"><img src="https://img.shields.io/badge/nix-flake-5277c3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <img src="https://img.shields.io/badge/platform-linux-3ef0ff?logo=linux&logoColor=white" alt="Platform: Linux">
   <a href="#built-with-ai"><img src="https://img.shields.io/badge/code-100%25_written_by_AI-8a5cf6" alt="Code: 100% written by AI"></a>
