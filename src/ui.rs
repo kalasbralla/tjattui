@@ -3,11 +3,12 @@ use std::ops::Range;
 
 use chrono::{Local, TimeZone};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Offset, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Sparkline,
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Shadow, Sparkline,
 };
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -263,7 +264,7 @@ fn draw_menu(f: &mut Frame, app: &mut App) {
             ])
         })
         .collect();
-    f.render_widget(Clear, rect);
+    lift(f, rect, true);
     f.render_widget(Paragraph::new(rows).block(block), rect);
     app.menu_rect = Some(inner);
 }
@@ -304,6 +305,29 @@ pub fn nick_stats(b: &Buffer, nick: &str) -> NickStats {
         last: mine.last().map(|l| l.time),
         hours,
     }
+}
+
+// A popup floats: the screen behind it goes dark when dim is set, and a soft shadow falls to
+// its lower right. Then the popup area is cleared.
+fn lift(f: &mut Frame, rect: Rect, dim: bool) {
+    let buf = f.buffer_mut();
+    if dim {
+        let dark = theme::mix(Color::Rgb(0, 0, 0), t().bg, 0.35);
+        let area = buf.area;
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let c = &mut buf[(x, y)];
+                let bg = if c.bg == Color::Reset { t().bg } else { c.bg };
+                c.bg = theme::mix(dark, bg, 0.55);
+                if let Color::Rgb(..) = c.fg {
+                    c.fg = theme::mix(c.fg, c.bg, 0.55);
+                }
+            }
+        }
+    }
+    let shadow = Shadow::custom(ratatui::widgets::dimmed()).offset(Offset::new(2, 1));
+    f.render_widget(&shadow, rect);
+    f.render_widget(Clear, rect);
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -844,7 +868,7 @@ fn draw_picker(f: &mut Frame, app: &mut App) {
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
     let inner = block.inner(rect);
-    f.render_widget(Clear, rect);
+    lift(f, rect, false);
     f.render_widget(block, rect);
     let cur = theme::index();
     for (i, th) in all.iter().enumerate() {
@@ -1016,7 +1040,7 @@ fn draw_search(f: &mut Frame, app: &mut App) {
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
     let inner = block.inner(rect);
-    f.render_widget(Clear, rect);
+    lift(f, rect, true);
     f.render_widget(block, rect);
     let input = Line::from(vec![
         Span::styled("⌕ ", Style::new().fg(t().accent2).bold()),
@@ -1098,7 +1122,7 @@ fn draw_switcher(f: &mut Frame, app: &mut App) {
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
     let inner = block.inner(rect);
-    f.render_widget(Clear, rect);
+    lift(f, rect, true);
     f.render_widget(block, rect);
     let input = Line::from(vec![
         Span::styled("› ", Style::new().fg(t().accent2).bold()),
@@ -1639,7 +1663,7 @@ fn draw_topic(f: &mut Frame, app: &mut App) {
         .padding(Padding::horizontal(1))
         .border_style(Style::new().fg(t().accent2))
         .style(Style::new().bg(t().surface).fg(t().fg));
-    f.render_widget(Clear, rect);
+    lift(f, rect, true);
     f.render_widget(Paragraph::new(rows).block(block), rect);
 }
 
@@ -2058,8 +2082,36 @@ fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             flash,
         },
     );
+    let len = b.lines.len().max(1);
     app.jump = None;
     f.render_widget(Paragraph::new(chat.rows).block(block), area);
+    // A scrollbar on the right edge, only while the chat is scrolled back.
+    if chat.scroll > 0 {
+        let mut state = ScrollbarState::new(len)
+            .viewport_content_length(inner.height as usize)
+            .position(len.saturating_sub(chat.below + 1));
+        let bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(Some("│"))
+            .thumb_symbol("┃")
+            .track_style(Style::new().fg(t().line))
+            .thumb_style(Style::new().fg(t().accent));
+        let r = if app.compact {
+            Rect {
+                x: area.right().saturating_sub(1),
+                width: 1,
+                ..area
+            }
+        } else {
+            Rect {
+                y: area.y + 1,
+                height: area.height.saturating_sub(2),
+                ..area
+            }
+        };
+        f.render_stateful_widget(bar, r, &mut state);
+    }
     let x = (lead_w(&app.ui) + 2) as u16;
     for (row, url, rows, cols, small, cut) in chat.slots {
         let widget = match cut {
@@ -2149,6 +2201,8 @@ pub struct Chat {
     pub links: Vec<(usize, Link)>,
     // The screen row, the column, the width and the name of each nick cell.
     pub nicks: Vec<(usize, usize, usize, String)>,
+    // The lines of the buffer below the screen, for the scrollbar.
+    pub below: usize,
 }
 
 // The part of a link on one row. start is true when the part has the start of the URL.
@@ -2357,6 +2411,7 @@ pub fn chat_rows(
         }
         slots.sort_by_key(|s| s.0);
     }
+    let below = spans.iter().filter(|&&(_, end, _)| end <= scroll).count();
     let urls = spans
         .into_iter()
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
@@ -2383,6 +2438,7 @@ pub fn chat_rows(
         urls,
         links,
         nicks,
+        below,
     }
 }
 

@@ -82,6 +82,9 @@ not a service.
   the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
   scrolls it (`scroll_of`, `↑n` in its title). The links panel leaves out the images. M-g or the
   `▦` of the images panel opens the gallery page with all images.
+- A popup floats (`lift`): the screen behind it goes dark (not for the theme picker, which is
+  a live preview) and a ratatui `Shadow` with the `dimmed` effect falls to its lower right. A
+  scrollbar shows at the right edge of the chat only while it is scrolled back.
 - C-k opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
   command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
   else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
