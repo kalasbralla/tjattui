@@ -115,6 +115,8 @@ edits the topic and `Enter` sends it.
 | `Alt-U` | Show only the links of the nick before the cursor. `Esc` shows all again. |
 | `Alt-H` | Hide the open buffer. The `F1` page shows it again. |
 
+![The search of the links](screens/search.png)
+
 ## Links, images and video
 
 tjattui downloads a preview for the newest links of the open buffer.

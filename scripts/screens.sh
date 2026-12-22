@@ -54,8 +54,9 @@ WAYLAND_DISPLAY=$(basename "$(ls "$XDG_RUNTIME_DIR"/wayland-[0-9])")
 export SWAYSOCK WAYLAND_DISPLAY
 
 # A pause after each key, so that Escape and a next Alt key do not join into one sequence.
+# wtype waits before the first key, else foot can miss it.
 key() {
-  wtype "$@"
+  wtype -s 200 "$@"
   sleep 0.4
 }
 
@@ -142,8 +143,7 @@ open -M ctrl k -m ctrl
 key rust
 settle 1
 frame 1.5
-key -k Return
-settle 1
+open -k Return
 frame 2
 go terminals
 open -k F7
@@ -156,6 +156,9 @@ frame 2
 back
 settle 1
 frame 1
+open -M alt l -m alt
+shot search
+back
 open -k F1
 open -k Tab
 open -k Tab
@@ -165,8 +168,14 @@ back
 # click comes over a local VNC connection.
 wayvnc 127.0.0.1 $((port + 1)) >/dev/null 2>&1 &
 sleep 1
+look "$tmp/before.png"
 timeout 20 vncdo -s 127.0.0.1::$((port + 1)) move 200 343 pause 0.5 move 240 343 pause 0.5 click 1 pause 1
 settle 1
+look "$tmp/after.png"
+if cmp -s "$tmp/before.png" "$tmp/after.png"; then
+  echo "the click opened no profile" >&2
+  exit 1
+fi
 shot profile
 
 # The concat demuxer needs the last file again for its duration.
