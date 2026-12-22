@@ -2,6 +2,8 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use anyhow::Result;
+use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Matcher, Utf32String};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -155,19 +157,6 @@ pub struct Completion {
 pub struct Switcher {
     pub query: String,
     pub sel: usize,
-}
-
-// A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
-pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
-    let name = name.to_lowercase();
-    let mut score = 0;
-    let mut at = 0;
-    for q in query.to_lowercase().chars() {
-        let i = name[at..].find(q)?;
-        score += 10 - (i as i32).min(9);
-        at += i + q.len_utf8();
-    }
-    Some(score - at as i32 / 4)
 }
 
 // The message that the input answers.
@@ -884,26 +873,44 @@ impl App {
         self.jump_to(h.time, h.message);
     }
 
-    // The buffers that match the query of the switcher. With no query, the active ones first.
-    pub fn switcher_hits(&self) -> Vec<&Buffer> {
+    // The buffers that match the query of the switcher, each with the places of the letters that
+    // match, counted in graphemes. With no query, the active ones first.
+    pub fn switcher_hits(&self) -> Vec<(&Buffer, Vec<u32>)> {
         let q = self.switcher.as_ref().map_or("", |s| s.query.as_str());
-        let mut hits: Vec<(i32, &Buffer)> = self
+        let query = Pattern::new(
+            q,
+            CaseMatching::Ignore,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
+        let mut config = nucleo_matcher::Config::DEFAULT;
+        config.prefer_prefix = true;
+        let mut matcher = Matcher::new(config);
+        let mut hits: Vec<(u32, &Buffer, Vec<u32>)> = self
             .shown()
             .filter_map(|b| {
-                let s = if q.is_empty() {
-                    (b.highlights > 0) as i32 * 2 + (b.unread > 0) as i32
+                let mut at = Vec::new();
+                let score = if q.is_empty() {
+                    (b.highlights > 0) as u32 * 2 + (b.unread > 0) as u32
                 } else {
-                    fuzzy(q, b.name())?
+                    let name = Utf32String::from(b.name());
+                    query.indices(name.slice(..), &mut matcher, &mut at)?
                 };
-                Some((s, b))
+                Some((score, b, at))
             })
             .collect();
-        hits.sort_by_key(|(s, b)| (std::cmp::Reverse(*s), b.number));
-        hits.into_iter().map(|(_, b)| b).take(12).collect()
+        hits.sort_by_key(|(s, b, _)| (std::cmp::Reverse(*s), b.number));
+        hits.into_iter()
+            .map(|(_, b, at)| (b, at))
+            .take(12)
+            .collect()
     }
 
     pub(super) fn go_switch(&mut self, i: usize) {
-        let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
+        let name = self
+            .switcher_hits()
+            .get(i)
+            .map(|(b, _)| b.full_name.clone());
         self.switcher = None;
         if let Some(name) = name {
             self.select(name);

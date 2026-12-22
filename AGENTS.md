@@ -449,9 +449,10 @@ must change one, change its line too.
 - C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
 - C-k, or a click on the buffer name in the chat title or on the input prompt
-  (`Target::Switcher`), opens a fuzzy switcher. Up and Down in the input recall the sent lines. Tab completes a
-  command at the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names),
-  else a nick, and Tab again gives the next match. A typed `:name:` becomes its emoji.
+  (`Target::Switcher`), opens a fuzzy switcher (`nucleo-matcher` in its literal mode,
+  `App::switcher_hits`). Up and Down in the input recall the sent lines. Tab completes a command at
+  the start (`emoji::COMMANDS`), `:name` to an emoji (`emoji::EMOJI`, GitHub names), else a nick,
+  and Tab again gives the next match. A typed `:name:` becomes its emoji.
 - A click on a nick, or M-u, shows only the links of that nick. Esc shows all again.
 
 ### Themes, icons and effects
@@ -484,8 +485,9 @@ must change one, change its line too.
   holds the whole image, and kitty has the image id in the text color.
 - A frame is one synchronized update (mode 2026, in main.rs), so the terminal does not show a half
   image. The client asks for focus events (mode 1004) and rests the glow of mentions without focus.
-- The crates of awesome-ratatui were checked in December 2026 (text input, fuzzy search, toasts,
-  scrolling, throbbers). None does more than the code here, so there is no new one. The input
+- The list of awesome-ratatui was read in December 2026, from the descriptions only. The switcher
+  got `nucleo-matcher` from it. Toasts, popups and the scrollbar stay our own. `ratatui-textarea`
+  would add undo and a selection, but the split marks and the replies need our own input, which
   steps by grapheme (`edit_text` in app/input.rs).
 
 ### Mouse

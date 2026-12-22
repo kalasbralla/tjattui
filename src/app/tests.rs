@@ -318,11 +318,42 @@ fn copies_wide_text_without_gaps() {
 }
 
 #[test]
-fn scores_fuzzy() {
-    assert!(fuzzy("sty", "#stylesroom").is_some());
-    assert!(fuzzy("srm", "#stylesroom").is_some());
-    assert!(fuzzy("xyz", "#stylesroom").is_none());
-    assert!(fuzzy("lin", "#linux.se") > fuzzy("lin", "#libera-ninjas"));
+fn the_switcher_finds_names_and_the_letters_that_match() {
+    let (mut a, _sent) = app();
+    a.state.buffers.clear();
+    let names = [
+        "#libera-ninjas",
+        "#linux.se",
+        "#stylesroom",
+        "#malmö",
+        "\u{2764}\u{fe0f}chat",
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        a.state.buffers.push(Buffer {
+            full_name: format!("irc.x.{name}"),
+            short_name: name.into(),
+            number: i as i64,
+            ..Default::default()
+        });
+    }
+    let mut hits = |q: &str| -> Vec<(String, Vec<u32>)> {
+        a.switcher = Some(Switcher {
+            query: q.into(),
+            sel: 0,
+        });
+        let hits = a.switcher_hits();
+        hits.into_iter()
+            .map(|(b, at)| (b.name().to_string(), at))
+            .collect()
+    };
+    assert_eq!(hits("").len(), 5);
+    assert_eq!(hits("lin")[0], ("#linux.se".into(), vec![1, 2, 3]));
+    assert_eq!(hits("srm"), [("#stylesroom".into(), vec![1, 7, 10])]);
+    assert_eq!(hits("MALMO"), [("#malmö".into(), vec![1, 2, 3, 4, 5])]);
+    // The heart is two chars, but one place.
+    assert_eq!(hits("chat")[0].1, [1, 2, 3, 4]);
+    assert_eq!(hits("se lin")[0].0, "#linux.se");
+    assert!(hits("xyz").is_empty() && hits("^lin").is_empty());
 }
 
 #[test]

@@ -482,7 +482,7 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
     let hint = "type a part of a name";
     let list = query_row(f, inner, "› ", &sw.query, hint, String::new());
     let width = list.width as usize;
-    for (i, b) in hits.iter().enumerate().take(list.height as usize) {
+    for (i, (b, at)) in hits.iter().enumerate().take(list.height as usize) {
         let on = i == sw.sel;
         let badge = badge(b);
         let kind = match b.kind.as_str() {
@@ -492,18 +492,18 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
         };
         let name = fit_left(b.name(), width.saturating_sub(16 + badge.width()));
         let pad = width.saturating_sub(2 + name.width() + kind.len() + 1 + badge.width());
-        let line = Line::from(vec![
-            fg(if on { "▶ " } else { "  " }, t().accent),
-            if on {
-                bold(name, t().bright)
+        let mut line = vec![fg(if on { "▶ " } else { "  " }, t().accent)];
+        line.extend(name.graphemes(true).enumerate().map(|(n, g)| {
+            if at.contains(&(n as u32)) {
+                bold(g.to_string(), t().warning)
+            } else if on {
+                bold(g.to_string(), t().bright)
             } else {
-                fg(name, t().fg)
-            },
-            Span::raw(" ".repeat(pad)),
-            dim(format!("{kind} ")),
-            badge,
-        ]);
-        f.render_widget(line.style(row_style(on)), row_of(list, i));
+                fg(g.to_string(), t().fg)
+            }
+        }));
+        line.extend([Span::raw(" ".repeat(pad)), dim(format!("{kind} ")), badge]);
+        f.render_widget(Line::from(line).style(row_style(on)), row_of(list, i));
     }
     app.menu_rect = Some(Rect {
         height: (hits.len() as u16).min(list.height),
