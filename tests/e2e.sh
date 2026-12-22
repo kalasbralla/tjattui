@@ -164,8 +164,10 @@ if grep -aq '777;notify;[^;]*;from a hidden buffer' "$dir/raw"; then
 fi
 echo "ok: a mention gives a notification, a hidden buffer does not"
 
-say "/query zed"
-see "goes back to a private buffer" "╭ @zed "
+say "/query zed one more"
+# WeeChat has run the /query when zed has its text, so the new nick comes after it.
+got "goes back to a private buffer" zed "PRIVMSG zed :one more"
+see "and shows it" "╭ @zed "
 t send-keys -l "only for zed"
 printf 'NICK zed_away\r\n' >&"${sock[zed]}"
 see "a private buffer stays open after a nick change" "╭ @zed_away "
@@ -227,6 +229,26 @@ id=$(sed -nE 's/^@([^ ]*;)?msgid=([^; ]+).*PRIVMSG #v3 :zoe: yes.*/\2/p' "$dir/z
 printf '@+draft/reply=%s PRIVMSG #v3 :great\r\n' "$id" >&"${sock[zoe]}"
 see "shows the reply of another user" "╭ robin zoe: yes"
 
+# The reactions. The F1 page puts the trigger in WeeChat, "messages" is its third section.
+t send-keys F1 Tab Tab Down Down Down Down Down Down Enter
+see "F1 has a row for the reactions" "reactions of others +● on"
+t send-keys Escape
+sleep 1
+tags() { printf '@%s;+draft/reply=%s TAGMSG #v3\r\n' "$2" "$3" >&"${sock[$1]}"; }
+tags zoe '+draft/react=👍' "$id"
+see "shows the reaction of another user" "👍 1"
+t send-keys M-r
+see "the reply bar has emoji to click" "reply to zoe +great .*🎉"
+t send-keys -l '🎉'
+t send-keys Enter
+got "an emoji as the reply is a reaction" zoe '@.*\+draft/react=🎉.* TAGMSG #v3'
+see "the own reaction shows" "🎉 1"
+great=$(sed -nE 's/^@([^ ]*;)?\+draft\/reply=([^; ]+).* TAGMSG #v3.*/\2/p' "$dir/zoe" | tail -1)
+tags zoe '+draft/react=🎉' "$great"
+see "two users with one emoji count two" "🎉 2"
+tags zoe '+draft/unreact=🎉' "$great"
+see "a reaction can go away" "🎉 1"
+
 t send-keys C-c
 sleep 1
 t kill-server
@@ -238,6 +260,15 @@ see "shows a new sender from the time without a client" "mia.*connected"
 t send-keys M-a
 see "Alt-A opens it" "╭ @mia "
 see "shows its message" "while you were away"
+t send-keys C-k
+t send-keys -l "#v3"
+t send-keys Enter
+see "the reactions are there after a new start" "👍 1"
+t send-keys F1 Tab Tab Down Down Down Down Down Down
+see "F1 knows that WeeChat has the trigger" "reactions of others +● on"
+t send-keys Enter
+see "F1 turns it off" "reactions of others +○ off"
+t send-keys Escape
 t send-keys C-c
 sleep 1
 t kill-server
@@ -265,8 +296,9 @@ if [ -e "$conf" ]; then
 fi
 setup "tls://127.0.0.1:$tls" wrong y
 said "a wrong password over TLS" "wrong password?"
-setup "tls://127.0.0.1:$tls" e2e y
+setup "tls://127.0.0.1:$tls" e2e y y
 said "the setup connects over TLS" "connected to WeeChat"
+said "the setup adds the trigger after a yes" "The trigger is added."
 grep -qF "tls_fingerprint = \"$fp\"" "$conf"
 echo "ok: the setup saves the fingerprint"
 t new-session -d -x 160 -y 40 "'$bin'"

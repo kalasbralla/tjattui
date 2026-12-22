@@ -19,8 +19,8 @@ pub(super) struct Row {
     pub(super) image: Option<(String, usize, u16, bool)>,
     pub(super) links: Vec<Link>,
     pub(super) nick: Option<(usize, usize, String)>,
-    // The column, the width and the text for the input of each reaction chip.
-    pub(super) reacts: Vec<(usize, usize, String)>,
+    // The column, the width and the target of each reaction chip.
+    pub(super) reacts: Vec<(usize, usize, Target)>,
     // The message that a click on this row jumps to, by its time and text.
     pub(super) jump: Option<(i64, String)>,
 }

@@ -216,6 +216,18 @@ impl App {
                     self.set_hidden(&name, !hidden);
                 }
             }
+            (Value::Trigger, _) if !self.ready() => self.toast("not connected"),
+            (Value::Trigger, d) => {
+                let on = !self.state.trigger;
+                if d == 0 || on == (d > 0) {
+                    let cmd = match on {
+                        true => crate::react::ADD_TRIGGER,
+                        false => crate::react::DEL_TRIGGER,
+                    };
+                    self.send(format!("input core.weechat {cmd}"));
+                    self.state.trigger = on;
+                }
+            }
             (Value::Text(field), 0) => self.editing = Some(field(&mut self.ui).clone()),
             (Value::Ignore, 0) => self.editing = Some(String::new()),
             (Value::Ignored(nick), 0) => self.change(|u| u.ignored_nicks.retain(|n| *n != nick)),

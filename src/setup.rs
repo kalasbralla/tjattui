@@ -144,6 +144,10 @@ fn ask_hidden(prompt: &str) -> Result<String> {
     answer
 }
 
+fn yes(answer: &str) -> bool {
+    ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
+}
+
 // Connects, and asks about a certificate that no known authority signed. Gives the version of
 // WeeChat and the fingerprint that the user accepted. The password goes out only after the yes.
 async fn connect(url: &str, password: &str) -> Result<(String, Option<String>)> {
@@ -167,7 +171,7 @@ async fn connect(url: &str, password: &str) -> Result<(String, Option<String>)> 
     println!("To compare, give this command on the machine of WeeChat:\n");
     println!("  openssl x509 -noout -fingerprint -sha256 -in ~/.config/weechat/tls/relay.pem\n");
     let answer = ask("Is it the same, and do you trust it? [y/N]: ")?;
-    if !["y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+    if !yes(&answer) {
         bail!("the certificate is not accepted");
     }
     print!("Connecting to {url} ... ");
@@ -203,6 +207,19 @@ pub async fn run(path: &Path) -> Result<()> {
                 save_password(&file, &password)?;
                 write_config(path, &url, &file, pin.as_deref())?;
                 println!("Saved {} and {}.", path.display(), file.display());
+                println!(
+                    "\nWeeChat does not show the emoji reactions of others (IRCv3). tjattui can,\n\
+                     if it adds the trigger \"tjattui\" to your WeeChat. F1 can remove it again."
+                );
+                // The setup is done, so no answer is a no.
+                let answer = ask("Add the trigger? [y/N]: ").unwrap_or_default();
+                if yes(&answer) {
+                    match relay::add_trigger(&url, &password, pin.as_deref()).await {
+                        Ok(true) => println!("The trigger is added."),
+                        Ok(false) => println!("WeeChat did not add the trigger."),
+                        Err(e) => println!("The trigger is not added: {e:#}"),
+                    }
+                }
                 return Ok(());
             }
             Err(e) => {

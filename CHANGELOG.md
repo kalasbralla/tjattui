@@ -9,6 +9,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ### Added
 
+- IRCv3 reactions. `Alt-R` and an emoji, a click in the reply bar or a click on a chip sends one, and
+  a click on your own chip takes it back. To see the reactions of others, WeeChat needs a trigger:
+  `tjattui setup` asks for it, and F1 has the row `reactions of others`.
+  A network that blocks reactions, such as Libera.Chat, gets the text `nick: 👍`.
 - `Alt-L`, or `Tab` in the `Ctrl-F` search, finds a link of any buffer from a few letters of its
   title, its address or the nick.
 - The previews of links stay on the disk, so a start shows them at once and does not download them

@@ -942,6 +942,7 @@ fn settings_row(f: &mut Frame, app: &mut App, r: Rect, row: &settings::Row, i: u
         (Value::Text(field), _) => chip(field(&mut ui).clone(), t().bg, t().accent),
         (Value::Ignored(_), _) => fg("× remove", t().error),
         (Value::Ignore, _) => fg("+ add", t().accent),
+        (Value::Trigger, _) => switch(app.state.trigger),
     };
     let label_w = (r.width as usize).saturating_sub(18).min(34);
     let label = fit_left(&row.label, label_w);

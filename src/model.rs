@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use chrono::{DateTime, Local, TimeZone};
 
-use crate::proto::{self, Item, Message};
+use crate::proto::{self, Item, Message, Obj};
+use crate::react::{self, React, Tagmsg};
 
 const MAX_LINES: usize = 10_000;
 
@@ -81,6 +82,8 @@ pub struct Buffer {
     pub kind: String,
     pub lines: Vec<Line>,
     pub nicks: Vec<Nick>,
+    // The reactions from message tags, oldest first.
+    pub reacts: Vec<React>,
     pub unread: usize,
     pub highlights: usize,
     // Lines pushed so far. The length stops at MAX_LINES, this does not.
@@ -183,6 +186,8 @@ pub struct State {
     pub renames: Vec<(String, String)>,
     // The full name of the buffer that just got its lines of the sync.
     pub synced: Option<String>,
+    // WeeChat has the trigger for the reactions.
+    pub trigger: bool,
 }
 
 // A new private message or mention, for a notification.
@@ -230,6 +235,7 @@ impl State {
         let id = msg.id.as_str();
         match id {
             "_upgrade_ended" => return Effect::Resync,
+            "trigger" => self.trigger = has_trigger(msg),
             "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => {
                 return Effect::RefetchBuffers;
             }
@@ -238,6 +244,27 @@ impl State {
         let Some(h) = msg.hdata() else {
             return Effect::None;
         };
+        // The lines of the trigger are reactions, not text.
+        if matches!(id, "lines" | "_buffer_line_added")
+            && let Some(ptr) = h.items.first().and_then(|i| i.str("buffer"))
+            && self.get(ptr).is_some_and(|b| b.full_name == react::BUFFER)
+        {
+            if id == "lines" {
+                self.buffers.iter_mut().for_each(|b| b.reacts.clear());
+            }
+            let lines = h.items.iter().filter_map(parse_line);
+            // With a tab in the data, WeeChat makes a prefix of the first part.
+            for (_, line) in lines.filter(|(_, l)| l.prefix.is_empty()) {
+                if let Some(m) = react::tagmsg(&line.message)
+                    && !ignored
+                        .iter()
+                        .any(|i| i.eq_ignore_ascii_case(&m.react.nick))
+                {
+                    self.react(m);
+                }
+            }
+            return Effect::None;
+        }
         match id {
             "buffers"
             | "_buffer_opened"
@@ -397,6 +424,23 @@ impl State {
         Effect::None
     }
 
+    pub fn react(&mut self, m: Tagmsg) {
+        let to = |b: &&mut Buffer| {
+            b.server == m.server
+                && (b.channel.eq_ignore_ascii_case(&m.target)
+                    || b.kind == "private" && b.channel.eq_ignore_ascii_case(&m.react.nick))
+        };
+        for b in self.buffers.iter_mut().filter(to) {
+            b.reacts.retain(|r| *r != m.react);
+            if m.on {
+                b.reacts.push(m.react.clone());
+            }
+            if b.reacts.len() > MAX_LINES {
+                b.reacts.remove(0);
+            }
+        }
+    }
+
     fn upsert(&mut self, item: &Item, id: &str) {
         let Some(ptr) = item.pointers.first().cloned() else {
             return;
@@ -435,6 +479,7 @@ impl State {
             "_buffer_unhidden" => b.hidden = false,
             _ => {}
         }
+        b.hidden |= b.full_name == react::BUFFER;
         if let Some(vars) = item.map("local_variables") {
             b.kind = vars.get("type").cloned().unwrap_or_default();
             if let Some(n) = vars.get("nick") {
@@ -445,6 +490,12 @@ impl State {
         }
         self.renames.extend(renamed);
     }
+}
+
+// The answer to relay::TRIGGER.
+pub fn has_trigger(msg: &Message) -> bool {
+    let on = |(k, v): &(String, Obj)| k == "value" && v.as_str() == Some("on");
+    matches!(msg.objects.first(), Some(Obj::Inl(items)) if items.iter().flatten().any(on))
 }
 
 // The text after a leading "<me>:" or "<me>," (also "@<me>"), else the whole text.
@@ -723,6 +774,66 @@ mod tests {
         }
         let text: Vec<&str> = b.lines.iter().map(|l| l.message.as_str()).collect();
         assert_eq!(text, ["A", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn knows_if_weechat_has_the_trigger() {
+        let mut s = State::default();
+        let mut ask = |items: Vec<Vec<(String, Obj)>>| {
+            let msg = proto::Message {
+                id: "trigger".into(),
+                objects: vec![Obj::Inl(items)],
+            };
+            s.apply(&msg, None, &[], &HashMap::new());
+            s.trigger
+        };
+        let value = |v: &str| vec![vec![("value".to_string(), Obj::Str(Some(v.into())))]];
+        assert!(ask(value("on")));
+        assert!(!ask(value("off")));
+        assert!(!ask(Vec::new()));
+    }
+
+    #[test]
+    fn the_trigger_buffer_gives_reactions_and_no_lines() {
+        let mut chan = buffer("0x1", "irc.v3.#a", "channel");
+        (chan.server, chan.channel) = ("v3".into(), "#a".into());
+        let mut other = chan.clone();
+        (other.ptr, other.server) = ("0x2".into(), "x".into());
+        let mut kim = chan.clone();
+        (kim.ptr, kim.kind, kim.channel) = ("0x3".into(), "private".into(), "kim".into());
+        let mut s = State {
+            buffers: vec![chan, other, kim, buffer("0x9", react::BUFFER, "")],
+            ..Default::default()
+        };
+        let mut apply = |id: &str, prefix: &str, texts: &[&str]| {
+            let rows: Vec<_> = texts.iter().map(|_| ("0x9", 1, 1, 1, &[][..])).collect();
+            let mut msg = lines(id, &rows);
+            let Some(proto::Obj::Hda(h)) = msg.objects.first_mut() else {
+                panic!("hdata")
+            };
+            for (item, text) in h.items.iter_mut().zip(texts) {
+                let text = proto::Obj::Str(Some(text.to_string()));
+                item.values.insert("message".into(), text);
+                let prefix = proto::Obj::Str(Some(prefix.into()));
+                item.values.insert("prefix".into(), prefix);
+            }
+            s.apply(&msg, None, &["spam".into()], &HashMap::new());
+            assert!(s.alerts.is_empty() && s.synced.is_none());
+            assert!(s.buffers.iter().all(|b| b.lines.is_empty()));
+            let n = |i: usize| s.buffers[i].reacts.len();
+            assert_eq!((n(1), n(3)), (0, 0));
+            (n(0), n(2))
+        };
+        let on = "v3,irc_in2_TAGMSG @+draft/react=👍;+draft/reply=m1 :kim!k@h TAGMSG #A";
+        let off = on.replace("/react", "/unreact");
+        let spam = on.replace("kim", "spam");
+        let private = on.replace("#A", "me");
+        let new = "_buffer_line_added";
+        assert_eq!(apply(new, "", &[on, on, &spam, "hello"]), (1, 1));
+        assert_eq!(apply(new, "", &[&off]), (0, 0));
+        assert_eq!(apply(new, "", &[&private]), (0, 1));
+        assert_eq!(apply(new, "forged", &[on]), (0, 1));
+        assert_eq!(apply("lines", "", &[on]), (1, 1));
     }
 
     #[test]

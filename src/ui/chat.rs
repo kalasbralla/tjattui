@@ -66,9 +66,8 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         scrollbar(f, area, len, chat.below);
     }
     draw_slots(f, app, inner, chat.slots);
-    for (row, col, w, text) in chat.reacts {
-        app.hits
-            .push((cells(inner, row, col, w), Target::Insert(text)));
+    for (row, col, w, target) in chat.reacts {
+        app.hits.push((cells(inner, row, col, w), target));
     }
     for (row, time, text) in chat.jumps {
         app.hits
@@ -218,7 +217,7 @@ pub struct Chat {
     // The lines of the buffer below the screen, for the scrollbar.
     pub below: usize,
     // The screen row, the column, the width and the input text of each reaction chip.
-    pub reacts: Vec<(usize, usize, usize, String)>,
+    pub reacts: Vec<(usize, usize, usize, Target)>,
     // The rows of the newest line, at the bottom.
     pub newest: usize,
     // The number of the line on each screen row, as Anchor::line.
@@ -314,7 +313,7 @@ pub fn chat_rows(
     let number = |i: usize| b.pushed as i64 - b.lines.len() as i64 + i as i64;
     let mut scroll = scroll;
     let mut anchor = opts.anchor.filter(|_| scroll > 0);
-    let (reacts, hidden) = crate::react::reactions(&b.lines);
+    let (reacts, hidden) = crate::react::reactions(b);
     let mut iter = b
         .lines
         .iter()
@@ -349,7 +348,7 @@ pub fn chat_rows(
         } else {
             let mut message = message_rows(b, l, older, width, ui, previews, opts);
             if let Some(chips) = reacts.get(&i) {
-                message.push(react_row(chips, &nick_of(l), gutter(ui)));
+                message.push(react_row(chips, l, gutter(ui)));
             }
             rows.extend(message.into_iter().rev());
         }
@@ -567,10 +566,10 @@ pub(super) fn fold_row(run: &[(usize, &model::Line)], mut spans: Vec<Span<'stati
 }
 
 // The reactions of a line as chips: the emoji and the count, in the accent when one is yours. A
-// click puts the same reaction in the input.
+// click sends the same reaction, or takes yours back.
 pub(super) fn react_row(
     chips: &[crate::react::Reaction],
-    parent: &str,
+    parent: &model::Line,
     mut spans: Vec<Span<'static>>,
 ) -> Row {
     let mut col = width_of(&spans);
@@ -583,7 +582,8 @@ pub(super) fn react_row(
         };
         let c = chip(format!("{} {}", r.emoji, r.nicks.len()), t().bright, bg);
         let w = c.width();
-        hits.push((col, w, format!("{parent}: {}", r.emoji)));
+        let to = Target::React(parent.id.clone(), nick_of(parent), r.emoji.clone());
+        hits.push((col, w, to));
         spans.push(c);
         spans.push(Span::raw(" "));
         col += w + 1;

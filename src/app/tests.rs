@@ -421,3 +421,95 @@ fn labels_hints() {
     assert_eq!(hint_label(0, 27), "aa");
     assert_eq!(hint_label(27, 30), "ss");
 }
+
+fn tagdeny(a: &mut App, deny: Option<&str>) {
+    a.on_relay(Event::Message(crate::proto::Message {
+        id: "tagdeny".into(),
+        objects: vec![Obj::Inf(None, deny.map(String::from))],
+    }));
+}
+
+#[test]
+fn a_reaction_is_sent_and_taken_back() {
+    let (mut a, mut sent) = app();
+    let b = &mut a.state.buffers[1];
+    b.lines = crate::preview::tests::buffer(&["hello"]).lines;
+    (b.lines[0].id, b.lines[0].nick) = (Some("m;1".into()), Some("kim".into()));
+    (b.me, b.server) = ("me".into(), "x".into());
+    let ask = "(tagdeny) info irc_server_isupport_value x,CLIENTTAGDENY";
+    let raw = |verb: &str, e: &str| {
+        format!("input 0x2 /quote @+draft/{verb}={e};+draft/reply=m\\:1 TAGMSG kim")
+    };
+    let react = |a: &mut App, text: &str| {
+        a.reply_older();
+        a.input = text.into();
+        a.submit();
+        assert!(a.reply.is_none() && a.input.is_empty());
+    };
+    react(&mut a, "\u{1f44d} \u{1f389}");
+    assert_eq!(sent.try_recv().unwrap(), ask);
+    assert!(sent.try_recv().is_err() && a.state.buffers[1].reacts.is_empty());
+    tagdeny(&mut a, None);
+    assert_eq!(sent.try_recv().unwrap(), raw("react", "\u{1f44d}"));
+    assert_eq!(sent.try_recv().unwrap(), raw("react", "\u{1f389}"));
+    assert_eq!(a.state.buffers[1].reacts.len(), 2);
+
+    let chip = Target::React(Some("m;1".into()), "kim".into(), "\u{1f44d}".into());
+    a.open_target(chip.clone(), false);
+    assert_eq!(sent.try_recv().unwrap(), ask);
+    tagdeny(&mut a, Some(""));
+    assert_eq!(sent.try_recv().unwrap(), raw("unreact", "\u{1f44d}"));
+    assert_eq!(a.state.buffers[1].reacts.len(), 1);
+
+    // A network that blocks it: a typed one goes out as text, a click only writes the text.
+    let deny = Some("*,-typing");
+    react(&mut a, "\u{1f44d}");
+    assert_eq!(sent.try_recv().unwrap(), ask);
+    tagdeny(&mut a, deny);
+    let text = sent.try_recv().unwrap();
+    assert!(text.ends_with("PRIVMSG kim :\u{1f44d}"), "{text}");
+    a.open_target(chip.clone(), false);
+    assert_eq!(sent.try_recv().unwrap(), ask);
+    tagdeny(&mut a, deny);
+    assert_eq!(a.input, "kim: \u{1f44d}");
+    assert_eq!(a.state.buffers[1].reacts.len(), 1);
+
+    // The answer comes after a change of buffer, so the input there stays as it is.
+    a.open_target(chip.clone(), false);
+    assert_eq!(sent.try_recv().unwrap(), ask);
+    a.current = Some("irc.x.#a".into());
+    a.input = "draft".into();
+    tagdeny(&mut a, deny);
+    assert_eq!(a.input, "draft");
+    assert!(a.toast.is_some());
+    a.current = Some("irc.x.kim".into());
+
+    // Without a msgid nobody has to ask.
+    a.open_target(Target::React(None, "kim".into(), "\u{1f44d}".into()), false);
+    assert_eq!(a.input, "kim: \u{1f44d}");
+
+    a.conn = Conn::Down("gone".into());
+    a.open_target(chip, false);
+    assert!(sent.try_recv().is_err());
+}
+
+#[test]
+fn settings_add_and_remove_the_trigger() {
+    let (mut a, mut sent) = app();
+    a.settings = Some(row_at(&a, "messages", "reactions of others"));
+    press(&mut a, KeyCode::Left, KeyModifiers::NONE);
+    assert!(sent.try_recv().is_err());
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    let add = sent.try_recv().unwrap();
+    assert!(
+        add.starts_with("input core.weechat /trigger addreplace tjattui signal \"*,irc_in2_tagmsg\" \"${tg_signal_data} =~"),
+        "{add}"
+    );
+    assert!(!add.contains("  ") && !add.contains('\n'), "{add}");
+    assert!(a.state.trigger);
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        sent.try_recv().unwrap(),
+        "input core.weechat /trigger del tjattui"
+    );
+}

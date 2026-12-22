@@ -105,4 +105,22 @@ Use `tcp://` for a relay port that you reach directly, and `tls://` if the relay
   allows one. The default `*` does. With `plain` only, it goes out as plain text.
 - TOTP (`relay.network.totp_secret`) is not supported.
 
+## Reactions of others
+
+WeeChat drops the IRCv3 reactions that others send. One trigger hands them to tjattui. tjattui adds
+it only when you say yes in `tjattui setup` or turn on `reactions of others` in F1 (messages). To
+add it by hand, give this command in WeeChat:
+
+```
+/trigger addreplace tjattui signal "*,irc_in2_tagmsg" "${tg_signal_data} =~ [+]draft/(un)?react=" "" "/buffer add tjattui;/buffer hide core.tjattui;/print -buffer core.tjattui -tags no_log,notify_none ${tg_signal} ${tg_signal_data}"
+```
+
+- The trigger prints each reaction as a line in the hidden buffer `tjattui`. It runs nothing that
+  others write.
+- It sees only the reactions that come after it was added.
+- To remove it, turn the row in F1 off, or give `/trigger del tjattui` in WeeChat.
+- Without it you can still send reactions.
+- A network can block reactions, as Libera.Chat does (`CLIENTTAGDENY`). There tjattui sends the text
+  `nick: 👍`, which each client shows.
+
 If the connection fails, see [Troubleshooting](troubleshooting.md).

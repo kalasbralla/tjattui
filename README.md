@@ -94,7 +94,8 @@ is on the same machine, press Enter at the address.
 
 **Read in peace**
 - Joins and parts fold into one row, and an ignore list drops bots.
-- Reactions (`nick: 👍`) become chips under the message.
+- Reactions show as chips under the message. `Alt-R` and an emoji sends one, with IRCv3 tags or as
+  the text `nick: 👍`.
 - The chat stays in place while you read old messages.
 
 **Connect safely**

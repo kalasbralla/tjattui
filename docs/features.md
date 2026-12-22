@@ -91,8 +91,14 @@ edits the topic and `Enter` sends it.
 - A reply uses the IRCv3 tags `msgid` and `+draft/reply` when the network has them. Other modern
   clients then show it as a reply too. In a channel the text also starts with the nick, for all
   other clients.
-- A line such as `ann: 👍` is a reaction. It shows as a chip under the newest message of `ann`. A
-  click on a chip puts the same reaction in your input.
+- To react, press `Alt-R` and send only emoji (`:+1:` works too), or click an emoji in the reply bar.
+  A click on a chip under a message sends the same reaction, or takes yours back.
+- A reaction uses the IRCv3 tags `+draft/react` and `+draft/unreact` when the network has them. On
+  other networks (Libera.Chat blocks these tags) it is a text such as `ann: 👍`. It shows as a chip
+  too. There a click only writes the text in your input, and `Enter` sends it.
+- WeeChat does not show the IRCv3 reactions of others. tjattui needs a trigger in WeeChat for them:
+  say yes in `tjattui setup`, or turn on `reactions of others` in F1 (messages). See
+  [Reactions of others](relay.md#reactions-of-others).
 
 ## Private messages and alerts
 
@@ -246,5 +252,5 @@ The `[theme]` table of the config makes your own theme. It shows as `nixos` in t
 - After a lost connection, tjattui connects again by itself.
 - An error names its cause. [Troubleshooting](troubleshooting.md) has each one.
 
-What does not work yet: TOTP, IRCv3 reactions and typing notices, and logs that are older than the
+What does not work yet: TOTP, typing notices, and logs that are older than the
 memory of WeeChat.

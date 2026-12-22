@@ -1,6 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{Kind, Line};
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::model::{Buffer, Kind};
+
+// WeeChat drops TAGMSG, so this trigger prints the reactions in a buffer of its own. It splits
+// the commands before it puts the data in, so the text of others is never a command.
+pub const BUFFER: &str = "core.tjattui";
+pub const ADD_TRIGGER: &str = "/trigger addreplace tjattui signal \"*,irc_in2_tagmsg\" \
+    \"${tg_signal_data} =~ [+]draft/(un)?react=\" \"\" \
+    \"/buffer add tjattui;/buffer hide core.tjattui;\
+    /print -buffer core.tjattui -tags no_log,notify_none ${tg_signal} ${tg_signal_data}\"";
+pub const DEL_TRIGGER: &str = "/trigger del tjattui";
 
 // The fallback grammar of tjatt: "<nick>: <1 to 3 emoji>" with nothing else is a reaction on
 // the newest message of <nick> in the 10 minutes and 500 lines before it
@@ -15,6 +26,85 @@ pub struct Reaction {
     pub mine: bool,
 }
 
+// A reaction from a message tag (https://ircv3.net/specs/client-tags/react).
+#[derive(Debug, Clone, PartialEq)]
+pub struct React {
+    // The msgid of the message.
+    pub id: String,
+    pub emoji: String,
+    pub nick: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Tagmsg {
+    pub server: String,
+    pub target: String,
+    // false takes the reaction away.
+    pub on: bool,
+    pub react: React,
+}
+
+// A line of the trigger: "<server>,irc_in2_TAGMSG @<tags> :<nick>!<host> TAGMSG <target>".
+pub fn tagmsg(line: &str) -> Option<Tagmsg> {
+    let mut words = line.split(' ').filter(|w| !w.is_empty());
+    let (server, _) = words.next()?.rsplit_once(",irc_in2_")?;
+    let tags = words.next()?.strip_prefix('@')?;
+    let nick = words.next()?.strip_prefix(':')?.split('!').next()?;
+    let target = words.nth(1)?.trim_start_matches(':');
+    let tag = |key: &str| {
+        tags.split(';')
+            .filter_map(|t| t.split_once('='))
+            .find(|(k, v)| *k == key && !v.is_empty())
+            .map(|(_, v)| unescape_tag(v))
+    };
+    let (on, emoji) = match tag("+draft/react") {
+        Some(e) => (true, e),
+        None => (false, tag("+draft/unreact")?),
+    };
+    emojis(&emoji)?;
+    Some(Tagmsg {
+        server: server.into(),
+        target: target.into(),
+        on,
+        react: React {
+            // A line tag of WeeChat has ";" for ",", and Line::id comes from one.
+            id: tag("+draft/reply")
+                .or_else(|| tag("+reply"))?
+                .replace(',', ";"),
+            emoji,
+            nick: nick.into(),
+        },
+    })
+}
+
+// If the CLIENTTAGDENY of a network blocks reactions. "*" is each tag, "-" an exception
+// (https://ircv3.net/specs/extensions/message-tags#rpl_isupport-tokens).
+pub fn denied(list: &str) -> bool {
+    let has = |t: &str| list.split(',').any(|x| x == t);
+    ["draft/react", "draft/reply"]
+        .iter()
+        .any(|t| has(t) || has("*") && !has(&format!("-{t}")))
+}
+
+// https://ircv3.net/specs/extensions/message-tags#escaping-values
+fn unescape_tag(v: &str) -> String {
+    let mut out = String::new();
+    let mut it = v.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' => out.extend(it.next().map(|c| match c {
+                ':' => ';',
+                's' => ' ',
+                'r' => '\r',
+                'n' => '\n',
+                c => c,
+            })),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn emoji_char(c: char) -> bool {
     matches!(c as u32,
         0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x2190..=0x21FF
@@ -22,11 +112,13 @@ fn emoji_char(c: char) -> bool {
 }
 
 // The emoji of a reaction text, or None.
-fn emojis(text: &str) -> Option<Vec<String>> {
-    let parts: Vec<&str> = text.split(' ').collect();
-    if parts.is_empty() || parts.len() > 3 {
+pub fn emojis(text: &str) -> Option<Vec<String>> {
+    // One emoji can be a long chain of joined ones, so the chars have a limit too.
+    let signs = text.graphemes(true).filter(|g| *g != " ").count();
+    if signs > 3 || text.chars().count() > 30 {
         return None;
     }
+    let parts: Vec<&str> = text.split(' ').collect();
     parts
         .iter()
         .map(|p| {
@@ -37,7 +129,8 @@ fn emojis(text: &str) -> Option<Vec<String>> {
 }
 
 // The reactions of each line by its index, and the indexes of the reaction lines.
-pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usize>) {
+pub fn reactions(b: &Buffer) -> (HashMap<usize, Vec<Reaction>>, HashSet<usize>) {
+    let lines = &b.lines;
     let mut out: HashMap<usize, Vec<Reaction>> = HashMap::new();
     let mut hidden = HashSet::new();
     for (i, l) in lines.iter().enumerate() {
@@ -71,26 +164,46 @@ pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usiz
         let who = l.nick.clone().unwrap_or_default();
         let chips = out.entry(p).or_default();
         for e in list {
-            if let Some(r) = chips.iter_mut().find(|r| r.emoji == e) {
-                if !r.nicks.iter().any(|n| n.eq_ignore_ascii_case(&who)) {
-                    r.nicks.push(who.clone());
-                }
-                r.mine |= l.own;
-            } else if chips.len() < 12 {
-                chips.push(Reaction {
-                    emoji: e,
-                    nicks: vec![who.clone()],
-                    mine: l.own,
-                });
+            count(chips, e, &who, l.own);
+        }
+    }
+    if !b.reacts.is_empty() {
+        let ids: HashMap<&str, usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.talk())
+            .filter_map(|(i, l)| Some((l.id.as_deref()?, i)))
+            .collect();
+        for r in &b.reacts {
+            if let Some(i) = ids.get(r.id.as_str()) {
+                let mine = r.nick.eq_ignore_ascii_case(&b.me);
+                count(out.entry(*i).or_default(), r.emoji.clone(), &r.nick, mine);
             }
         }
     }
     (out, hidden)
 }
 
+// A nick counts once for each emoji.
+fn count(chips: &mut Vec<Reaction>, emoji: String, who: &str, mine: bool) {
+    if let Some(r) = chips.iter_mut().find(|r| r.emoji == emoji) {
+        if !r.nicks.iter().any(|n| n.eq_ignore_ascii_case(who)) {
+            r.nicks.push(who.to_string());
+        }
+        r.mine |= mine;
+    } else if chips.len() < 12 {
+        chips.push(Reaction {
+            emoji,
+            nicks: vec![who.to_string()],
+            mine,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Line;
 
     fn line(time: i64, nick: &str, msg: &str) -> Line {
         Line {
@@ -117,7 +230,12 @@ mod tests {
             line(40, "cid", "zed: 🎉"),
             line(2000, "bob", "ann: 😂"),
         ];
-        let (r, hidden) = reactions(&lines);
+        let mut b = Buffer {
+            lines,
+            me: "me".into(),
+            ..Default::default()
+        };
+        let (r, hidden) = reactions(&b);
         assert_eq!(hidden, HashSet::from([1, 2]));
         let chips = &r[&0];
         assert_eq!(chips.len(), 2);
@@ -127,5 +245,63 @@ mod tests {
         assert_eq!(chips[1].emoji, "❤️");
         assert_eq!(emojis("©"), None);
         assert_eq!(emojis("👍👍 🎉"), Some(vec!["👍👍".into(), "🎉".into()]));
+        assert_eq!(emojis("👍👍👍👍"), None);
+        assert_eq!(emojis(&["👍"; 20].join("\u{200d}")), None);
+
+        // The same nick with a tag counts once, and an unknown message drops the reaction.
+        b.lines[0].id = Some("a1".into());
+        b.reacts = [("a1", "bob"), ("a1", "zoe"), ("a1", "ME"), ("zz", "zoe")]
+            .map(|(id, nick)| React {
+                id: id.into(),
+                emoji: "👍".into(),
+                nick: nick.into(),
+            })
+            .into();
+        let (r, _) = reactions(&b);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[&0][0].nicks, vec!["bob", "me", "zoe"]);
+    }
+
+    #[test]
+    fn knows_a_network_that_blocks_reactions() {
+        // The value of Libera.Chat on 2026-12-22.
+        assert!(denied("*,-channel-context,-typing"));
+        assert!(denied("draft/react"));
+        assert!(denied("*,-draft/react"));
+        assert!(!denied("*,-draft/react,-draft/reply"));
+        assert!(!denied("typing"));
+        assert!(!denied(""));
+    }
+
+    #[test]
+    fn reads_a_line_of_the_trigger() {
+        let line = |tags: &str| format!("v3,irc_in2_TAGMSG @{tags} :zoe!z@host TAGMSG #v3");
+        let got = tagmsg(&line("msgid=x;+draft/react=👍;+draft/reply=a\\:b,c")).unwrap();
+        assert_eq!(
+            (got.server.as_str(), got.target.as_str(), got.on),
+            ("v3", "#v3", true)
+        );
+        assert_eq!(got.react.id, "a;b;c");
+        assert_eq!(got.react.nick, "zoe");
+        assert_eq!(got.react.emoji, "👍");
+        let off = tagmsg(&line("+draft/unreact=❤️;+reply=a")).unwrap();
+        assert!(!off.on);
+        for bad in [
+            "+draft/react=👍",
+            "+draft/react=;+draft/reply=a",
+            "+draft/react=lol;+draft/reply=a",
+            "+draft/react=👍\\s👍\\s👍\\s👍;+draft/reply=a",
+            "+typing=active",
+        ] {
+            assert_eq!(tagmsg(&line(bad)), None, "{bad}");
+        }
+        for bad in [
+            "",
+            "hello",
+            "v3,irc_in2_TAGMSG",
+            "v3,irc_in2_TAGMSG :zoe!z@h TAGMSG #v3",
+        ] {
+            assert_eq!(tagmsg(bad), None, "{bad}");
+        }
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
@@ -19,6 +19,7 @@ use crate::model::{Buffer, Effect, FIRST_START, Kind, Line, State};
 use crate::preview::{
     self, Cache, Card, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS,
 };
+use crate::proto::Obj;
 use crate::relay::{self, Event};
 use crate::settings::{self, Flag, Hit, Page, Value};
 use crate::term::{copy_osc52, notify, xdg_open};
@@ -63,8 +64,8 @@ pub enum Target {
     Nick(String),
     // A buffer by its full name, else by its short name.
     Buffer(String),
-    // Text for the input, as a reaction.
-    Insert(String),
+    // A reaction on a message: its id, its nick and the emoji.
+    React(Option<String>, String, String),
     // A message of the open buffer, by its time and text.
     Jump(i64, String),
 }
@@ -193,7 +194,16 @@ pub struct Reply {
     pub time: i64,
     pub text: String,
     // Without an id (no IRCv3 tags on this network) the answer is only "<nick>: <text>".
-    id: Option<String>,
+    pub id: Option<String>,
+}
+
+struct Pending {
+    // The pointer of the buffer.
+    buffer: String,
+    to: Reply,
+    text: String,
+    // Typed as a reply, not clicked.
+    typed: bool,
 }
 
 // The buffer that the last /query or /join opens.
@@ -311,6 +321,8 @@ pub struct App {
     // The number of the line on each row of the chat (Buffer::pushed counts them).
     pub chat_lines: Vec<Option<i64>>,
     pub reply: Option<Reply>,
+    // The reactions that wait for the rules of the network.
+    pending: VecDeque<Pending>,
     // The text of the input before Up brought back a sent line.
     draft: String,
     last_click: Option<(Position, std::time::Instant)>,
@@ -444,6 +456,7 @@ impl App {
             chat_rect: Rect::default(),
             chat_lines: Vec::new(),
             reply: None,
+            pending: VecDeque::new(),
             draft: String::new(),
             last_click: None,
             side_shown: true,
@@ -492,12 +505,18 @@ impl App {
             Event::Connected(version) => {
                 self.conn = Conn::Up(version);
                 self.state = State::default();
+                self.pending.clear();
             }
             Event::Down(reason) => {
                 if matches!(self.conn, Conn::Up(_)) {
                     self.save_marks();
                 }
                 self.conn = Conn::Down(reason);
+            }
+            Event::Message(m) if m.id == "tagdeny" => {
+                if let Some(Obj::Inf(_, deny)) = m.objects.first() {
+                    self.on_tagdeny(deny.as_deref().unwrap_or(""));
+                }
             }
             Event::Message(m) => {
                 let before = self.buffer().map(|b| b.pushed);
@@ -759,10 +778,14 @@ impl App {
             Target::Info(u) => self.link_info = Some(u),
             Target::View(v) => self.go_view(v),
             Target::Jump(time, text) => self.jump_to(time, text),
-            Target::Insert(text) => {
-                self.comp = None;
-                self.input = text;
-                self.cursor = self.input.chars().count();
+            Target::React(id, nick, emoji) => {
+                let to = Reply {
+                    nick,
+                    time: 0,
+                    text: String::new(),
+                    id,
+                };
+                self.react(to, emoji, false);
             }
             Target::Nick(n) => {
                 self.daily = None;

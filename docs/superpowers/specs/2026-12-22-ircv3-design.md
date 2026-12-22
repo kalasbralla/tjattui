@@ -44,7 +44,7 @@ Each part is of use without the next one.
 
 1. **Replies.** Read `msgid` and `+draft/reply`. A reply shows a quiet quote row with the nick and
    the start of the message; a click jumps to it. A key on a message starts a reply.
-2. **Reactions.** The trigger, `+draft/react` and `+draft/unreact` as chips. A click on a chip or a
+2. **Reactions (done).** The trigger, `+draft/react` and `+draft/unreact` as chips. A click on a chip or a
    small emoji picker sends a real reaction. On a network without tags the client sends the text
    form `nick: <emoji>` as today.
 3. **Typing.** "kim is typing" in the line above the input. Sending our own typing is off by

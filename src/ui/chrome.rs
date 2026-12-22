@@ -402,6 +402,9 @@ pub(super) fn draw_toast(f: &mut Frame, app: &mut App) -> Option<Rect> {
     (std::mem::replace(&mut app.fx_toast, at) != at).then_some(r)
 }
 
+// The emoji of the reply bar. A click reacts in place of a reply.
+const PICKS: [&str; 5] = ["👍", "❤️", "😂", "🎉", "👀"];
+
 // The message that you reply to, above the input.
 pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(r) = &app.reply else { return };
@@ -412,7 +415,13 @@ pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
         bold(r.nick.clone(), nick_color(&r.nick)),
         Span::raw("  "),
     ];
-    let room = (area.width as usize).saturating_sub(width_of(&spans) + end.width());
+    let picks_w = if area.width < 60 {
+        0
+    } else {
+        4 * PICKS.len() as u16
+    };
+    let room =
+        (area.width as usize).saturating_sub(width_of(&spans) + end.width() + picks_w as usize + 1);
     spans.push(fg(fit_left(&r.text, room), t().soft));
     let row = Paragraph::new(Line::from(spans)).style(Style::new().bg(t().surface));
     f.render_widget(Clear, area);
@@ -423,6 +432,14 @@ pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
         ..area
     };
     f.render_widget(dim(end), x);
+    let (id, nick) = (r.id.clone(), r.nick.clone());
+    let picks = PICKS.iter().take(picks_w as usize / 4);
+    for (i, e) in (0..).zip(picks) {
+        let at = Rect::new(x.x - picks_w + 4 * i, area.y, 4, area.height);
+        f.render_widget(format!(" {e} "), at);
+        app.hits
+            .push((at, Target::React(id.clone(), nick.clone(), e.to_string())));
+    }
     app.closers.push((x, "reply".into()));
 }
 

@@ -40,7 +40,7 @@ use popups::*;
 use sidebar::*;
 use widgets::*;
 
-pub const KEYS: [(&str, &str); 42] = [
+pub const KEYS: [(&str, &str); 43] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: all buffers, links"),
     ("M-l", "search the links of all buffers"),
@@ -50,6 +50,7 @@ pub const KEYS: [(&str, &str); 42] = [
     ("M-a", "next private message or activity"),
     ("M-h", "hide the buffer"),
     ("M-r, 2x click", "reply, M-r again: an older one"),
+    ("  only emoji", "a reaction, or click one in the reply bar"),
     ("click", "a buffer, link, image, video or nick"),
     ("drag", "select text in the chat, it is copied"),
     ("right click", "copy the message under the mouse"),
@@ -488,7 +489,8 @@ mod tests {
         let rows: Vec<String> = chat.rows.iter().map(text).collect();
         assert!(!rows.iter().any(|r| r.contains("ann: 👍")));
         assert!(rows[3].contains("👍 1"), "{rows:?}");
-        assert_eq!(chat.reacts[0].3, "ann: 👍");
+        let to = Target::React(None, "ann".into(), "👍".into());
+        assert_eq!(chat.reacts[0].3, to);
     }
 
     #[test]

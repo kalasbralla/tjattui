@@ -35,6 +35,8 @@ pub enum Value {
     Buffer(String),
     Ignored(String),
     Ignore,
+    // The trigger in WeeChat for the reactions.
+    Trigger,
 }
 
 pub struct Row {
@@ -202,6 +204,12 @@ pub fn rows(app: &App, tab: usize) -> Vec<Row> {
                     |u| u.nick_width_full.to_string(),
                     |u, d| bump(&mut u.nick_width_full, d, 3, 20),
                 ),
+            ),
+            row(
+                "reactions of others",
+                "",
+                "IRCv3 reactions. on adds the trigger tjattui to your WeeChat, off removes it.",
+                Trigger,
             ),
         ],
         "previews" => vec![

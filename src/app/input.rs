@@ -1,5 +1,6 @@
 // The input line: sending, replies, Tab, the history and pastes.
 use super::*;
+use crate::react::{React, Tagmsg};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
@@ -30,6 +31,13 @@ impl App {
             self.history.push(text.clone());
         }
         self.hist = None;
+        // An answer of only emoji is a reaction.
+        if let Some(r) = self.reply.clone()
+            && crate::react::emojis(text.trim()).is_some()
+        {
+            self.react(r, text.trim().to_string(), true);
+            return;
+        }
         if let Some(b) = self.buffer() {
             let line = match &self.reply {
                 Some(r) => answer(b, r, &text),
@@ -215,10 +223,101 @@ impl App {
         }
     }
 
+    // A reaction, from a click or typed as a reply. The network can block it and gives no error,
+    // so WeeChat says first what the network denies.
+    pub(super) fn react(&mut self, to: Reply, text: String, typed: bool) {
+        let Some(b) = self.buffer() else { return };
+        let same = |r: &Reply| r.id == to.id && r.nick == to.nick;
+        let done = self.reply.as_ref().is_some_and(same);
+        if to.id.is_none() || !echoes(b) {
+            self.react_as_text(&to, &text, typed);
+        } else if !self.ready() {
+            self.toast("not connected, the reaction is not sent");
+        } else {
+            let ask = format!(
+                "(tagdeny) info irc_server_isupport_value {},CLIENTTAGDENY",
+                b.server
+            );
+            let buffer = b.ptr.clone();
+            self.send(ask);
+            self.pending.push_back(Pending {
+                buffer,
+                to,
+                text,
+                typed,
+            });
+        }
+        if done {
+            self.reply = None;
+        }
+    }
+
+    // The answer to the question of the oldest reaction that waits.
+    pub(super) fn on_tagdeny(&mut self, deny: &str) {
+        let Some(p) = self.pending.pop_front() else {
+            return;
+        };
+        // The user can be in a different buffer now, and a click there must not change its input.
+        let here = self.buffer().is_some_and(|b| b.ptr == p.buffer);
+        if crate::react::denied(deny) {
+            if here {
+                self.react_as_text(&p.to, &p.text, p.typed);
+            } else {
+                self.toast("this network blocks reactions, it is not sent");
+            }
+            return;
+        }
+        let Some((b, id)) = self.state.get(&p.buffer).zip(p.to.id) else {
+            return;
+        };
+        let (ptr, server, target, me) = (
+            b.ptr.clone(),
+            b.server.clone(),
+            b.channel.clone(),
+            b.me.clone(),
+        );
+        for emoji in crate::react::emojis(&p.text).unwrap_or_default() {
+            let react = React {
+                id: id.clone(),
+                emoji,
+                nick: me.clone(),
+            };
+            let on = self
+                .state
+                .get(&ptr)
+                .is_some_and(|b| !b.reacts.contains(&react));
+            self.send(format!(
+                "input {ptr} /quote @+draft/{}={};+draft/reply={} TAGMSG {target}",
+                if on { "react" } else { "unreact" },
+                escape_tag(&react.emoji),
+                escape_tag(&id),
+            ));
+            // It shows at once. The echo of the server changes nothing.
+            self.state.react(Tagmsg {
+                server: server.clone(),
+                target: target.clone(),
+                on,
+                react,
+            });
+        }
+    }
+
+    // A network without reactions gets the text "<nick>: <emoji>". A click only writes it.
+    fn react_as_text(&mut self, to: &Reply, text: &str, typed: bool) {
+        let Some(b) = self.buffer() else { return };
+        if typed {
+            self.send(format!("input {} {}", b.ptr, answer(b, to, text)));
+        } else {
+            self.comp = None;
+            self.input = format!("{}: {text}", to.nick);
+            self.cursor = self.input.chars().count();
+        }
+    }
+
     // Replies to the newest message of another nick, then to the one before it.
     pub(super) fn reply_older(&mut self) {
         let Some(b) = self.buffer() else { return };
-        let (_, hidden) = crate::react::reactions(&b.lines);
+        let (_, hidden) = crate::react::reactions(b);
         let from = self.reply.as_ref().and_then(|r| {
             let at = |l: &Line| l.time == r.time && l.message == r.text;
             b.lines.iter().rposition(at)
@@ -337,6 +436,12 @@ fn escape_tag(v: &str) -> String {
     })
 }
 
+// WeeChat shows what /quote sends only when the server echoes it. An echo has an id.
+fn echoes(b: &Buffer) -> bool {
+    let mine = b.lines.iter().rev().find(|l| l.own && l.kind == Kind::Msg);
+    mine.is_none_or(|l| l.id.is_some()) && !b.channel.is_empty()
+}
+
 // The input for WeeChat that answers a message. In a channel the text names the nick, for the
 // clients that do not show replies.
 pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
@@ -349,10 +454,8 @@ pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
     } else {
         text.to_string()
     };
-    // WeeChat shows an own message of /quote only when the server echoes it. An echo has an id.
-    let mine = b.lines.iter().rev().find(|l| l.own && l.kind == Kind::Msg);
     match &r.id {
-        Some(id) if mine.is_none_or(|l| l.id.is_some()) && !b.channel.is_empty() => format!(
+        Some(id) if echoes(b) => format!(
             "/quote @+draft/reply={} PRIVMSG {} :{}",
             escape_tag(id),
             b.channel,
