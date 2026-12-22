@@ -580,8 +580,8 @@ impl State {
 // If a line of the server or the core buffer also shows in the open buffer: an error, an invite, a
 // notice of a person or a service, and after a command each line. WeeChat gives the numeric of the
 // server as a tag, as irc_401 (https://modern.ircdocs.horse/#numerics).
-// The value of an option with a password, as in the answer to /set, stays in the core buffer.
 fn is_answer(tags: &[&str], line: &Line, asked: bool) -> bool {
+    // The answer to /set of a password has the password in it.
     let mut words = line.message.split_whitespace();
     if line.message.contains('"') && words.any(|w| w.contains('.') && w.contains("pass")) {
         return false;

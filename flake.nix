@@ -27,6 +27,26 @@
     {
       packages = forAllSystems (pkgs: {
         default = pkgs.callPackage ./package.nix { };
+
+        # A first look: a WeeChat with a made-up chat, and tjattui on it.
+        demo = pkgs.writeShellApplication {
+          name = "tjattui-demo";
+          runtimeInputs = [
+            pkgs.weechat
+            self.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+          text = ''
+            dir=$(mktemp -d)
+            export TJT_DEMO_SHELL=1 TJT_DEMO_PORT=$((RANDOM % 10000 + 20000))
+            bash ${./scripts}/demo.sh >"$dir/log" &
+            demo=$!
+            trap 'kill "$demo" 2>/dev/null || true; wait "$demo" || true; rm -rf "$dir"' EXIT
+            echo "starting a WeeChat with a made-up chat"
+            until grep -q TJATTUI_URL "$dir/log"; do sleep 0.1; done
+            XDG_CONFIG_HOME=$dir/config XDG_STATE_HOME=$dir/state XDG_CACHE_HOME=$dir/cache \
+              TJATTUI_URL=tcp://127.0.0.1:$TJT_DEMO_PORT TJATTUI_PASSWORD=demo tjattui
+          '';
+        };
       });
 
       homeModules.default = import ./nix/home-module.nix { inherit self; };
@@ -40,6 +60,9 @@
         {
           # The build runs the unit tests.
           package = tjattui;
+
+          # The build runs shellcheck.
+          demo = self.packages.${pkgs.stdenv.hostPlatform.system}.demo;
 
           clippy = tjattui.overrideAttrs (old: {
             pname = "tjattui-clippy";

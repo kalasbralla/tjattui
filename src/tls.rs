@@ -5,6 +5,7 @@ use anyhow::{Result, bail};
 use ring::digest::{SHA256, digest};
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
@@ -125,6 +126,12 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
+// rustls 0.23.48 deprecates ring for its lack of post-quantum key exchange, see AGENTS.md.
+#[allow(deprecated)]
+pub fn provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 pub struct Tls {
     pub config: Arc<ClientConfig>,
     refused: Arc<OnceLock<Untrusted>>,
@@ -134,12 +141,15 @@ impl Tls {
     pub fn new(pin: Option<&str>) -> Result<Tls> {
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let refused = Arc::new(OnceLock::new());
+        let provider = Arc::new(provider());
         let verifier = Verifier {
-            web: WebPkiServerVerifier::builder(Arc::new(roots)).build()?,
+            web: WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+                .build()?,
             pin: pin.map(str::to_string),
             refused: refused.clone(),
         };
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
@@ -163,11 +173,9 @@ mod tests {
     use super::*;
 
     fn verify(cert: &[u8], pin: Option<&str>) -> (bool, Option<Untrusted>) {
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let v = Verifier {
-            web: WebPkiServerVerifier::builder(Arc::new(roots))
+            web: WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider()))
                 .build()
                 .unwrap(),
             pin: pin.map(str::to_string),

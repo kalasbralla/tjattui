@@ -15,6 +15,7 @@ and [config.example.toml](../config.example.toml) has each config key.
 - [Themes and look](#themes-and-look)
 - [Mouse](#mouse)
 - [Connection and security](#connection-and-security)
+- [All keys](#all-keys)
 
 `F10` or a click on `≡` opens a menu with a letter for each item.
 
@@ -108,6 +109,7 @@ edits the topic and `Enter` sends it.
 
 - `Alt-R` replies to the newest message, and `Alt-R` again to an older one. A double click on a
   message does the same. `Esc` stops.
+- tjattui uses [IRCv3](ircv3.md) where the network has it.
 - A reply uses the IRCv3 tags `msgid` and `+draft/reply` when the network has them. Other modern
   clients then show it as a reply too. In a channel the text also starts with the nick, for all
   other clients.
@@ -149,7 +151,8 @@ a chip.
   click, opens buffer 3. The channel list and `Ctrl-K` show the number of each buffer.
 - `/query <nick>` starts a conversation. So does `d` on the profile of a nick.
 - A private message or a mention gives a desktop notification (OSC 777), if the terminal supports it.
-  Private messages and mentions each have a switch on the `F1` page.
+  foot shows it when its window has no focus. `notify = false` in `[ui]` stops them, and
+  `notify_private` and `notify_mentions` stop one kind. The `F1` page has the same switches.
 
 ## Finding things
 
@@ -306,5 +309,35 @@ The `[theme]` table of the config makes your own theme. It shows as `nixos` in t
 - After a lost connection, tjattui connects again by itself.
 - An error names its cause. [Troubleshooting](troubleshooting.md) has each one.
 
-What does not work yet: TOTP, and logs that are older than the
-memory of WeeChat.
+What does not work yet: TOTP, and logs that are older than the memory of WeeChat.
+
+## All keys
+
+| Key | Action |
+| --- | --- |
+| `F1` | Settings |
+| `F2` / `F3` / `F4` / `F5` | Sidebar / channel list / minimal mode / stat row |
+| `F6` / `F8` | Theme picker / random theme |
+| `F7` | Daily stats of the buffer, `Left` / `Right` for other days |
+| `F10` | Menu |
+| `Ctrl-K` | Buffer switcher |
+| `Ctrl-F` | Search this buffer, `Tab` for all buffers and links |
+| `Alt-L` | Search the links of all buffers |
+| `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
+| `Esc` then `1` .. `0`, or `Alt-1` .. `Alt-0` | Buffer 1 to 10, with the numbers of WeeChat |
+| `Alt-A` | Next private message, then mention, then other activity |
+| `Alt-R`, double click | Reply to a message, `Alt-R` again for an older one, `Esc` stops |
+| `Alt-H` | Hide the current buffer |
+| `Alt-G` | Gallery of all images |
+| `Alt-U` | Show only the links of the nick typed before the cursor |
+| `Ctrl-O` | Hint labels on links and images |
+| `Alt-V` / `Alt-P` | Play the video full screen / pause it |
+| `PgUp` / `PgDn`, mouse wheel | Scroll |
+| `Alt-Enter`, `Shift-Enter` | A line break, on a network with IRCv3 `draft/multiline` |
+| `Up` / `Down` | Sent lines |
+| `Tab` | Complete a command, `:emoji` or a nick |
+| `Ctrl-A` / `Ctrl-E` | Start / end of the input |
+| `Ctrl-Left` / `Ctrl-Right`, `Alt-B` / `Alt-F` | One word back / forward |
+| `Ctrl-U` / `Ctrl-W` or `Alt-Backspace` | Delete to the start / delete a word |
+| `Esc` | Close, stop a video, clear a filter |
+| `Ctrl-C` or `/quit` | Exit |

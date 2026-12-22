@@ -7,8 +7,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
+- `nix run github:kalasbralla/tjattui#demo` starts tjattui with a made-up chat, for a first look with no WeeChat
+  and no IRC account.
 - What the server says shows in the open buffer: the answer of a command such as `/whois`, errors,
   invites, and notices of NickServ and other services. Before, it was only in the buffer of the server.
 - `/list` opens the channels of the network. A click joins one, a typed word filters them, and
@@ -24,6 +28,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - `Alt-1` to `Alt-0` use the numbers of WeeChat, not the place in the list.
 - A folded row of modes names the modes, such as `+o ann`.
 - A reply also has the tag `+reply`, as some networks (hackint) let only that one through.
+- The README is shorter, and `docs/ircv3.md` tells how tjattui uses IRCv3.
+- Newer versions of 7 crates, such as rustls and tokio.
 
 ### Fixed
 
@@ -364,7 +370,8 @@ The first public release. tjattui is a terminal client for the WeeChat relay pro
 - No TLS over `tcp://` and no TOTP.
 - The file transfer between clients is in the code but turned off.
 
-[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/kalasbralla/tjattui/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kalasbralla/tjattui/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kalasbralla/tjattui/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kalasbralla/tjattui/compare/v0.2.1...v0.3.0

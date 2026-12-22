@@ -43,6 +43,8 @@ tools with `nix shell`, so they need Nix.
 - `nix build` builds `package.nix`. `buildRustPackage` runs `cargo test` in the build.
 - `nix run` starts the client with `~/.config/tjattui/config.toml`. Without a config, it runs
   the setup first.
+- `nix run .#demo` starts the client against the made-up chat of `scripts/demo.sh`, with its own folders for
+  the config, the state and the cache. It is for a first look.
 - `nix flake check` runs each check. See [Checks](#checks).
 - `nix develop -c cargo audit` looks for crates with known vulnerabilities.
 - `nix fmt` formats the Nix files with nixfmt.
@@ -177,7 +179,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `scripts/release-notes.sh` | Prints the changelog section of a tag. `release.yml` uses it. |
 | `tests/e2e.sh` | The end to end test: ngircd, Ergo (IRCv3), a headless WeeChat and the client in tmux. A new flow of the relay gets a `see` line here. |
 | `nix/home-module.nix` | The home-manager module `programs.tjattui`. |
-| `docs/superpowers/specs`, `docs/superpowers/plans` | The designs and plans of the larger features. |
+| `docs/ircv3.md` | What WeeChat gives of IRCv3, and how tjattui uses it. |
 | `config.example.toml` | All config keys with their defaults. The setup starts a new config from it, and a test reads it. |
 | `package.nix`, `flake.nix` | The Nix package, the dev shell and the checks. |
 
@@ -224,8 +226,8 @@ must change one, change its line too.
 - `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package. rustls 0.23.48 deprecates the ring provider,
-  because ring has no post-quantum key exchange, and it has no ring replacement. So the call
-  has `#[allow(deprecated)]`. The install commands use `--locked`, so a user gets the tested
+  because ring has no post-quantum key exchange, and it has no ring replacement. So
+  `tls::provider` has `#[allow(deprecated)]`, and is the only place that names it. The install commands use `--locked`, so a user gets the tested
   `Cargo.lock`.
 - The previews stay on the disk between two starts (`src/preview/disk.rs`), in
   `$XDG_CACHE_HOME/tjattui/previews` (mode 700), one file for each link, named by its SHA-256. A
@@ -273,8 +275,7 @@ must change one, change its line too.
 - The header has no channel chip. The topic is a rainbow of the nick palette of the theme (else
   its accents); a click opens a popup with the full topic and the history of changes (lines
   with the tag `irc_topic`, `Line::topic`). `e` or a click in it makes the topic an input
-  field in the popup (`App::topic_edit`); Enter sends `/topic`, Esc stops editing. The theming plan is
-  `docs/superpowers/specs/2026-12-21-theming-overhaul-plan.md`.
+  field in the popup (`App::topic_edit`); Enter sends `/topic`, Esc stops editing.
 - The header has tabs for the pages: chat, gallery, daily, and the nick of an open profile
   (`Target::View`, `App::go_view`). From 110 columns a tab shows its icon and name, from 70
   its icon only. A click on the stats panel or the stat row opens daily. On
@@ -349,8 +350,7 @@ must change one, change its line too.
   (`answer` in app/input.rs). The text always starts with `nick: `, for the clients that do not show
   replies, and `chat_rows` hides it under the quote (`quote_row`). Without a `msgid`, or when the
   own messages have none (no `echo-message`, so WeeChat would not show the text), it is a normal
-  message. The plan for the rest is
-  `docs/superpowers/specs/2026-12-22-ircv3-design.md`.
+  message. `docs/ircv3.md` has the whole picture.
 - A reply has both `+draft/reply` and `+reply`, as hackint lets only `+reply` through.
 - WeeChat puts nearly each answer of the server in the buffer of the server, which minimal mode never
   shows. So `State::apply` also puts a copy in the open buffer (`is_answer` in model.rs): always for an
@@ -443,8 +443,7 @@ must change one, change its line too.
   medium 40 x 12 (320 px, the default) or large 64 x 20 (512 px). F1 changes it, and the
   thumbnails are made again from the 1024 px copy. Bigger sizes keep a small second protocol for
   the images grid. `[ui] hide_image_urls` (on by default) hides the link of an image preview in
-  the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks. Specs in
-  `docs/superpowers/specs/`.
+  the message. A video poster is 48 columns and 12 rows. foot shows sixel, kitty its own protocol, other terminals halfblocks.
 - Each thumbnail has a small copy (`Mini`) with its own protocol and the cells that it fills:
   a square tile for the images grid (`preview::tile`, the middle of the image zoomed to fill
   it, no labels; the tiles touch and a 3 px gap in the color of bg is in the pixels). `[ui]

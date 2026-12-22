@@ -52,7 +52,7 @@ fn buf(name: &str, lines: Vec<Msg>) -> Buffer {
 }
 
 fn app(buffers: Vec<Buffer>) -> App {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::provider().install_default();
     let mut a = App::new(
         unbounded_channel().0,
         UiConfig::default(),

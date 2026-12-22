@@ -5,7 +5,7 @@ use super::*;
 
 // An app with the open private buffer irc.x.kim and the channel irc.x.#a.
 fn app() -> (App, tokio::sync::mpsc::UnboundedReceiver<String>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::tls::provider().install_default();
     let (cmd, sent) = tokio::sync::mpsc::unbounded_channel();
     let mut a = App::new(
         cmd,
