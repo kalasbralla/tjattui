@@ -99,6 +99,21 @@ pub(super) fn mode(b: &Buffer, nick: &str, plain: &'static str) -> Option<(&'sta
     })
 }
 
+pub(super) fn away(b: &Buffer, nick: &str) -> &'static str {
+    if b.nick(nick).is_some_and(|n| n.away) {
+        ", away"
+    } else {
+        ""
+    }
+}
+
+// The row with the account of a nick, when it is logged in.
+pub(super) fn account(b: &Buffer, nick: &str, w: usize) -> Option<Line<'static>> {
+    let n = b.nick(nick).filter(|n| !n.account.is_empty())?;
+    let name = fit_left(&n.account, w.saturating_sub(8));
+    Some(Line::from(vec![dim("account "), fg(name, t().soft)]))
+}
+
 pub(super) fn title(s: &str) -> Span<'static> {
     bold(format!(" {s} "), t().accent)
 }

@@ -48,6 +48,11 @@ pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_nam
 // The trigger plugin has no hdata, but the option of a trigger is there while the trigger is.
 pub const TRIGGER: &str = "(trigger) infolist option 0 trigger.trigger.tjattui*.enabled";
 
+// WeeChat has the account of a nick only in this list (irc_nick_add_to_infolist).
+pub fn account(ptr: &str, server: &str, channel: &str, nick: &str) -> String {
+    format!("(account:{ptr}) infolist irc_nick 0 {server},{channel},{nick}")
+}
+
 pub enum Event {
     Connected(String),
     Message(Message),

@@ -367,7 +367,7 @@ pub(super) fn draw_nicks(
             bold(format!("{sign} "), color),
             fg(
                 fit_left(&n.name, (inner.width as usize).saturating_sub(2)),
-                nick_color(&n.name),
+                if n.away { t().dim } else { nick_color(&n.name) },
             ),
         ]);
         if filter.is_some_and(|f| f.eq_ignore_ascii_case(&n.name)) {

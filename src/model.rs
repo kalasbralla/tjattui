@@ -60,10 +60,13 @@ impl Line {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Nick {
     pub prefix: String,
     pub name: String,
+    pub away: bool,
+    // The answer to relay::account. Empty when it is not known or not logged in.
+    pub account: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -239,6 +242,7 @@ impl State {
         match id {
             "_upgrade_ended" => return Effect::Resync,
             "trigger" => self.trigger = has_trigger(msg),
+            _ if id.starts_with("account:") => self.on_account(&id["account:".len()..], msg),
             "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => {
                 return Effect::RefetchBuffers;
             }
@@ -416,7 +420,8 @@ impl State {
                         Some('-') => b.nicks.retain(|x| x.name != n.name),
                         Some('*') => {
                             if let Some(x) = b.nicks.iter_mut().find(|x| x.name == n.name) {
-                                *x = n;
+                                let account = std::mem::take(&mut x.account);
+                                *x = Nick { account, ..n };
                             }
                         }
                         _ => {}
@@ -431,6 +436,23 @@ impl State {
             _ => {}
         }
         Effect::None
+    }
+
+    // The answer to relay::account for the buffer `ptr`.
+    fn on_account(&mut self, ptr: &str, msg: &Message) {
+        let Some(Obj::Inl(items)) = msg.objects.first() else {
+            return;
+        };
+        let get = |key: &str| {
+            let (_, v) = items.first()?.iter().find(|(k, _)| k == key)?;
+            v.as_str()
+        };
+        if let Some(name) = get("name")
+            && let Some(b) = self.get_mut(ptr)
+            && let Some(n) = b.nicks.iter_mut().find(|n| n.name == name)
+        {
+            n.account = get("account").unwrap_or("").to_string();
+        }
     }
 
     pub fn on_tagmsg(&mut self, m: Tagmsg) {
@@ -610,6 +632,9 @@ fn parse_nick(item: &Item) -> Option<Nick> {
     Some(Nick {
         prefix: item.str("prefix").unwrap_or("").trim().to_string(),
         name: item.str("name")?.to_string(),
+        // WeeChat shows the away state only as this color (irc_nick_get_color_for_nicklist).
+        away: item.str("color") == Some("weechat.color.nicklist_away"),
+        account: String::new(),
     })
 }
 
@@ -813,6 +838,59 @@ mod tests {
         assert!(!ask(vec![value("on"), value("off")]));
         assert!(!ask(vec![value("on")]));
         assert!(!ask(Vec::new()));
+    }
+
+    #[test]
+    fn knows_who_is_away_and_the_account() {
+        let mut s = State {
+            buffers: vec![buffer("0x1", "irc.v3.#a", "channel")],
+            ..Default::default()
+        };
+        let apply = |s: &mut State, id: &str, obj: Obj| {
+            let msg = proto::Message {
+                id: id.into(),
+                objects: vec![obj],
+            };
+            s.apply(&msg, None, &[], &HashMap::new());
+            let n = &s.buffers[0].nicks[0];
+            (n.away, n.account.clone())
+        };
+        let text = |s: &str| Obj::Str(Some(s.into()));
+        let nick = |diff: char, color: &str| {
+            Obj::Hda(proto::Hdata {
+                path: Vec::new(),
+                items: vec![Item {
+                    pointers: vec!["0x1".into(), "0x2".into()],
+                    values: HashMap::from([
+                        ("_diff".into(), Obj::Chr(diff as i8)),
+                        ("name".into(), text("kim")),
+                        ("color".into(), text(color)),
+                    ]),
+                }],
+            })
+        };
+        let who = |account: Obj| {
+            Obj::Inl(vec![vec![
+                ("name".into(), text("kim")),
+                ("account".into(), account),
+            ]])
+        };
+        let (diff, away) = ("_nicklist_diff", "weechat.color.nicklist_away");
+        assert_eq!(apply(&mut s, diff, nick('+', "cyan")), (false, "".into()));
+        assert_eq!(
+            apply(&mut s, "account:0x1", who(text("kimmy"))),
+            (false, "kimmy".into())
+        );
+        assert_eq!(apply(&mut s, diff, nick('*', away)), (true, "kimmy".into()));
+        assert_eq!(
+            apply(&mut s, "account:0x1", Obj::Inl(Vec::new())),
+            (true, "kimmy".into())
+        );
+        assert_eq!(
+            apply(&mut s, "account:0x1", who(Obj::Str(None))),
+            (true, "".into())
+        );
+        assert_eq!(apply(&mut s, diff, nick('*', "cyan")), (false, "".into()));
     }
 
     #[test]

@@ -571,6 +571,7 @@ fn draws_many_links_fast() {
     b.nicks.push(Nick {
         prefix: String::new(),
         name: "ann".into(),
+        ..Default::default()
     });
     let mut a = app(vec![b]);
     a.ui.panels = vec!["links".into()];
@@ -580,6 +581,31 @@ fn draws_many_links_fast() {
     a.on_paste("example 99");
     render(&mut a, 160, 50);
     assert!(start.elapsed().as_secs() < 3);
+}
+
+#[test]
+fn shows_the_account_and_who_is_away() {
+    let mut b = buf("#a", vec![line(now(), "ann", "hi", Kind::Msg)]);
+    b.nicks.push(Nick {
+        name: "ann".into(),
+        away: true,
+        account: "a_very_long_account_name_that_does_not_fit".into(),
+        ..Default::default()
+    });
+    let mut a = app(vec![b]);
+    a.open_profile("ann".into());
+    let rows = render(&mut a, 160, 50);
+    let has = |s: &str| rows.iter().any(|r| r.contains(s));
+    assert!(has("in the channel, away"), "{rows:#?}");
+    assert!(has("account a_very_long_accoun"), "{rows:#?}");
+    let nick = &mut a.state.buffers[0].nicks[0];
+    (nick.away, nick.account) = (false, String::new());
+    let rows = render(&mut a, 160, 50);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.contains(", away") || r.contains("account"))
+    );
 }
 
 #[test]

@@ -178,6 +178,7 @@ mod tests {
                 .map(|n| Nick {
                     prefix: String::new(),
                     name: n.to_string(),
+                    ..Default::default()
                 })
                 .collect(),
             ..Buffer::default()

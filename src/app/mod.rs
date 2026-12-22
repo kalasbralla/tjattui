@@ -831,7 +831,19 @@ impl App {
         self.settings = Some(Page::default());
     }
 
+    // Only for a nick of the nick list, so no other text goes into the command.
+    pub fn ask_account(&self, nick: &str) {
+        if let Some(b) = self.buffer().filter(|b| !b.server.is_empty())
+            && let Some(n) = b.nick(nick)
+        {
+            self.send(crate::relay::account(
+                &b.ptr, &b.server, &b.channel, &n.name,
+            ));
+        }
+    }
+
     pub fn open_profile(&mut self, nick: String) {
+        self.ask_account(&nick);
         self.profile = Some(Profile {
             nick,
             tab: 0,

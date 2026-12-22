@@ -361,6 +361,10 @@ must change one, change its line too.
 - `[ui] send_typing` is off, as it tells others when you write. WeeChat has an anti flood wait of 2 s for
   each server, so a notice can hold back the next message. So it goes out at most each 5 s, never for a
   command, and only in a buffer with a `msgid` (`App::tell_typing`).
+- The away state of a nick is its color in the nick list of WeeChat (`weechat.color.nicklist_away`), as the
+  relay has no other field for it, so it comes live. The account comes from the infolist `irc_nick`
+  (`relay::account`), asked for one nick when it is hovered or its profile opens. WeeChat gives the same
+  empty account for "not logged in" and "not known", so an empty one shows nothing.
 - `App::react` sends `/quote @+draft/react=... TAGMSG` and shows it at once, so sending works without
   the triggers. There is no emoji popup: the reply bar has five emoji (`PICKS`), and a reply of only
   emoji is a reaction. A network that blocks the tags drops them with no error (Libera.Chat, December

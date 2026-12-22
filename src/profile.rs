@@ -163,6 +163,7 @@ mod tests {
             b.nicks.push(Nick {
                 prefix: String::new(),
                 name: n.into(),
+                ..Default::default()
             });
         }
         let day = 86_400;

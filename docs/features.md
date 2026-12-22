@@ -180,7 +180,9 @@ on a nick opens its profile.
 ![The daily stats of a channel](screens/daily.png)
 
 **Profile (a click on a nick).** The rank of the nick, its numbers, when it talks in the week, who it
-talks with, its top words and its buffers. Below are its messages, links and images.
+talks with, its top words and its buffers. Below are its messages, links and images. On a network with
+IRCv3 it also shows the account that the nick is logged in to, and if it is away. So does the small card
+of a nick under the mouse, and the nick list shows a nick that is away in gray.
 
 | Key | Action |
 | --- | --- |

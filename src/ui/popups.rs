@@ -147,9 +147,12 @@ pub(super) fn hover(f: &mut Frame, app: &mut App) {
         return;
     };
     hover_card(f, app, &name, r.y, x);
-    if app.hover_nick.as_deref() != Some(name.as_str()) && app.ui.effects {
-        let effect = fx::fade_from(color, t().bg, (260, Interpolation::QuadOut));
-        app.fx.add_unique_effect("hover", on_text(effect, lit));
+    if app.hover_nick.as_deref() != Some(name.as_str()) {
+        app.ask_account(&name);
+        if app.ui.effects {
+            let effect = fx::fade_from(color, t().bg, (260, Interpolation::QuadOut));
+            app.fx.add_unique_effect("hover", on_text(effect, lit));
+        }
     }
     app.hover_nick = Some(name);
 }
@@ -209,7 +212,7 @@ pub(super) fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: 
     let w = 44u16;
     let mut name = vec![fg(format!("{} ", crate::icons::nick(&t().name)), color)];
     name.extend(gradient(nick, color, t().accent2));
-    name.push(dim(format!("  {what}")));
+    name.push(dim(format!("  {what}{}", away(b, nick))));
     let rank = match facts.rank {
         0 => "-".to_string(),
         n => format!("#{n}"),
@@ -225,6 +228,7 @@ pub(super) fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: 
             dim(format!("  seen {}", since(facts.last))),
         ]),
     ];
+    rows.extend(account(b, nick, w as usize - 4));
     if let Some(l) = last {
         let text = fit_left(&format!("“{}”", l.message), w as usize - 4);
         rows.push(Line::from(fg(text, t().soft).italic()));

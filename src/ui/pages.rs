@@ -130,18 +130,29 @@ fn profile_who(f: &mut Frame, app: &mut App, area: Rect, nick: &str, facts: &Fac
     } else {
         vec![dim("quiet in the backlog")]
     };
-    let rows = vec![
+    let cols = 14u16.min(area.width);
+    let mut rows = vec![
         Line::from(gradient(nick, nick_color(nick), t().accent2)),
-        Line::from(vec![fg("● ", what_color), bold(what, what_color)]),
+        Line::from(vec![
+            fg("● ", what_color),
+            bold(what, what_color),
+            dim(away(b, nick)),
+        ]),
         Line::from(dim(format!("in {}", b.name()))),
+    ];
+    rows.extend(account(
+        b,
+        nick,
+        area.width.saturating_sub(cols + 2) as usize,
+    ));
+    rows.extend([
         Line::default(),
         Line::from(rank),
         Line::from(vec![
             dim("seen "),
             fg(format!("{} ago", since(facts.last)), t().soft),
         ]),
-    ];
-    let cols = 14u16.min(area.width);
+    ]);
     let avatar = app.avatar(nick, cols);
     let slot = Rect {
         width: cols,

@@ -15,6 +15,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   A network that blocks reactions, such as Libera.Chat, gets the text `nick: 👍`.
 - IRCv3 typing notices. The row above the input shows who types. `send_typing`, off by default, tells
   others when you type.
+- The card and the profile of a nick show its account and if it is away, and the nick list shows a nick
+  that is away in gray. This needs a network with IRCv3, and nothing new in WeeChat.
 - `Alt-L`, or `Tab` in the `Ctrl-F` search, finds a link of any buffer from a few letters of its
   title, its address or the nick.
 - The previews of links stay on the disk, so a start shows them at once and does not download them

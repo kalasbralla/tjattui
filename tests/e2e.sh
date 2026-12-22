@@ -187,8 +187,8 @@ server:
 datastore: { path: $dir/ergo.db }
 languages: { enabled: false }
 accounts:
-  authentication-enabled: false
-  registration: { enabled: false }
+  authentication-enabled: true
+  registration: { enabled: true, bcrypt-cost: 4 }
   multiclient: { enabled: false }
 channels: { default-modes: +n }
 limits:
@@ -220,6 +220,42 @@ t send-keys Down Enter
 see "opens its channel" "╭ #v3 2 members"
 from zoe '#v3' 'shall we ship it?'
 see "shows the question" "shall we ship it"
+
+gone() {
+  for _ in $(seq 100); do
+    if ! t capture-pane -p | grep -qE -- "$2"; then
+      echo "ok: $1"
+      return
+    fi
+    sleep 0.1
+  done
+  echo "FAIL: $1 (a row still matches: $2)" >&2
+  exit 1
+}
+# The account and the away state, with the mouse on the nick in the row above its message.
+mouse() {
+  local rows y line x
+  mapfile -t rows < <(t capture-pane -p)
+  for y in "${!rows[@]}"; do
+    if [[ ${rows[y + 1]-} == *"shall we ship it?"* ]]; then break; fi
+  done
+  line=${rows[y]%%zoe*}
+  x=$((${#line} + 2))
+  for k in "$@"; do t send-keys -l "$(printf '\e[<%d;%d;%d%s' "${k%?}" "$x" $((y + 1)) "${k: -1}")"; done
+}
+printf 'NS REGISTER e2e-e2e-e2e\r\n' >&"${sock[zoe]}"
+got "makes an account" zoe "[Aa]ccount created"
+printf 'AWAY :lunch\r\n' >&"${sock[zoe]}"
+got "goes away" zoe " 306 zoe "
+mouse 35M
+see "the card of a nick shows that it is away" "zoe +.*, away"
+see "and its account" "account zoe"
+printf 'AWAY\r\n' >&"${sock[zoe]}"
+got "comes back" zoe " 305 zoe "
+mouse 0M 0m
+see "a click opens the profile with the account" "account zoe"
+gone "a nick that is back is not away" ", away"
+t send-keys Escape
 t send-keys M-r
 see "Alt-R starts a reply" "↳ reply to zoe +shall we ship it"
 say "yes"
@@ -251,17 +287,6 @@ see "a reaction can go away" "🎉 1"
 
 # The typing notices. The own ones are off until F1 turns them on, in the row after the triggers.
 tags_typing() { printf '@+typing=%s TAGMSG #v3\r\n' "$1" >&"${sock[zoe]}"; }
-gone() {
-  for _ in $(seq 100); do
-    if ! t capture-pane -p | grep -qE -- "$2"; then
-      echo "ok: $1"
-      return
-    fi
-    sleep 0.1
-  done
-  echo "FAIL: $1 (a row still matches: $2)" >&2
-  exit 1
-}
 tags_typing active
 see "shows who types" "zoe is typing"
 from zoe '#v3' 'typed it'
