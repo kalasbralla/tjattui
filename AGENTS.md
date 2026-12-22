@@ -116,9 +116,9 @@ kill %1                                 # stop the demo relay, or kill its proce
 
 `scripts/screens.sh` makes `docs/screens/*.png` and `docs/screens/demo.gif` again. It builds
 the release binary, starts `scripts/demo.sh`, and runs tjattui in foot (sixel images) in a
-headless sway. No window opens. `wtype` sends the keys and `grim` takes the pictures. It needs
-the fonts JetBrainsMono Nerd Font and an emoji font on the machine, and it can take some
-minutes.
+headless sway. No window opens. `wtype` sends the keys, `vncdo` clicks and `grim` takes the
+pictures. It needs the fonts JetBrainsMono Nerd Font and an emoji font on the machine, and it
+can take some minutes.
 
 Run it by hand after a change that you can see. Look at each picture before you commit it.
 
@@ -138,7 +138,8 @@ Run it by hand after a change that you can see. Look at each picture before you 
   comments, at most 2 lines, with a link to the source when a spec is the reason.
 - **Keep the design record.** A new decision gets a line in [Decisions](#decisions). A
   change that a user sees gets a line in `CHANGELOG.md` under `[Unreleased]`, and the README,
-  `docs/relay.md` and `docs/troubleshooting.md` must stay correct (keys, config keys, error texts).
+  `docs/features.md`, `docs/relay.md` and `docs/troubleshooting.md` must stay correct
+  (keys, config keys, error texts).
 - **Do not change the name of a `[ui]` key** without a reason. The config has
   `deny_unknown_fields`, so an old key in a config of a user stops the start.
 - **Commit style.** A short subject in the imperative that says what changed, for example

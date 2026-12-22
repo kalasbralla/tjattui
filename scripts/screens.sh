@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Makes the README pictures and the demo in docs/screens from a made-up chat (scripts/seed.py).
 # tjattui runs in foot (sixel images) in a headless sway, so no window opens. wtype sends the
-# keys and grim takes the pictures. It needs JetBrainsMono Nerd Font and an emoji font.
+# keys, vncdo clicks and grim takes the pictures. It needs JetBrainsMono Nerd Font and an emoji font.
 set -euo pipefail
 if [ -z "${TJT_SCREENS_SHELL:-}" ]; then
   TJT_SCREENS_SHELL=1 exec nix shell nixpkgs#weechat nixpkgs#sway nixpkgs#foot nixpkgs#wtype \
-    nixpkgs#grim nixpkgs#ffmpeg nixpkgs#chromium -c "$0" "$@"
+    nixpkgs#grim nixpkgs#wayvnc \
+    nixpkgs#python3Packages.vncdotool nixpkgs#ffmpeg nixpkgs#chromium -c "$0" "$@"
 fi
 cd "$(dirname "$0")/.."
 port=${TJT_SCREENS_PORT:-9411}
@@ -91,11 +92,6 @@ go() {
   open -k Return
 }
 
-back() {
-  key -k Escape
-  settle 1
-}
-
 # Send a key that opens a page or a popup. Send it again when the screen does not change.
 open() {
   look "$tmp/before.png"
@@ -108,6 +104,8 @@ open() {
   echo "no change after: $*" >&2
   exit 1
 }
+
+back() { open -k Escape; }
 
 shot() {
   log "shot $1"
@@ -157,6 +155,18 @@ frame 2
 back
 settle 1
 frame 1
+open -k F1
+open -k Tab
+open -k Tab
+shot settings
+back
+# A click on the nick of the second message opens its profile. A headless sway has no mouse, so the
+# click comes over a local VNC connection.
+wayvnc 127.0.0.1 $((port + 1)) >/dev/null 2>&1 &
+sleep 1
+timeout 20 vncdo -s 127.0.0.1::$((port + 1)) move 200 343 pause 0.5 move 240 343 pause 0.5 click 1 pause 1
+settle 1
+shot profile
 
 # The concat demuxer needs the last file again for its duration.
 last=$(tail -2 "$tmp/frames.txt" | head -1)

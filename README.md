@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> |
-  <a href="#features">Features</a> |
+  <a href="docs/features.md">Features</a> |
   <a href="#install">Install</a> |
   <a href="#keys">Keys</a> |
   <a href="#configuration">Configuration</a> |
@@ -69,25 +69,36 @@ is on the same machine, press Enter at the address.
 | ![The chat with link cards, images, reactions and the sidebar](docs/screens/chat.png) | ![The theme picker with a live preview](docs/screens/themes.png) |
 | **Stats and profiles.** Who talks when, the top words and a leaderboard for each day (`F7`). A click on a nick opens its profile. | **Gallery.** All images of a channel on one page (`Alt-G`). A click opens one in full size. |
 | ![The daily stats of a channel](docs/screens/daily.png) | ![The gallery of all images](docs/screens/gallery.png) |
+| **A page for each nick.** Its rank, its numbers, when it talks, who it talks with, and its messages, links and images. | **Settings with the mouse or the keys.** `F1` has nearly every option, with a help text for each. |
+| ![The profile of a nick](docs/screens/profile.png) | ![The settings page](docs/screens/settings.png) |
+
+[All features](docs/features.md) has the whole list, with the keys of each page.
 
 **Never miss a message**
 - A private message shows its sender in the header, and `Alt-A` opens it.
 - Mentions and private messages give a desktop notification.
 - A "new messages" line shows where you stopped, also after a restart.
+- The unread counts include what came while tjattui was closed.
 
 **Move fast**
-- `Ctrl-K` jumps to a buffer, `Ctrl-F` searches one buffer or all of them.
+- `Ctrl-K` jumps to a buffer from a few letters of its name. `Ctrl-F` searches one buffer or all.
 - `Ctrl-O` puts a letter on each link and image on the screen. Type it to open one.
 - The mouse works everywhere: click, scroll, resize the columns, select text.
 
 **Talk like today**
 - `Alt-R` or a double click replies to a message. The reply shows what it answers.
 - Replies use the IRCv3 message tags, so other modern clients show them too.
+- `Tab` completes nicks, commands and `:emoji`. A long text shows where it will split.
+- Videos play in the chat, or in mpv with sound.
 
 **Read in peace**
 - Joins and parts fold into one row, and an ignore list drops bots.
 - Reactions (`nick: 👍`) become chips under the message.
 - The chat stays in place while you read old messages.
+
+**Connect safely**
+- `tls://` goes straight to WeeChat, also with a self-signed certificate that you accept once.
+- The password goes out as a salted hash, and it is never in the config file.
 
 <p align="center">
   <img src="docs/screens/narrow.png" width="60%" alt="The minimal layout in a small window"><br>
@@ -207,11 +218,13 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `Tab` | Complete a command, `:emoji` or a nick |
 | `Ctrl-A` / `Ctrl-E` | Start / end of the input |
 | `Ctrl-Left` / `Ctrl-Right`, `Alt-B` / `Alt-F` | One word back / forward |
-| `Ctrl-U` / `Ctrl-W` | Delete to the start / delete a word |
+| `Ctrl-U` / `Ctrl-W` or `Alt-Backspace` | Delete to the start / delete a word |
 | `Esc` | Close, stop a video, clear a filter |
 | `Ctrl-C` or `/quit` | Exit |
 
 </details>
+
+[Features](docs/features.md) has the keys of the pages, the lightbox and the video player.
 
 The mouse works for most things: click a nick for its profile, the topic for its history, a card
 for its details, an image for the lightbox. Drag the column edges to resize. Drag in the chat
