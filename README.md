@@ -299,6 +299,7 @@ the rules, which are the same for humans and agents.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.4.0](CHANGELOG.md#040---2026-12-22) | 2026-12-22 | `tls://` straight to WeeChat, also with a self-signed certificate. A hashed login, a settings page in sections, smoother animations and better editing. |
 | [0.3.0](CHANGELOG.md#030---2026-12-22) | 2026-12-22 | Replies with IRCv3 message tags. Many fixes: private drafts stay private, a paste never sends, and a large history connects. |
 | [0.2.1](CHANGELOG.md#021---2026-12-22) | 2026-12-22 | Fixes: private messages from the time without a client, a steady view while you scroll back, and `Alt-A` in the order of the header. |
 | [0.2.0](CHANGELOG.md#020---2026-12-21) | 2026-12-21 | Private messages with notifications, `/query` and `/join` that open the buffer, a switch that stops all previews, a home-manager module, and updates of crates with known vulnerabilities. |
