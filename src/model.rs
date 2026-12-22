@@ -572,7 +572,12 @@ impl State {
 // If a line of the server or the core buffer also shows in the open buffer: an error, an invite, a
 // notice of a person or a service, and after a command each line. WeeChat gives the numeric of the
 // server as a tag, as irc_401 (https://modern.ircdocs.horse/#numerics).
+// The value of an option with a password, as in the answer to /set, stays in the core buffer.
 fn is_answer(tags: &[&str], line: &Line, asked: bool) -> bool {
+    let mut words = line.message.split_whitespace();
+    if line.message.contains('"') && words.any(|w| w.contains('.') && w.contains("pass")) {
+        return false;
+    }
     let has = |t: &str| tags.contains(&t);
     let mut numerics = tags
         .iter()
@@ -1012,6 +1017,21 @@ mod tests {
         assert!(shows(&mut s, "0x2", 0, &whois));
         assert!(!shows(&mut s, "0x3", 0, &whois));
         assert!(shows(&mut s, "0x4", 0, &[]));
+        for (message, shown) in [
+            (
+                r#"Option changed: irc.server.x.sasl_password = "pw""#,
+                false,
+            ),
+            (r#"Option changed: irc.server.x.nicks = "ann""#, true),
+            ("Password incorrect", true),
+        ] {
+            let message = message.to_string();
+            let line = Line {
+                message,
+                ..Default::default()
+            };
+            assert_eq!(is_answer(&[], &line, true), shown);
+        }
     }
 
     #[test]

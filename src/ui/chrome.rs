@@ -536,9 +536,13 @@ pub(super) fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize))
     let mut col = 0;
     let mut cur = (0, 0);
     let mut part = 0;
-    let mut i = 0;
+    let (mut i, mut byte) = (0, 0);
+    let secret = app.secret_from().unwrap_or(usize::MAX);
     for (g, cw) in graphemes(&app.input) {
         let next = i + g.chars().count();
+        let hide = byte >= secret && g != "\n";
+        byte += g.len();
+        let (g, cw) = if hide { ("*", 1) } else { (g, cw) };
         if g == "\n" {
             if app.cursor == i {
                 cur = (rows.len() - 1, col);

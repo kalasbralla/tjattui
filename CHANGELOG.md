@@ -25,6 +25,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 ### Fixed
 
 - A message with line breaks kept them only until its image preview loaded.
+- A password that you type for NickServ, `/oper`, `/secure` or `/set` shows as `*`, and Up does not bring it
+  back.
 
 ## [0.5.0] - 2026-12-22
 

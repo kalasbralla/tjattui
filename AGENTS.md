@@ -356,6 +356,9 @@ must change one, change its line too.
   shows. So `State::apply` also puts a copy in the open buffer (`is_answer` in model.rs): always for an
   error, an invite of you, a notice of a person or service, and for 10 s after a command each line of
   that server and of `core.weechat`. A copy has no number, is not unread, and is gone at the next sync.
+- `secret_from` in app/input.rs finds a password in the input: the commands of the WeeChat trigger `cmd_pass`,
+  `/set` of an option with `pass`, and the text to NickServ in its buffer. It is drawn as `*` and stays out
+  of the history. WeeChat repeats the value in its answer to `/set`, so `is_answer` leaves out such a line.
 - `/list` opens the buffer of WeeChat (kind `list`), and a click on a row joins (`App::join_from_list`).
   It keeps all rows, also over `MAX_LINES`. WeeChat 4.10.6 needs about 38 s of CPU for 40000 channels and the
   client 2 s, so the docs say `/list >100`.

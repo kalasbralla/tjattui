@@ -1,5 +1,5 @@
 // Tests of the keys, the mouse and the relay events, with no screen.
-use super::input::{answer, edit_text, opens};
+use super::input::{answer, edit_text, opens, secret_from};
 use super::mouse::selected_text;
 use super::*;
 
@@ -589,4 +589,45 @@ fn tells_others_about_typing_only_when_asked() {
     a.state.buffers[1].lines[0].id = None;
     press(&mut a, ch('h'), none);
     assert!(sent.try_recv().is_err());
+}
+
+#[test]
+fn a_password_is_hidden_and_not_kept() {
+    let shown = |text: &str, service| secret_from(text, service).map(|i| text[..i].to_string());
+    for (head, tail) in [
+        ("/msg NickServ IDENTIFY ", "ann pw"),
+        ("/msg  -server x nickserv id ", "pw"),
+        ("/quote nickserv register ", "pw a@example.test"),
+        ("/msg nickserv set password ", "pw"),
+        ("/msg nickserv ghost ann ", "pw"),
+        ("/oper ann ", "pw"),
+        ("/quote pass ", "pw"),
+        ("/secure set libera ", "pw"),
+        ("/set irc.server.x.sasl_password ", "\u{e9}pw"),
+    ] {
+        assert_eq!(
+            shown(&format!("{head}{tail}"), false).as_deref(),
+            Some(head)
+        );
+        assert_eq!(shown(head, false), None);
+    }
+    assert_eq!(shown("identify pw", true).as_deref(), Some("identify "));
+    for text in [
+        "identify pw",
+        "/msg ann id pw",
+        "/msg nickserv help",
+        "/set x.y z",
+        "",
+    ] {
+        assert_eq!(shown(text, false), None);
+    }
+
+    let (mut a, mut sent) = app();
+    a.on_paste("/msg nickserv identify pw");
+    press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(
+        sent.try_recv().unwrap(),
+        "input 0x2 /msg nickserv identify pw"
+    );
+    assert!(a.history.is_empty());
 }

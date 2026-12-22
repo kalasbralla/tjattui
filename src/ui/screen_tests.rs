@@ -201,6 +201,15 @@ fn wraps_emoji_by_their_cells() {
 }
 
 #[test]
+fn a_password_shows_as_stars() {
+    let mut a = app(vec![buf("#a", vec![])]);
+    a.input = format!("/oper ann p{HEART}w");
+    a.cursor = a.input.chars().count();
+    let (rows, cursor) = input_rows(&a, 40);
+    assert_eq!((rows[0].1.as_str(), cursor), ("/oper ann ***", (0, 13)));
+}
+
+#[test]
 fn keeps_emoji_of_the_topic_whole() {
     let topic = format!("\u{1f469}\u{200d}\u{1f4bb} {HEART} e\u{301}");
     let spans = rainbow(&topic);

@@ -11,6 +11,7 @@ impl App {
     }
 
     pub(super) fn submit(&mut self) {
+        let secret = self.secret_from().is_some();
         let text = std::mem::take(&mut self.input);
         self.cursor = 0;
         self.scroll = 0;
@@ -27,7 +28,7 @@ impl App {
             self.toast("not connected, the message is not sent");
             return;
         }
-        if self.history.last() != Some(&text) {
+        if !secret && self.history.last() != Some(&text) {
             self.history.push(text.clone());
         }
         self.hist = None;
@@ -62,6 +63,14 @@ impl App {
                 self.reply = None;
             }
         }
+    }
+
+    // Where a password starts in the input, as a byte index.
+    pub fn secret_from(&self) -> Option<usize> {
+        let service = self
+            .buffer()
+            .is_some_and(|b| b.kind == "private" && b.name().eq_ignore_ascii_case("nickserv"));
+        secret_from(&self.input, service)
     }
 
     pub(super) fn line_break(&mut self) {
@@ -487,6 +496,42 @@ pub(super) fn edit_text(s: &mut String, cursor: &mut usize, k: &KeyEvent) {
 // "//text" is the text "/text", as in WeeChat.
 fn is_command(text: &str) -> bool {
     text.starts_with('/') && !text.starts_with("//")
+}
+
+// The commands that WeeChat also hides (its trigger cmd_pass), /set of a password, and what you type
+// to NickServ in its own buffer.
+pub(super) fn secret_from(text: &str, service: bool) -> Option<usize> {
+    let low = text.to_ascii_lowercase();
+    let words: Vec<&str> = low.split_whitespace().collect();
+    let n = match words[..] {
+        ["/oper", _, _, ..] | ["/quote", "pass", ..] => 2,
+        ["/secure", "passphrase" | "decrypt", ..] => 2,
+        ["/secure", "set", ..] => 3,
+        ["/set", key, ..] if key.contains("pass") => 2,
+        _ => {
+            let to = match words[..] {
+                [
+                    "/msg" | "/m" | "/query" | "/q",
+                    "-server",
+                    _,
+                    "nickserv",
+                    ..,
+                ] => 4,
+                ["/msg" | "/m" | "/query" | "/q" | "/quote", "nickserv", ..] => 2,
+                _ if service => 0,
+                _ => return None,
+            };
+            to + match words[to..] {
+                ["identify" | "id" | "register", ..] => 1,
+                ["set", "password", ..] => 2,
+                ["ghost" | "release" | "regain" | "recover" | "setpass", ..] => 2,
+                _ => return None,
+            }
+        }
+    };
+    let word = words.get(n)?;
+    // Both are slices of `low`, which has the same byte indexes as `text`.
+    Some(word.as_ptr() as usize - low.as_ptr() as usize)
 }
 
 // The value of a message tag (https://ircv3.net/specs/extensions/message-tags#escaping-values).

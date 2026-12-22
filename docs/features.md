@@ -93,6 +93,16 @@ edits the topic and `Enter` sends it.
 - The answer of a command, such as `/whois ann`, shows in the open buffer. So do errors, invites and
   notices of services such as NickServ. They are gone after a new connection, and stay in the buffer
   of the server.
+- A password shows as `*`: after `/msg NickServ identify`, in the conversation with NickServ, and in
+  `/oper`, `/secure` and `/set`. The history does not keep it.
+- To log in to your account at each connect (SASL), as on Libera.Chat, send these once and then
+  `/reconnect libera`. `libera` is the name of the server in WeeChat:
+
+  ```
+  /secure set libera <password>
+  /set irc.server.libera.sasl_username <account>
+  /set irc.server.libera.sasl_password "${sec.data.libera}"
+  ```
 
 ## Replies and reactions
 
