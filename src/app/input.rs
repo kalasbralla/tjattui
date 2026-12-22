@@ -2,13 +2,6 @@
 use super::*;
 
 impl App {
-    pub(super) fn byte_at(&self, cursor: usize) -> usize {
-        self.input
-            .char_indices()
-            .nth(cursor)
-            .map_or(self.input.len(), |(i, _)| i)
-    }
-
     // The relay task drops the commands of a lost connection, and a new one has no buffers before
     // the first answer. Until then a text stays in its field.
     pub(super) fn ready(&self) -> bool {
@@ -78,7 +71,7 @@ impl App {
     // Tab: a command at the start, :name for an emoji, else a nick. Tab again gives the next
     // match in place of the last one.
     pub(super) fn complete(&mut self) {
-        let end = self.byte_at(self.cursor);
+        let end = byte_at(&self.input, self.cursor);
         if let Some(c) = self.comp.as_mut()
             && c.start + c.len == end
             && c.choices.len() > 1
@@ -134,7 +127,7 @@ impl App {
 
     // A typed ":name:" becomes its emoji.
     pub(super) fn emoji_code(&mut self) {
-        let end = self.byte_at(self.cursor);
+        let end = byte_at(&self.input, self.cursor);
         let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
         let word = &self.input[start..end];
         if let Some(name) = word.strip_prefix(':').and_then(|w| w.strip_suffix(':'))
@@ -147,7 +140,7 @@ impl App {
 
     // The word before the cursor selects the nick of the links panel. No word clears it.
     pub(super) fn filter_word(&mut self) {
-        let end = self.byte_at(self.cursor);
+        let end = byte_at(&self.input, self.cursor);
         let start = self.input[..end].trim_end().rfind(' ').map_or(0, |i| i + 1);
         let word = self.input[start..end].trim().trim_end_matches([':', ',']);
         self.nick_filter = (!word.is_empty()).then(|| {
@@ -189,6 +182,24 @@ impl App {
         self.topic_edit = Some((topic, n));
     }
 
+    pub(super) fn send_topic(&mut self) {
+        if !self.ready() {
+            self.toast("not connected, the topic is not sent");
+            return;
+        }
+        let text = self.topic_edit.take().map_or_else(String::new, |t| t.0);
+        let topic = match text.trim() {
+            "" => "-delete",
+            t => t,
+        };
+        // The channel goes first, as a topic can start with the name of another.
+        if let Some(b) = self.buffer() {
+            self.send(format!("input {} /topic {} {topic}", b.ptr, b.channel));
+        }
+        self.toast("topic sent");
+        self.topic_view = false;
+    }
+
     pub(super) fn reply_to(&mut self, i: usize) {
         let Some(l) = self.buffer().and_then(|b| b.lines.get(i)) else {
             return;
@@ -226,21 +237,10 @@ impl App {
     pub fn on_paste(&mut self, text: &str) {
         let text: String = text
             .replace("\r\n", " ")
+            .replace(['\n', '\r', '\t'], " ")
             .chars()
-            .map(|c| {
-                if matches!(c, '\n' | '\r' | '\t') {
-                    ' '
-                } else {
-                    c
-                }
-            })
             .filter(|c| !c.is_control())
             .collect();
-        let insert = |s: &mut String, cur: &mut usize| {
-            let at = s.char_indices().nth(*cur).map_or(s.len(), |(i, _)| i);
-            s.insert_str(at, &text);
-            *cur += text.chars().count();
-        };
         if let Some(s) = self.editing.as_mut().filter(|_| self.settings.is_some()) {
             s.push_str(&text);
         } else if let Some(s) = self.switcher.as_mut() {
@@ -249,20 +249,65 @@ impl App {
         } else if let Some(s) = self.search.as_mut() {
             s.query.push_str(&text);
             s.sel = 0;
-        } else if let Some((s, cur)) = self.topic_edit.as_mut() {
-            insert(s, cur);
+        } else if let Some((s, cursor)) = self.topic_edit.as_mut() {
+            insert_text(s, cursor, &text);
         } else if !self.popup_open()
             && self.settings.is_none()
             && self.viewer.is_none()
-            && self.profile.is_none()
-            && self.daily.is_none()
             && self.hint.is_none()
             && !self.video_full
-            && !self.gallery
+            && self.view() == "chat"
         {
             self.comp = None;
-            insert(&mut self.input, &mut self.cursor);
+            insert_text(&mut self.input, &mut self.cursor, &text);
         }
+    }
+}
+
+// The byte of a cursor that counts chars.
+fn byte_at(s: &str, cursor: usize) -> usize {
+    s.char_indices().nth(cursor).map_or(s.len(), |(i, _)| i)
+}
+
+pub(super) fn insert_text(s: &mut String, cursor: &mut usize, text: &str) {
+    s.insert_str(byte_at(s, *cursor), text);
+    *cursor += text.chars().count();
+}
+
+// The keys that edit a text, for the input line and the topic.
+pub(super) fn edit_text(s: &mut String, cursor: &mut usize, k: &KeyEvent) {
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = k.modifiers.contains(KeyModifiers::ALT);
+    let end = s.chars().count();
+    match k.code {
+        KeyCode::Left => *cursor = cursor.saturating_sub(1),
+        KeyCode::Right => *cursor = (*cursor + 1).min(end),
+        KeyCode::Home => *cursor = 0,
+        KeyCode::End => *cursor = end,
+        KeyCode::Char('a') if ctrl => *cursor = 0,
+        KeyCode::Char('e') if ctrl => *cursor = end,
+        KeyCode::Char('u') if ctrl => {
+            s.drain(..byte_at(s, *cursor));
+            *cursor = 0;
+        }
+        KeyCode::Char('w') if ctrl => {
+            let at = byte_at(s, *cursor);
+            let word = s[..at].trim_end().rfind(' ').map_or(0, |i| i + 1);
+            *cursor -= s[word..at].chars().count();
+            s.drain(word..at);
+        }
+        KeyCode::Backspace if *cursor > 0 => {
+            *cursor -= 1;
+            s.remove(byte_at(s, *cursor));
+        }
+        KeyCode::Delete if *cursor < end => {
+            s.remove(byte_at(s, *cursor));
+        }
+        KeyCode::Char(c) if !ctrl && !alt => {
+            s.insert(byte_at(s, *cursor), c);
+            *cursor += 1;
+        }
+        _ => {}
     }
 }
 

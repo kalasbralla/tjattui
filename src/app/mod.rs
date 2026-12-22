@@ -468,94 +468,118 @@ impl App {
             }
             Event::Message(m) => {
                 let before = self.buffer().map(|b| b.pushed);
-                match self.state.apply(
+                let effect = self.state.apply(
                     &m,
                     self.current.as_deref(),
                     &self.ui.ignored_nicks,
                     &self.read_marks,
-                ) {
-                    Effect::None => {}
-                    Effect::RefetchBuffers => self.send(relay::BUFFERS.to_string()),
-                    Effect::FetchLines(mut ptrs) => {
-                        // The open buffer first, so that it shows at once.
-                        let open = self.buffer().map(|b| &b.ptr);
-                        ptrs.sort_by_key(|p| Some(p) != open);
-                        ptrs.iter().for_each(|p| self.send(relay::lines(p)));
-                    }
-                    Effect::Resync => {
-                        self.save_marks();
-                        self.state = State::default();
-                        relay::sync_commands()
-                            .into_iter()
-                            .for_each(|c| self.send(c));
-                    }
-                }
-                // A nick change renames a private buffer.
-                for (old, new) in std::mem::take(&mut self.state.renames) {
-                    if self.current.as_ref() == Some(&old) {
-                        self.current = Some(new.clone());
-                    }
-                    if let Some(mark) = self.read_marks.remove(&old) {
-                        self.read_marks.insert(new.clone(), mark);
-                    }
-                    if self.ui.hidden_buffers.contains(&old) {
-                        self.ui.hidden_buffers.retain(|n| *n != old);
-                        self.set_hidden(&new, true);
-                    }
-                }
-                if self.state.synced.take() == self.current
-                    && let Some(name) = &self.current
-                {
-                    self.marker = self.marker_of(name);
-                    if let Some(mut a) = self.anchor.take()
-                        && let Some(b) = self.buffer()
-                    {
-                        a.renumber(b);
-                        self.anchor = Some(a);
-                    }
-                }
-                for a in std::mem::take(&mut self.state.alerts) {
-                    let buffer = self.shown().find(|b| b.full_name == a.buffer);
-                    let on = buffer.is_some_and(|b| match b.kind.as_str() {
-                        "private" => self.ui.notify_private,
-                        _ => self.ui.notify_mentions,
-                    });
-                    if self.ui.notify && on {
-                        notify(&a.title, &a.text);
-                    }
-                }
-                let after = self.buffer().map(|b| b.pushed);
-                if let (Some(a), Some(b)) = (before, after)
-                    && (1..=3).contains(&b.saturating_sub(a))
-                {
-                    self.fx_new_line = true;
-                    if self
-                        .buffer()
-                        .and_then(|b| b.lines.last())
-                        .is_some_and(|l| l.highlight)
-                    {
-                        self.glow();
-                    }
-                }
+                );
+                self.on_effect(effect);
+                self.follow_renames();
+                self.follow_sync();
+                self.notify_alerts();
+                self.show_new_lines(before);
                 self.follow_opened();
                 if self.buffer().is_none() {
-                    let pick = self
-                        .shown()
-                        .find(|b| b.kind == "channel")
-                        .or_else(|| self.shown().next())
-                        .map(|b| b.full_name.clone());
-                    if let Some(name) = pick {
-                        // The text was for the buffer that is gone, not for the next one.
-                        if self.current.is_some() && !self.input.is_empty() {
-                            self.history.push(std::mem::take(&mut self.input));
-                            self.cursor = 0;
-                            self.toast("the buffer is gone, Up brings your text back");
-                        }
-                        self.select(name);
-                    }
+                    self.leave_closed_buffer();
                 }
             }
         }
+    }
+
+    fn on_effect(&mut self, effect: Effect) {
+        match effect {
+            Effect::None => {}
+            Effect::RefetchBuffers => self.send(relay::BUFFERS.to_string()),
+            Effect::FetchLines(mut ptrs) => {
+                // The open buffer first, so that it shows at once.
+                let open = self.buffer().map(|b| &b.ptr);
+                ptrs.sort_by_key(|p| Some(p) != open);
+                ptrs.iter().for_each(|p| self.send(relay::lines(p)));
+            }
+            Effect::Resync => {
+                self.save_marks();
+                self.state = State::default();
+                relay::sync_commands()
+                    .into_iter()
+                    .for_each(|c| self.send(c));
+            }
+        }
+    }
+
+    // A nick change renames a private buffer.
+    fn follow_renames(&mut self) {
+        for (old, new) in std::mem::take(&mut self.state.renames) {
+            if self.current.as_ref() == Some(&old) {
+                self.current = Some(new.clone());
+            }
+            if let Some(mark) = self.read_marks.remove(&old) {
+                self.read_marks.insert(new.clone(), mark);
+            }
+            if self.ui.hidden_buffers.contains(&old) {
+                self.ui.hidden_buffers.retain(|n| *n != old);
+                self.set_hidden(&new, true);
+            }
+        }
+    }
+
+    // The lines of the open buffer came again, as after a reconnect.
+    fn follow_sync(&mut self) {
+        if self.state.synced.take() == self.current
+            && let Some(name) = &self.current
+        {
+            self.marker = self.marker_of(name);
+            if let Some(mut a) = self.anchor.take()
+                && let Some(b) = self.buffer()
+            {
+                a.renumber(b);
+                self.anchor = Some(a);
+            }
+        }
+    }
+
+    fn notify_alerts(&mut self) {
+        for a in std::mem::take(&mut self.state.alerts) {
+            let buffer = self.shown().find(|b| b.full_name == a.buffer);
+            let on = buffer.is_some_and(|b| match b.kind.as_str() {
+                "private" => self.ui.notify_private,
+                _ => self.ui.notify_mentions,
+            });
+            if self.ui.notify && on {
+                notify(&a.title, &a.text);
+            }
+        }
+    }
+
+    // One to three new lines in the open buffer fade in, more are a sync. A mention glows.
+    fn show_new_lines(&mut self, before: Option<u64>) {
+        let Some((b, before)) = self.buffer().zip(before) else {
+            return;
+        };
+        if (1..=3).contains(&b.pushed.saturating_sub(before)) {
+            let mention = b.lines.last().is_some_and(|l| l.highlight);
+            self.fx_new_line = true;
+            if mention {
+                self.glow();
+            }
+        }
+    }
+
+    // The open buffer is gone, or none is open yet.
+    fn leave_closed_buffer(&mut self) {
+        let pick = self
+            .shown()
+            .find(|b| b.kind == "channel")
+            .or_else(|| self.shown().next())
+            .map(|b| b.full_name.clone());
+        let Some(name) = pick else { return };
+        // The text was for the buffer that is gone, not for the next one.
+        if self.current.is_some() && !self.input.is_empty() {
+            self.history.push(std::mem::take(&mut self.input));
+            self.cursor = 0;
+            self.toast("the buffer is gone, Up brings your text back");
+        }
+        self.select(name);
     }
 
     fn glow(&mut self) {
@@ -607,22 +631,13 @@ impl App {
         self.glow();
         // The buffer that we leave is read up to its last line. The marker of the new one is
         // where we left it, if lines came after that.
-        if let Some(b) = self.buffer()
-            && let Some(last) = b.lines.last()
-        {
-            let (name, time) = (b.full_name.clone(), last.time);
-            self.read_marks.insert(name, time);
-            let _ = config::save_marks(&config::marks_path(), &self.read_marks);
+        if self.current.is_some() {
+            self.save_marks();
         }
         self.marker = self.marker_of(&full_name);
-        if let Some(b) = self
-            .state
-            .buffers
-            .iter_mut()
-            .find(|b| b.full_name == full_name)
-        {
-            b.unread = 0;
-            b.highlights = 0;
+        let mut all = self.state.buffers.iter_mut();
+        if let Some(b) = all.find(|b| b.full_name == full_name) {
+            (b.unread, b.highlights) = (0, 0);
         }
         self.current = Some(full_name);
         self.scroll = 0;
@@ -695,11 +710,6 @@ impl App {
         }
     }
 
-    // The name and the icon of the header.
-    pub fn identity(&self) -> (String, String) {
-        (self.ui.app_name.clone(), self.ui.app_icon.clone())
-    }
-
     pub fn toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), std::time::Instant::now()));
     }
@@ -741,10 +751,7 @@ impl App {
     pub(super) fn menu_action(&mut self, i: usize) {
         self.menu = false;
         match i {
-            0 => {
-                self.notice = None;
-                self.settings = Some(Page::default());
-            }
+            0 => self.open_settings(),
             1 => self.flip(|u| &mut u.side_panels),
             2 => self.flip(|u| &mut u.buffer_list),
             3 => self.flip(|u| &mut u.minimal),
@@ -755,6 +762,11 @@ impl App {
             8 => self.daily = Some(0),
             _ => self.quit = true,
         }
+    }
+
+    pub(super) fn open_settings(&mut self) {
+        self.notice = None;
+        self.settings = Some(Page::default());
     }
 
     pub fn open_profile(&mut self, nick: String) {
@@ -826,7 +838,7 @@ impl App {
             }
             InfoHit::Copy => {
                 copy_osc52(&url);
-                self.toast("link copied".to_string());
+                self.toast("link copied");
             }
             InfoHit::Jump(time, message) => {
                 self.link_info = None;
@@ -877,6 +889,14 @@ impl App {
             .collect();
         hits.sort_by_key(|(s, b)| (std::cmp::Reverse(*s), b.number));
         hits.into_iter().map(|(_, b)| b).take(12).collect()
+    }
+
+    pub(super) fn go_switch(&mut self, i: usize) {
+        let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
+        self.switcher = None;
+        if let Some(name) = name {
+            self.select(name);
+        }
     }
 
     pub fn popup_open(&self) -> bool {

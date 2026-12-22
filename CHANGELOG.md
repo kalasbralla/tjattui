@@ -37,6 +37,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - A mistake in a config that you edit while tjattui runs gives a message.
 - A new topic that was sent right after a reconnect was lost. Now it stays in its field.
 - An address without a port gives a clear error.
+- `Ctrl-C` also exits while you edit a value on the `F1` page.
+- The topic field knows `Ctrl-A`, `Ctrl-E` and `Ctrl-W`, as the input line does.
 
 ### Removed
 

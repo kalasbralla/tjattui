@@ -37,8 +37,10 @@ impl App {
     }
 
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        let pos = Position::new(m.column, m.row);
+        let click = m.kind == MouseEventKind::Down(MouseButton::Left);
         if m.kind == MouseEventKind::Moved {
-            self.hover = Some(Position::new(m.column, m.row));
+            self.hover = Some(pos);
             return;
         }
         if let Some(page) = self.settings {
@@ -46,66 +48,38 @@ impl App {
             return;
         }
         if self.viewer.is_some() || self.video_full {
-            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+            if click {
                 self.viewer = None;
                 self.video_full = false;
             }
             return;
         }
-        let pos = Position::new(m.column, m.row);
         match m.kind {
-            MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some(d) = self.drag.clone() {
-                    self.drag_to(&d, pos);
-                } else if let Some((a, _)) = self.selection {
-                    self.selection = Some((a, clamp_to(self.chat_rect, pos)));
-                }
-                return;
-            }
-            MouseEventKind::Up(MouseButton::Left) => {
-                if let Some(d) = self.drag.take() {
-                    if let Drag::Move(name) = d {
-                        self.drop_panel(&name, pos);
-                    }
-                    self.save();
-                } else if let Some((a, b)) = self.selection.take()
-                    && a != b
-                {
-                    let text = selected_text(&self.screen, self.chat_rect, a, b);
-                    if !text.trim().is_empty() {
-                        copy_osc52(&text);
-                        self.toast(format!("copied {} characters", text.chars().count()));
-                    }
-                }
-                return;
-            }
+            MouseEventKind::Drag(MouseButton::Left) => return self.on_drag(pos),
+            MouseEventKind::Up(MouseButton::Left) => return self.on_release(pos),
             _ => {}
         }
         // An open popup takes each click, so nothing behind it gets one.
         if self.popup_open() {
-            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+            if click {
                 self.hint = None;
                 self.click_popup(pos);
             }
             return;
         }
-        if m.kind == MouseEventKind::Down(MouseButton::Left) {
+        let target = find(&self.hits, pos).filter(|_| click);
+        if click {
             if let Some(name) = find(&self.closers, pos) {
-                self.close_panel(&name);
-                return;
+                return self.close_panel(&name);
             }
             if let Some(d) = find(&self.edges, pos) {
                 self.drag = Some(d);
                 return;
             }
-        }
-        // The tabs of the pages, and nicks and buffers on the stats pages, work on each page.
-        if m.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some(t) = find(&self.hits, pos)
-            && matches!(t, Target::View(_) | Target::Nick(_) | Target::Buffer(_))
-        {
-            self.open_target(t, false);
-            return;
+            // The tabs of the pages, and nicks and buffers on the stats pages, work on each page.
+            if let Some(t @ (Target::View(_) | Target::Nick(_) | Target::Buffer(_))) = target {
+                return self.open_target(t, false);
+            }
         }
         if self.daily.is_some() {
             return;
@@ -125,9 +99,7 @@ impl App {
             return;
         }
         if self.gallery {
-            if m.kind == MouseEventKind::Down(MouseButton::Left)
-                && let Some(t) = find(&self.hits, pos)
-            {
+            if let Some(t) = target {
                 self.open_target(t, false);
             }
             return;
@@ -136,10 +108,10 @@ impl App {
             match m.kind {
                 MouseEventKind::ScrollUp => p.scroll += 3,
                 MouseEventKind::ScrollDown => p.scroll = p.scroll.saturating_sub(3),
-                MouseEventKind::Down(MouseButton::Left) => {
+                _ if click => {
                     if let Some(tab) = find(&self.tab_hits, pos) {
                         p.tab = tab;
-                    } else if let Some(t) = find(&self.hits, pos) {
+                    } else if let Some(t) = target {
                         self.open_target(t, false);
                     }
                 }
@@ -157,135 +129,120 @@ impl App {
                     self.toast("copied the message");
                 }
             }
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.hint = None;
-                let target = self
-                    .hits
-                    .iter()
-                    .find(|(r, _)| r.contains(pos))
-                    .map(|(_, t)| t.clone());
-                let nick = self
-                    .nick_hits
-                    .iter()
-                    .find(|(r, _)| r.contains(pos))
-                    .map(|(_, n)| n.clone());
-                let buffer = self
-                    .buffer_hits
-                    .iter()
-                    .find(|(r, _)| r.contains(pos))
-                    .map(|(_, n)| n.clone());
-                if let Some(t) = target {
-                    self.open_target(t, false);
-                } else if let Some(n) = nick {
-                    self.open_profile(n);
-                } else if let Some(name) = buffer {
-                    self.select(name);
-                } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
-                    self.scroll = 0;
-                } else if self.chat_rect.contains(pos) {
-                    self.selection = Some((pos, pos));
-                    let now = std::time::Instant::now();
-                    let double = self
-                        .last_click
-                        .replace((pos, now))
-                        .is_some_and(|(p, t)| p == pos && (now - t).as_millis() < 400);
-                    if double && let Some(i) = self.line_at(m.row) {
-                        self.reply_to(i);
-                    }
-                }
-            }
+            _ if click => self.click_chat(pos, target),
             _ => {}
         }
     }
 
-    fn click_popup(&mut self, pos: Position) {
-        if self.search.is_some() {
-            match self.menu_rect {
-                Some(r) if r.contains(pos) => {
-                    self.go_hit(self.menu_skip + ((pos.y - r.y) / 2) as usize)
-                }
-                _ => self.search = None,
-            }
-            return;
-        }
-        if self.switcher.is_some() {
-            match self.menu_rect {
-                Some(r) if r.contains(pos) => {
-                    let i = (pos.y - r.y) as usize;
-                    let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
-                    self.switcher = None;
-                    if let Some(name) = name {
-                        self.select(name);
-                    }
-                }
-                _ => self.switcher = None,
-            }
-            return;
-        }
-        if self.theme_picker.is_some() {
-            if let Some(r) = self.menu_rect
-                && r.contains(pos)
-            {
-                theme::select(self.menu_skip + (pos.y - r.y) as usize);
-                self.keep_theme();
-            }
-            return;
-        }
-        if self.topic_view {
-            if self.info_rect.is_some_and(|r| r.contains(pos)) {
-                if self.topic_edit.is_none() {
-                    self.start_topic_edit();
-                }
-            } else {
-                self.topic_edit = None;
-                self.topic_view = false;
-            }
-            return;
-        }
-        if self.link_info.is_some() {
-            match find(&self.info_hits, pos) {
-                Some(h) => self.info_act(h),
-                None if self.info_rect.is_some_and(|r| r.contains(pos)) => {}
-                None => self.link_info = None,
-            }
-            return;
-        }
-        if self.menu {
-            match self.menu_rect {
-                Some(r) if r.contains(pos) => self.menu_action((pos.y - r.y) as usize),
-                _ => self.menu = false,
+    fn click_chat(&mut self, pos: Position, target: Option<Target>) {
+        self.hint = None;
+        if let Some(t) = target {
+            self.open_target(t, false);
+        } else if let Some(nick) = find(&self.nick_hits, pos) {
+            self.open_profile(nick);
+        } else if let Some(name) = find(&self.buffer_hits, pos) {
+            self.select(name);
+        } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
+            self.scroll = 0;
+        } else if self.chat_rect.contains(pos) {
+            self.selection = Some((pos, pos));
+            let now = std::time::Instant::now();
+            let double = self
+                .last_click
+                .replace((pos, now))
+                .is_some_and(|(p, t)| p == pos && (now - t).as_millis() < 400);
+            if double && let Some(i) = self.line_at(pos.y) {
+                self.reply_to(i);
             }
         }
     }
 
-    fn close_panel(&mut self, name: &str) {
-        if name == "gallery:open" {
-            self.gallery = true;
-            return;
+    fn on_drag(&mut self, pos: Position) {
+        if let Some(d) = self.drag.clone() {
+            self.drag_to(&d, pos);
+        } else if let Some((from, _)) = self.selection {
+            self.selection = Some((from, clamp_to(self.chat_rect, pos)));
         }
-        if name == "gallery" {
-            self.gallery = false;
-            return;
+    }
+
+    fn on_release(&mut self, pos: Position) {
+        if let Some(d) = self.drag.take() {
+            if let Drag::Move(name) = d {
+                self.drop_panel(&name, pos);
+            }
+            self.save();
+        } else if let Some((a, b)) = self.selection.take()
+            && a != b
+        {
+            let text = selected_text(&self.screen, self.chat_rect, a, b);
+            if !text.trim().is_empty() {
+                copy_osc52(&text);
+                self.toast(format!("copied {} characters", text.chars().count()));
+            }
         }
-        if name == "reply" {
-            self.reply = None;
-            return;
-        }
-        if name == "profile" {
-            self.profile = None;
-            return;
-        }
-        if name == "daily" {
-            self.daily = None;
-            return;
-        }
-        if name == "list" {
-            self.ui.buffer_list = false;
+    }
+
+    // A click on a row does what it says. A click beside most popups closes them.
+    fn click_popup(&mut self, pos: Position) {
+        let row = self
+            .menu_rect
+            .filter(|r| r.contains(pos))
+            .map(|r| (pos.y - r.y) as usize);
+        let inside = self.info_rect.is_some_and(|r| r.contains(pos));
+        if self.search.is_some() {
+            match row {
+                Some(r) => self.go_hit(self.menu_skip + r / 2),
+                None => self.search = None,
+            }
+        } else if self.switcher.is_some() {
+            match row {
+                Some(r) => self.go_switch(r),
+                None => self.switcher = None,
+            }
+        } else if self.theme_picker.is_some() {
+            if let Some(r) = row {
+                theme::select(self.menu_skip + r);
+                self.keep_theme();
+            }
+        } else if self.topic_view {
+            if !inside {
+                self.topic_edit = None;
+                self.topic_view = false;
+            } else if self.topic_edit.is_none() {
+                self.start_topic_edit();
+            }
+        } else if self.link_info.is_some() {
+            match find(&self.info_hits, pos) {
+                Some(h) => self.info_act(h),
+                None if inside => {}
+                None => self.link_info = None,
+            }
         } else {
-            self.ui.panels.retain(|p| p != name);
+            match row {
+                Some(r) => self.menu_action(r),
+                None => self.menu = false,
+            }
         }
-        self.toast(format!("{name} hidden: F1 shows it again"));
-        self.save();
+    }
+
+    // The buttons at the end of a title row. Only the panels and the list are saved options.
+    fn close_panel(&mut self, name: &str) {
+        match name {
+            "gallery:open" => self.gallery = true,
+            "gallery" => self.gallery = false,
+            "reply" => self.reply = None,
+            "profile" => self.profile = None,
+            "daily" => self.daily = None,
+            _ => {
+                if name == "list" {
+                    self.ui.buffer_list = false;
+                } else {
+                    self.ui.panels.retain(|p| p != name);
+                }
+                self.toast(format!("{name} hidden: F1 shows it again"));
+                self.save();
+            }
+        }
     }
 
     fn drag_to(&mut self, d: &Drag, pos: Position) {

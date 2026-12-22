@@ -1,5 +1,5 @@
 // Tests of the keys, the mouse and the relay events, with no screen.
-use super::input::{answer, opens};
+use super::input::{answer, edit_text, opens};
 use super::mouse::selected_text;
 use super::*;
 
@@ -136,6 +136,50 @@ fn the_topic_goes_to_its_own_channel() {
     press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
     assert!(sent.try_recv().is_err());
     assert!(a.topic_edit.is_some());
+}
+
+#[test]
+fn ctrl_c_quits_from_each_mode() {
+    let modes: [fn(&mut App); 12] = [
+        |_| {},
+        |a| a.settings = Some(Page::default()),
+        |a| (a.settings, a.editing) = (Some(Page::default()), Some("x".into())),
+        |a| a.switcher = Some(Switcher::default()),
+        |a| a.search = Some(Search::default()),
+        |a| a.theme_picker = Some(0),
+        |a| a.menu = true,
+        |a| a.link_info = Some("https://x.example".into()),
+        |a| (a.topic_view, a.topic_edit) = (true, Some(("x".into(), 0))),
+        |a| a.daily = Some(0),
+        |a| a.gallery = true,
+        |a| a.hint = Some(String::new()),
+    ];
+    for (i, open) in modes.iter().enumerate() {
+        let (mut a, _sent) = app();
+        open(&mut a);
+        press(&mut a, KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(a.quit, "mode {i}");
+    }
+}
+
+#[test]
+fn edits_a_text_by_its_chars() {
+    let (mut s, mut cursor) = ("one två tre".to_string(), 8);
+    let mut key = |code, mods| {
+        edit_text(&mut s, &mut cursor, &KeyEvent::new(code, mods));
+        (s.clone(), cursor)
+    };
+    let ctrl = KeyModifiers::CONTROL;
+    assert_eq!(key(KeyCode::Char('w'), ctrl), ("one tre".into(), 4));
+    assert_eq!(key(KeyCode::Char('å'), KeyModifiers::NONE).0, "one åtre");
+    assert_eq!(key(KeyCode::Backspace, KeyModifiers::NONE).0, "one tre");
+    assert_eq!(key(KeyCode::Char('u'), ctrl), ("tre".into(), 0));
+    assert_eq!(key(KeyCode::Backspace, KeyModifiers::NONE).0, "tre");
+    assert_eq!(key(KeyCode::Char('e'), ctrl).1, 3);
+    assert_eq!(key(KeyCode::Delete, KeyModifiers::NONE).0, "tre");
+    assert_eq!(key(KeyCode::Char('a'), ctrl).1, 0);
+    assert_eq!(key(KeyCode::Delete, KeyModifiers::NONE), ("re".into(), 0));
+    assert_eq!(key(KeyCode::Char('x'), KeyModifiers::ALT).0, "re");
 }
 
 #[test]

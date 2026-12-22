@@ -181,9 +181,9 @@ pub(super) fn draw_selection(f: &mut Frame, app: &App) {
 }
 
 pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
-    let (name, icon) = app.identity();
+    let (name, icon) = (&app.ui.app_name, &app.ui.app_icon);
     let mut left = vec![Span::raw("   ")];
-    left.extend(gradient(&name, t().accent, t().accent2));
+    left.extend(gradient(name, t().accent, t().accent2));
     left.push(Span::styled(
         format!(" {icon} "),
         Style::new().fg(t().accent2),
