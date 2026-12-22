@@ -147,6 +147,15 @@ see "Alt-A opens the same one" "╭ @kim "
 t send-keys M-a
 see "Alt-A opens the next one" "╭ @zed "
 
+from kim robin 'an active one'
+see "the header lists the active buffers" "act [0-9]+ .*kim.*connected"
+t send-keys Escape
+sleep 0.2
+t send-keys 2
+see "Esc and a number open the buffer" "╭ #lab "
+say "/query zed back again"
+see "and back" "╭ @zed "
+
 say "/buffer hide irc.test.kim"
 sleep 1
 from kim robin 'from a hidden buffer'

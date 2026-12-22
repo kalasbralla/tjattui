@@ -579,10 +579,11 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
             "private" => "message",
             _ => "buffer",
         };
-        let name = fit_left(b.name(), width.saturating_sub(16 + badge.width()));
-        let pad = width.saturating_sub(2 + name.width() + kind.len() + 1 + badge.width());
+        let name = fit_left(b.name(), width.saturating_sub(19 + badge.width()));
+        let pad = width.saturating_sub(5 + name.width() + kind.len() + 1 + badge.width());
         let mut line = vec![fg(if on { "▶ " } else { "  " }, t().accent)];
         let color = if on { t().bright } else { t().fg };
+        line.push(dim(format!("{:>2} ", b.number)));
         line.extend(lit(&name, at, 0, Style::new().fg(color)));
         line.extend([Span::raw(" ".repeat(pad)), dim(format!("{kind} ")), badge]);
         f.render_widget(Line::from(line).style(row_style(on)), row_of(list, i));

@@ -327,6 +327,8 @@ pub struct App {
     typed: Option<(String, std::time::Instant)>,
     // The text of the input before Up brought back a sent line.
     draft: String,
+    // The time of the last Esc.
+    esc: Option<std::time::Instant>,
     last_click: Option<(Position, std::time::Instant)>,
     // The sidebar was on screen in the last draw.
     pub side_shown: bool,
@@ -461,6 +463,7 @@ impl App {
             pending: VecDeque::new(),
             typed: None,
             draft: String::new(),
+            esc: None,
             last_click: None,
             side_shown: true,
             mention_shown: false,
@@ -715,8 +718,16 @@ impl App {
         let _ = config::save_marks(&config::marks_path(), &self.read_marks);
     }
 
-    pub(super) fn select_index(&mut self, i: usize) {
-        let name = self.shown().nth(i).map(|b| b.full_name.clone());
+    // The buffer with this number in WeeChat. Merged buffers share one, and take turns.
+    pub(super) fn select_number(&mut self, n: i64) {
+        let same: Vec<&String> = self
+            .shown()
+            .filter(|b| b.number == n)
+            .map(|b| &b.full_name)
+            .collect();
+        let open = same.iter().position(|b| self.current.as_ref() == Some(b));
+        let i = open.map_or(0, |i| (i + 1) % same.len());
+        let name = same.get(i).map(|b| b.to_string());
         if let Some(name) = name {
             self.select(name);
         }

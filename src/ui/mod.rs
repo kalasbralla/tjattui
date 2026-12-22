@@ -46,7 +46,7 @@ pub const KEYS: [(&str, &str); 44] = [
     ("M-l", "search the links of all buffers"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
-    ("M-1 .. M-0", "buffer 1 to 10"),
+    ("Esc 1, M-1", "buffer 1, up to 0 for buffer 10"),
     ("M-a", "next private message or activity"),
     ("M-h", "hide the buffer"),
     ("M-r, 2x click", "reply, M-r again: an older one"),

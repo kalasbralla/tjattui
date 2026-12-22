@@ -213,7 +213,7 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `Ctrl-F` | Search this buffer, `Tab` for all buffers and links |
 | `Alt-L` | Search the links of all buffers |
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
-| `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
+| `Esc` then `1` .. `0`, or `Alt-1` .. `Alt-0` | Buffer 1 to 10, with the numbers of WeeChat |
 | `Alt-A` | Next private message, then mention, then other activity |
 | `Alt-R`, double click | Reply to a message, `Alt-R` again for an older one, `Esc` stops |
 | `Alt-H` | Hide the current buffer |

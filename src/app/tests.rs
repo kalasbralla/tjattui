@@ -631,3 +631,42 @@ fn a_password_is_hidden_and_not_kept() {
     );
     assert!(a.history.is_empty());
 }
+
+#[test]
+fn esc_and_a_digit_open_a_buffer_by_its_number() {
+    let (mut a, _sent) = app();
+    for (b, n) in a.state.buffers.iter_mut().zip([2, 10]) {
+        b.number = n;
+    }
+    // Two buffers that are merged in WeeChat.
+    let mut merged = a.state.buffers[0].clone();
+    merged.full_name = "irc.x.#b".into();
+    a.state.buffers.insert(1, merged);
+    let (esc, none) = (KeyCode::Esc, KeyModifiers::NONE);
+    let go = |a: &mut App, d: char, alt: bool| {
+        if !alt {
+            press(a, esc, none);
+        }
+        let mods = if alt { KeyModifiers::ALT } else { none };
+        press(a, KeyCode::Char(d), mods);
+        a.current.clone().unwrap()
+    };
+    assert_eq!(go(&mut a, '2', false), "irc.x.#a");
+    assert_eq!(go(&mut a, '2', false), "irc.x.#b");
+    assert_eq!(go(&mut a, '2', true), "irc.x.#a");
+    assert_eq!(go(&mut a, '0', false), "irc.x.kim");
+    assert_eq!(go(&mut a, '7', false), "irc.x.kim");
+    assert_eq!(a.input, "");
+
+    // Not right after Esc, a digit is text.
+    press(&mut a, esc, none);
+    press(&mut a, KeyCode::Char('x'), none);
+    press(&mut a, KeyCode::Char('2'), none);
+    press(&mut a, esc, none);
+    a.esc = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(1));
+    press(&mut a, KeyCode::Char('2'), none);
+    assert_eq!(
+        (a.input.as_str(), a.current.as_deref()),
+        ("x22", Some("irc.x.kim"))
+    );
+}

@@ -188,24 +188,44 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         Conn::Up(_) => (t().success, "connected".to_string()),
         Conn::Down(r) => (t().error, format!("down: {r}")),
     };
+    // The numbers of the buffers with new messages, as the Act list of irssi.
+    let act: Vec<(Span, String)> = app
+        .shown()
+        .filter(|b| b.unread + b.highlights > 0 && app.current.as_ref() != Some(&b.full_name))
+        .take(8)
+        .map(|b| {
+            let color = if b.highlights > 0 {
+                t().warning
+            } else {
+                t().fg
+            };
+            (bold(format!("{} ", b.number), color), b.full_name.clone())
+        })
+        .collect();
     // Unread private messages: a chip with the newest sender, a click opens it.
     let dms = app.unread_private();
     let dm = dms.first().map(|b| b.full_name.clone());
     let mut right = Vec::new();
+    if !act.is_empty() {
+        right.push(dim("act "));
+        right.extend(act.iter().map(|(s, _)| s.clone()));
+        right.push(Span::raw(" "));
+    }
+    let act_w = width_of(&right) as u16;
     if let Some(b) = dms.first() {
         let more = match dms.len() {
             1 => String::new(),
             n => format!(" +{}", n - 1),
         };
         let label = format!("{} {}{more}", crate::icons::mail(), b.name());
-        right = vec![chip(label, t().bg, t().warning), Span::raw("  ")];
+        right.extend([chip(label, t().bg, t().warning), Span::raw("  ")]);
     }
-    let dm_w = width_of(&right) as u16;
+    let dm_w = width_of(&right) as u16 - act_w;
     let tabs = page_tabs(app, area.width >= 110);
     let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
     let tabs_w = if area.width >= 70 { tabs_w } else { 0 };
     // A long error gives way to the tabs. The setup shows it whole.
-    let room = area.width.saturating_sub(tabs_w + dm_w + 32) as usize;
+    let room = area.width.saturating_sub(tabs_w + act_w + dm_w + 32) as usize;
     let label = fit_left(&label, room.max(16));
     let time = Local::now().format("%H:%M").to_string();
     right.extend([
@@ -225,9 +245,17 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let end = l.x + width_of(&left) as u16;
     f.render_widget(Paragraph::new(Line::from(left)), l);
     f.render_widget(Paragraph::new(Line::from(right).right_aligned()), r);
+    let start = r.right().saturating_sub(right_w.min(r.width));
+    let mut x = start + 4;
+    for (s, name) in act {
+        let width = s.width() as u16;
+        let hit = Rect { x, width, ..r }.intersection(r);
+        app.hits.push((hit, Target::Buffer(name)));
+        x += width;
+    }
     if let Some(name) = dm {
         let hit = Rect {
-            x: r.right().saturating_sub(right_w.min(r.width)),
+            x: start + act_w,
             width: dm_w.saturating_sub(2).min(r.width),
             ..r
         };
@@ -358,7 +386,7 @@ fn buffer_row(b: &Buffer, on: bool, width: usize) -> Line<'static> {
         _ => (dim(format!(" {} ", crate::icons::server())), b.name()),
     };
     let badge = badge(b);
-    let room = width.saturating_sub(5 + badge.width());
+    let room = width.saturating_sub(7 + badge.width());
     let name = fit_left(name, room);
     let pad = room.saturating_sub(name.width());
     let name = if on {
@@ -374,7 +402,8 @@ fn buffer_row(b: &Buffer, on: bool, width: usize) -> Line<'static> {
         Span::raw(" ")
     };
     let pad = Span::raw(" ".repeat(pad));
-    Line::from(vec![mark, glyph, Span::raw(" "), name, pad, badge]).style(row_style(on))
+    let number = dim(format!("{:>2}", b.number));
+    Line::from(vec![mark, number, glyph, Span::raw(" "), name, pad, badge]).style(row_style(on))
 }
 
 // A short notice for 6 s in the last row, on each page and in each layout.

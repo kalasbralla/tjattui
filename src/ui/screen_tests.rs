@@ -674,3 +674,28 @@ fn shows_who_types() {
     assert_eq!(two, "a1, a2 are typing");
     assert_eq!(row(&five).unwrap(), "a1, a2, a3 and 2 more are typing");
 }
+
+#[test]
+fn the_header_lists_the_active_buffers() {
+    for w in [80, 120, 160] {
+        let mut a = app(vec![
+            buf("#a", vec![]),
+            buf("#b", vec![]),
+            buf("#c", vec![]),
+        ]);
+        a.conn = Conn::Up("4.7.1".into());
+        for (b, n) in a.state.buffers.iter_mut().zip([2, 3, 12]) {
+            (b.number, b.unread) = (n, 1);
+        }
+        let rows = render(&mut a, w, 30);
+        let head: Vec<char> = rows[0].chars().collect();
+        assert!(rows[0].contains("act 3 12 "), "{w}: {}", rows[0]);
+        // A click on a number opens its buffer.
+        for (name, n) in [("irc.x.#b", "3 "), ("irc.x.#c", "12 ")] {
+            let hit = |t: &Target| matches!(t, Target::Buffer(b) if b == name);
+            let r = a.hits.iter().find(|h| hit(&h.1)).unwrap().0;
+            let under: String = head[r.x as usize..r.right() as usize].iter().collect();
+            assert_eq!(under, n, "{w}");
+        }
+    }
+}

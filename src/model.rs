@@ -314,6 +314,14 @@ impl State {
                         .collect(),
                     );
                 }
+                // One that is not the last moves the numbers of the others.
+                let new = h.items.first().and_then(|i| i.pointers.first());
+                if id == "_buffer_opened" && self.buffers.last().map(|b| &b.ptr) != new {
+                    return Effect::RefetchBuffers;
+                }
+            }
+            "_buffer_moved" | "_buffer_merged" | "_buffer_unmerged" => {
+                return Effect::RefetchBuffers;
             }
             "_buffer_closing" => {
                 for item in &h.items {
@@ -851,6 +859,8 @@ mod tests {
         let (_, names, renames) = apply(&about("_buffer_renamed", &[("0x2", "irc.x.kim_")]));
         assert_eq!(names, ["irc.x.#a", "irc.x.kim_"]);
         assert_eq!(renames, [("irc.x.kim".into(), "irc.x.kim_".into())]);
+        let (e, ..) = apply(&about("_buffer_moved", &[("0x1", "irc.x.#a")]));
+        assert!(matches!(e, Effect::RefetchBuffers));
         let (e, ..) = apply(&about("_buffer_closing", &[("0x1", "irc.x.#a")]));
         assert!(matches!(e, Effect::RefetchBuffers));
         let (_, names, _) = apply(&about("_buffer_localvar_removed", &[("0x1", "irc.x.#a")]));

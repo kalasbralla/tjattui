@@ -15,10 +15,13 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   `s:users` sorts them.
 - A bot has the word `bot` after its nick, on a network with the IRCv3 bot mode.
 - `Tab` completes more commands, such as `/list`, `/ban`, `/quiet`, `/op` and `/notify`.
+- `Esc` and then a number opens that buffer, as in WeeChat and irssi. The header lists the numbers of the
+  buffers with new messages (`act 3 5`), and the channel list and `Ctrl-K` show the number of each.
 - A table of what tjattui can do on each network, in `docs/features.md`.
 
 ### Changed
 
+- `Alt-1` to `Alt-0` use the numbers of WeeChat, not the place in the list.
 - A folded row of modes names the modes, such as `+o ann`.
 - A reply also has the tag `+reply`, as some networks (hackint) let only that one through.
 

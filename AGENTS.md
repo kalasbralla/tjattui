@@ -499,6 +499,10 @@ must change one, change its line too.
   Enter opens the popup of the link.
 - C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
+- Esc and then a digit within 1 s, or M-1 to M-0, opens the buffer with that number of WeeChat
+  (`App::select_number`). Merged buffers share a number and take turns. The digit is text after 1 s, as Esc
+  also closes things. The header shows the numbers with activity (`act`). An event that moves numbers
+  fetches all buffers again.
 - C-k, or a click on the buffer name in the chat title or on the input prompt
   (`Target::Switcher`), opens a fuzzy switcher (`nucleo-matcher` in its literal mode,
   `App::switcher_hits`). Up and Down in the input recall the sent lines. Tab completes a command at

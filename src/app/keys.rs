@@ -11,6 +11,9 @@ impl App {
             self.quit = true;
             return;
         }
+        if k.code == KeyCode::Esc {
+            self.esc = Some(std::time::Instant::now());
+        }
         if let Some(page) = self.settings {
             if self.editing.is_some() {
                 self.on_edit_key(k, page);
@@ -53,14 +56,18 @@ impl App {
             self.comp = None;
         }
         let before = self.input.clone();
+        // Esc and then a digit, as in WeeChat and irssi. A later digit is text.
+        let esc = k.code != KeyCode::Esc
+            && self.esc.take().is_some_and(|t| t.elapsed().as_secs() < 1)
+            && k.modifiers.is_empty();
         match k.code {
             KeyCode::Char('n') if ctrl => self.step(1),
             KeyCode::Char('p') if ctrl => self.step(-1),
             KeyCode::Down if alt => self.step(1),
             KeyCode::Up if alt => self.step(-1),
             KeyCode::Char('a') if alt => self.next_active(),
-            KeyCode::Char(d @ '0'..='9') if alt => {
-                self.select_index((d as usize - '0' as usize + 9) % 10);
+            KeyCode::Char(d @ '0'..='9') if alt || esc => {
+                self.select_number((d as i64 - '0' as i64 + 9) % 10 + 1);
             }
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),

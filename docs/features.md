@@ -145,6 +145,8 @@ a chip.
 
 - A private message shows its sender in the header. `Alt-A` or a click opens it.
 - `Alt-A` then goes to the mentions and to other new messages.
+- `act 3 5` in the header names the buffers with new messages, as irssi does. `Esc` and then `3`, or a
+  click, opens buffer 3. The channel list and `Ctrl-K` show the number of each buffer.
 - `/query <nick>` starts a conversation. So does `d` on the profile of a nick.
 - A private message or a mention gives a desktop notification (OSC 777), if the terminal supports it.
   Private messages and mentions each have a switch on the `F1` page.
@@ -158,7 +160,7 @@ a chip.
 | `Alt-L`, or `Tab` twice in `Ctrl-F` | Search the links of all buffers, by a part of the title, the address or the nick. With no text it lists the newest links. `Enter` shows the details. |
 | `Ctrl-O` | Put letters on the links, images and videos on the screen. Type the letters to open one, with a capital letter for the browser. `Enter` opens the newest link. |
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
-| `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
+| `Esc` then `1` .. `0`, or `Alt-1` .. `Alt-0` | Buffer 1 to 10, with the numbers of WeeChat |
 | `Alt-U` | Show only the links of the nick before the cursor. `Esc` shows all again. |
 | `Alt-H` | Hide the open buffer. The `F1` page shows it again. |
 
