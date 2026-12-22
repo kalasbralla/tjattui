@@ -82,6 +82,7 @@ is on the same machine, press Enter at the address.
 
 **Move fast**
 - `Ctrl-K` jumps to a buffer from a few letters of its name. `Ctrl-F` searches one buffer or all.
+- `Alt-L` finds a link that someone posted, from a few letters of its title, address or nick.
 - `Ctrl-O` puts a letter on each link and image on the screen. Type it to open one.
 - The mouse works everywhere: click, scroll, resize the columns, select text.
 
@@ -203,7 +204,8 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `F7` | Daily stats of the buffer, `Left` / `Right` for other days |
 | `F10` | Menu |
 | `Ctrl-K` | Buffer switcher |
-| `Ctrl-F` | Search this buffer, `Tab` for all buffers |
+| `Ctrl-F` | Search this buffer, `Tab` for all buffers and links |
+| `Alt-L` | Search the links of all buffers |
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
 | `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
 | `Alt-A` | Next private message, then mention, then other activity |
@@ -264,7 +266,8 @@ settings page writes only the keys that it changes and keeps your comments. A fi
 Nix store is read-only: changes on the settings page then last until exit.
 
 The last read line of each buffer is kept in `$XDG_STATE_HOME/tjattui/marks.json` (default
-`~/.local/state/tjattui/marks.json`).
+`~/.local/state/tjattui/marks.json`). The previews of links are kept for at most 30 days in
+`$XDG_CACHE_HOME/tjattui/previews` (default `~/.cache/tjattui/previews`). You can delete this folder.
 
 ## Privacy
 

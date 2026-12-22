@@ -7,10 +7,12 @@ use ratatui_image::protocol::StatefulProtocol;
 use crate::model::Buffer;
 
 mod card;
+mod disk;
 mod fetch;
 mod pixels;
 
 pub use card::is_video_site;
+pub use disk::{kept_card, prune};
 pub use fetch::{MEDIA_FORMATS, MEDIA_PROTOCOLS, client, load, media_proxy};
 pub use pixels::{Mini, TILE_COLS, fit_rows, identicon, image_thumb, make_thumb, tile};
 
@@ -36,7 +38,7 @@ pub enum Fetch {
 
 pub type Fetched = (String, Result<Fetch>);
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Card {
     pub site: String,
     pub title: String,

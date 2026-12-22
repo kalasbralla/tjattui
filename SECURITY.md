@@ -34,6 +34,7 @@ The client has these limits:
 - Previews do not go to private, loopback or link-local addresses, also not after a redirect.
 - An image download is at most 8 MiB. The client reads only the first 512 KiB of a web page.
 - Only 4 previews load at the same time.
+- The previews are kept in `~/.cache/tjattui/previews`, which only you can read, for at most 30 days.
 - `ffmpeg` and `ffprobe` accept only HTTP and known video formats.
 
 A link that goes around one of these limits is a security problem. Report it.

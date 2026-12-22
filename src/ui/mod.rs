@@ -16,7 +16,9 @@ use tachyonfx::{CellFilter, Effect, Interpolation, Motion, fx};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, Conn, Drag, InfoHit, MENU, PROFILE_TABS, Target, hint_label, panel_size};
+use crate::app::{
+    App, Conn, Drag, InfoHit, MENU, PROFILE_TABS, Scope, Target, hint_label, panel_size,
+};
 use crate::config::{Air, MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
@@ -38,9 +40,10 @@ use popups::*;
 use sidebar::*;
 use widgets::*;
 
-pub const KEYS: [(&str, &str); 41] = [
+pub const KEYS: [(&str, &str); 42] = [
     ("C-k", "jump to a buffer, fuzzy"),
-    ("C-f", "search, Tab: this buffer or all"),
+    ("C-f", "search, Tab: all buffers, links"),
+    ("M-l", "search the links of all buffers"),
     ("C-n / C-p", "next / previous buffer"),
     ("M-Up / M-Down", "previous / next buffer"),
     ("M-1 .. M-0", "buffer 1 to 10"),

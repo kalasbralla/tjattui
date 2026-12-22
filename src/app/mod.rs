@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
@@ -15,7 +16,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, MsgStyle, UiConfig};
 use crate::model::{Buffer, Effect, FIRST_START, Kind, Line, State};
-use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
+use crate::preview::{
+    self, Cache, Card, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS,
+};
 use crate::relay::{self, Event};
 use crate::settings::{self, Flag, Hit, Page, Value};
 use crate::term::{copy_osc52, notify, xdg_open};
@@ -129,12 +132,36 @@ pub struct Profile {
 
 pub const PROFILE_TABS: [&str; 3] = ["messages", "links", "images"];
 
-// C-f: a text in the lines of this buffer, or of all buffers.
+// C-f: a text in the lines of this buffer or of all buffers, or M-l: a part of a link.
 #[derive(Default)]
 pub struct Search {
     pub query: String,
-    pub all: bool,
+    pub scope: Scope,
     pub sel: usize,
+    // The cards of the links that are only on the disk.
+    pub cards: HashMap<String, Card>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum Scope {
+    #[default]
+    Here,
+    All,
+    Links,
+}
+
+// A link of the search. `at` has the places of the letters that match, counted in graphemes, in
+// the title, a space, the address, a space and the nick.
+pub struct LinkHit {
+    pub url: String,
+    pub title: String,
+    pub address: String,
+    pub video: bool,
+    pub full: String,
+    pub name: String,
+    pub nick: String,
+    pub time: i64,
+    pub at: Vec<u32>,
 }
 
 pub struct SearchHit {
@@ -319,6 +346,15 @@ pub struct App {
     http: reqwest::Client,
     images: UnboundedSender<Fetched>,
     fetches: tokio::task::JoinSet<()>,
+}
+
+fn pattern(q: &str) -> Pattern {
+    Pattern::new(
+        q,
+        CaseMatching::Ignore,
+        Normalization::Smart,
+        AtomKind::Fuzzy,
+    )
 }
 
 impl App {
@@ -788,7 +824,9 @@ impl App {
         }
         let mut hits: Vec<(&Buffer, &Line)> = self
             .shown()
-            .filter(|b| s.all || Some(b.full_name.as_str()) == self.current.as_deref())
+            .filter(|b| {
+                s.scope == Scope::All || Some(b.full_name.as_str()) == self.current.as_deref()
+            })
             .flat_map(|b| b.lines.iter().map(move |l| (b, l)))
             .filter(|(_, l)| l.message.to_lowercase().contains(&q))
             .collect();
@@ -862,7 +900,102 @@ impl App {
         usize::try_from(i).ok().filter(|i| *i < b.lines.len())
     }
 
+    pub(super) fn open_search(&mut self, scope: Scope) {
+        let query = self.search.take().map_or(String::new(), |s| s.query);
+        let mut cards = HashMap::new();
+        if scope == Scope::Links {
+            let lines = self.shown().flat_map(|b| b.lines.iter());
+            let urls: HashSet<&str> = lines.flat_map(|l| l.links()).collect();
+            for url in urls {
+                if !matches!(self.previews.get(url), Some(Preview::Card(_)))
+                    && let Some(c) = preview::kept_card(url, self.ui.preview_videos)
+                {
+                    cards.insert(url.to_string(), c);
+                }
+            }
+        }
+        self.search = Some(Search {
+            query,
+            scope,
+            sel: 0,
+            cards,
+        });
+    }
+
+    // The links of all buffers that match, the best first, or the newest with no query. A link
+    // that was posted more than once is there once, with its newest post.
+    pub fn link_hits(&self) -> Vec<LinkHit> {
+        let Some(s) = &self.search else {
+            return Vec::new();
+        };
+        let mut posts: Vec<(&Buffer, &Line, &str)> = self
+            .shown()
+            .flat_map(|b| b.lines.iter().map(move |l| (b, l)))
+            .flat_map(|(b, l)| l.links().map(move |u| (b, l, u)))
+            .collect();
+        posts.sort_by_key(|(_, l, _)| std::cmp::Reverse(l.time));
+        let mut seen = HashSet::new();
+        posts.retain(|(_, _, u)| seen.insert(*u));
+        let query = pattern(&s.query);
+        let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
+        let mut hits: Vec<(u32, LinkHit)> = posts
+            .into_iter()
+            .filter_map(|(b, l, url)| {
+                let card = match self.previews.get(url) {
+                    Some(Preview::Card(c)) => Some(&c.card),
+                    _ => s.cards.get(url),
+                };
+                // A link with no card has the text of its message as the title.
+                let title = match card {
+                    Some(c) => c.title.clone(),
+                    None => l.message.replace(url, "").trim().to_string(),
+                };
+                let address = url.split_once("://").map_or(url, |(_, r)| r);
+                let address = address.strip_prefix("www.").unwrap_or(address);
+                let address = address.trim_end_matches('/');
+                let nick = l.nick.as_deref().unwrap_or("");
+                let mut at = Vec::new();
+                let text = Utf32String::from(format!("{title} {address} {nick}"));
+                let score = query.indices(text.slice(..), &mut matcher, &mut at)?;
+                let hit = LinkHit {
+                    url: url.to_string(),
+                    title,
+                    address: address.to_string(),
+                    video: card.is_some_and(|c| c.video),
+                    full: b.full_name.clone(),
+                    name: b.name().to_string(),
+                    nick: nick.to_string(),
+                    time: l.time,
+                    at,
+                };
+                Some((score, hit))
+            })
+            .collect();
+        hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        // Letters that are far apart match nearly each long address, so weak hits stay out.
+        let best = hits.first().map_or(0, |h| h.0);
+        hits.into_iter()
+            .take_while(|(score, _)| score * 2 >= best)
+            .map(|(_, h)| h)
+            .take(40)
+            .collect()
+    }
+
     pub(super) fn go_hit(&mut self, i: usize) {
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|s| s.scope == Scope::Links)
+        {
+            if let Some(h) = self.link_hits().into_iter().nth(i) {
+                self.search = None;
+                if self.current.as_deref() != Some(h.full.as_str()) {
+                    self.select(h.full);
+                }
+                self.link_info = Some(h.url);
+            }
+            return;
+        }
         let Some(h) = self.search_hits().into_iter().nth(i) else {
             return;
         };
@@ -877,12 +1010,7 @@ impl App {
     // match, counted in graphemes. With no query, the active ones first.
     pub fn switcher_hits(&self) -> Vec<(&Buffer, Vec<u32>)> {
         let q = self.switcher.as_ref().map_or("", |s| s.query.as_str());
-        let query = Pattern::new(
-            q,
-            CaseMatching::Ignore,
-            Normalization::Smart,
-            AtomKind::Fuzzy,
-        );
+        let query = pattern(q);
         let mut config = nucleo_matcher::Config::DEFAULT;
         config.prefer_prefix = true;
         let mut matcher = Matcher::new(config);

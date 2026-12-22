@@ -108,6 +108,7 @@ edits the topic and `Enter` sends it.
 | --- | --- |
 | `Ctrl-K` | Jump to a buffer. Type a part of its name: the letters that match light up, and `malmo` finds `malmö`. |
 | `Ctrl-F` | Search the open buffer. `Tab` searches all buffers. `Enter` or a click jumps to the message. |
+| `Alt-L`, or `Tab` twice in `Ctrl-F` | Search the links of all buffers, by a part of the title, the address or the nick. With no text it lists the newest links. `Enter` shows the details. |
 | `Ctrl-O` | Put letters on the links, images and videos on the screen. Type the letters to open one, with a capital letter for the browser. `Enter` opens the newest link. |
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
 | `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
@@ -123,6 +124,8 @@ tjattui downloads a preview for the newest links of the open buffer.
 - **Video sites** (YouTube, Vimeo, Twitch, Streamable, Dailymotion, TikTok and `v.redd.it`) get a card
   with the author, the length, the views and the date. They open in mpv.
 - **Video files** play muted in the chat.
+
+The previews stay on the disk for at most 30 days, so the next start does not download them again.
 
 A click on a card in the links panel opens its details, with the messages that posted the link and
 their replies:

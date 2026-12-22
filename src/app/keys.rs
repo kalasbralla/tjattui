@@ -63,7 +63,8 @@ impl App {
             }
             KeyCode::Char('o') if ctrl => self.hint = Some(String::new()),
             KeyCode::Char('k') if ctrl => self.switcher = Some(Switcher::default()),
-            KeyCode::Char('f') if ctrl => self.search = Some(Search::default()),
+            KeyCode::Char('f') if ctrl => self.open_search(Scope::Here),
+            KeyCode::Char('l') if alt => self.open_search(Scope::Links),
             KeyCode::Char('g') if alt => self.gallery = true,
             KeyCode::Char('u') if alt => self.filter_word(),
             KeyCode::Char('r') if alt => self.reply_older(),
@@ -172,17 +173,27 @@ impl App {
     }
 
     fn on_search_key(&mut self, k: KeyEvent) {
-        let n = self.search_hits().len().max(1);
+        let Some(scope) = self.search.as_ref().map(|s| s.scope) else {
+            return;
+        };
+        if k.code == KeyCode::Tab {
+            return self.open_search(match scope {
+                Scope::Here => Scope::All,
+                Scope::All => Scope::Links,
+                Scope::Links => Scope::Here,
+            });
+        }
+        let n = match scope {
+            Scope::Links => self.link_hits().len(),
+            _ => self.search_hits().len(),
+        }
+        .max(1);
         let Some(s) = self.search.as_mut() else {
             return;
         };
         match k.code {
             KeyCode::Esc => self.search = None,
             KeyCode::Char('f') if ctrl(&k) => self.search = None,
-            KeyCode::Tab => {
-                s.all = !s.all;
-                s.sel = 0;
-            }
             KeyCode::Up => s.sel = (s.sel + n - 1) % n,
             KeyCode::Down => s.sel = (s.sel + 1) % n,
             KeyCode::Backspace => {

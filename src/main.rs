@@ -81,6 +81,7 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = unbounded_channel();
     let cmd = relay::spawn(cfg.url, cfg.password, cfg.pin, tx);
     let http = preview::client()?;
+    preview::prune();
     let (img_tx, mut img_rx) = unbounded_channel();
     let (vid_tx, mut vid_rx) = unbounded_channel();
 

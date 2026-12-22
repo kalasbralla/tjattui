@@ -243,8 +243,8 @@ fn search_shows_the_selected_hit() {
     let mut a = app(vec![buf("#a", talk(60))]);
     a.search = Some(Search {
         query: "text".into(),
-        all: false,
         sel: 25,
+        ..Default::default()
     });
     let rows = render(&mut a, 100, 40);
     let at = rows.iter().position(|r| r.contains('▶')).unwrap();
@@ -264,8 +264,7 @@ fn a_popup_hides_the_card_of_a_nick() {
     assert!(card(render(&mut a, 100, 30)));
     a.search = Some(Search {
         query: "text".into(),
-        all: false,
-        sel: 0,
+        ..Default::default()
     });
     assert!(!card(render(&mut a, 100, 30)));
 }
@@ -281,25 +280,127 @@ fn links_panel_has_hints() {
     assert!(a.hint_targets.contains(&Target::Url(url.into())));
 }
 
-#[test]
-fn a_link_card_without_text_leaves_no_empty_row() {
-    let urls = ["https://a.example/1", "https://a.example/2"];
-    let lines = urls.map(|u| line(now(), "ann", u, Kind::Msg)).to_vec();
-    let mut a = app(vec![buf("#a", lines)]);
+// A chat with links that have a card: the nick, the address, the site and the title.
+fn linked(links: &[(&str, &str, &str, &str)]) -> App {
+    let lines = links
+        .iter()
+        .enumerate()
+        .map(|(i, (nick, url, ..))| line(now() - 3000 + i as i64, nick, url, Kind::Msg))
+        .collect();
+    let mut a = app(vec![buf("#a", lines), buf("#b", talk(3))]);
     a.ui.panels = vec!["links".into()];
-    for url in urls {
+    for (_, url, site, title) in links {
         let card = Card {
-            site: "a.example".into(),
-            title: "a title".into(),
+            site: site.to_string(),
+            title: title.to_string(),
             ..Default::default()
         };
-        let view = preview::CardView {
-            card,
-            thumb: None,
-            rows: 0,
-        };
-        a.previews.insert(url.into(), Preview::Card(Box::new(view)));
+        a.previews.insert(url.to_string(), Preview::card(card));
     }
+    a
+}
+
+#[test]
+fn a_narrow_links_panel_keeps_the_age_and_one_text_column() {
+    let mut a = linked(&[
+        (
+            "ann",
+            "https://a.example/1",
+            "YouTube",
+            "A long title that takes two rows",
+        ),
+        (
+            "somebody_long",
+            "https://a.example/2",
+            "a-long-site.example",
+            "Short",
+        ),
+    ]);
+    for width in [28, 34, 48] {
+        a.ui.side_width = width;
+        let rows = render(&mut a, 140, 30);
+        let cards: Vec<Rect> = a
+            .hits
+            .iter()
+            .filter(|(_, t)| matches!(t, Target::Info(_)))
+            .map(|(r, _)| *r)
+            .collect();
+        assert_eq!(cards.len(), 2);
+        for r in cards {
+            let text: Vec<String> = (r.y..r.bottom())
+                .map(|y| rows[y as usize].chars().skip(r.x as usize).collect())
+                .collect();
+            assert!(
+                text.iter()
+                    .any(|t| t.contains("· 49m") || t.contains("· 50m")),
+                "{text:?}"
+            );
+            // Only the icon is in the first column.
+            assert!(!text[0].starts_with(' '), "{text:?}");
+            assert!(
+                text[1..]
+                    .iter()
+                    .all(|t| t.starts_with("  ") && !t.starts_with("   "))
+            );
+        }
+    }
+}
+
+#[test]
+fn finds_links_by_title_address_and_nick() {
+    let mut a = linked(&[
+        (
+            "ann",
+            "https://a.example/watch",
+            "Tube",
+            "Kōenji Station, Tokyo",
+        ),
+        (
+            "bob",
+            "https://b.example/rust-book",
+            "b.example",
+            "The Book",
+        ),
+        (
+            "ann",
+            "https://a.example/watch",
+            "Tube",
+            "Kōenji Station, Tokyo",
+        ),
+    ]);
+    a.current = Some("irc.x.#b".into());
+    a.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::ALT));
+    // No query lists each link once, the newest first.
+    let urls = |a: &App| a.link_hits().into_iter().map(|h| h.url).collect::<Vec<_>>();
+    assert_eq!(
+        urls(&a),
+        ["https://a.example/watch", "https://b.example/rust-book"]
+    );
+    for (query, first) in [
+        ("koenji", "a"),
+        ("stat tok", "a"),
+        ("rustbook", "b"),
+        ("bob", "b"),
+    ] {
+        a.search.as_mut().unwrap().query = query.into();
+        let hits = urls(&a);
+        assert_eq!(hits.len(), 1, "{query}: {hits:?}");
+        assert!(hits[0].contains(&format!("{first}.example")), "{query}");
+    }
+    let rows = render(&mut a, 120, 30).join("\n");
+    assert!(rows.contains("The Book") && rows.contains("b.example/rust-book"));
+    a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(a.current.as_deref(), Some("irc.x.#a"));
+    assert_eq!(a.link_info.as_deref(), Some("https://b.example/rust-book"));
+    assert!(a.search.is_none());
+}
+
+#[test]
+fn a_link_card_without_text_leaves_no_empty_row() {
+    let mut a = linked(&[
+        ("ann", "https://a.example/1", "a.example", "a title"),
+        ("ann", "https://a.example/2", "a.example", "a title"),
+    ]);
     render(&mut a, 140, 30);
     let mut tops: Vec<u16> = a
         .hits
@@ -474,6 +575,9 @@ fn draws_many_links_fast() {
     let mut a = app(vec![b]);
     a.ui.panels = vec!["links".into()];
     let start = std::time::Instant::now();
+    render(&mut a, 160, 50);
+    a.on_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::ALT));
+    a.on_paste("example 99");
     render(&mut a, 160, 50);
     assert!(start.elapsed().as_secs() < 3);
 }

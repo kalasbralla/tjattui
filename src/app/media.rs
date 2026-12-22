@@ -27,6 +27,7 @@ impl App {
                     .take(60),
             );
         }
+        want.extend(self.link_info.clone());
         let urls = preview::wanted(b, &want);
         for url in self.previews.want(urls) {
             self.previews.insert(url.clone(), Preview::Loading);

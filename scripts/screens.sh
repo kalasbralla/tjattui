@@ -37,7 +37,8 @@ done
 
 # sway and its children get this environment, so foot and tjattui do too.
 unset WAYLAND_DISPLAY DISPLAY SWAYSOCK NIRI_SOCKET
-export XDG_RUNTIME_DIR=$tmp/run XDG_CONFIG_HOME=$tmp/config XDG_STATE_HOME=$tmp/state
+export XDG_RUNTIME_DIR=$tmp/run XDG_CONFIG_HOME=$tmp/config XDG_STATE_HOME=$tmp/state \
+  XDG_CACHE_HOME=$tmp/cache
 export TJATTUI_URL=tcp://127.0.0.1:$port TJATTUI_PASSWORD=demo
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 printf 'default_border none\n' >"$tmp/sway.conf"

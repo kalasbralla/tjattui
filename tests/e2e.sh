@@ -9,7 +9,8 @@ v3=${E2E_V3_PORT:-16668}
 relay=${E2E_RELAY_PORT:-19000}
 tls=${E2E_TLS_PORT:-19001}
 dir=$(mktemp -d)
-export LC_ALL=C.UTF-8 HOME=$dir XDG_CONFIG_HOME=$dir/config XDG_STATE_HOME=$dir/state
+export LC_ALL=C.UTF-8 HOME=$dir XDG_CONFIG_HOME=$dir/config XDG_STATE_HOME=$dir/state \
+  XDG_CACHE_HOME=$dir/cache
 export TMUX_TMPDIR=$dir
 unset TMUX
 pids=()

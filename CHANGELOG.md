@@ -7,7 +7,17 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Added
+
+- `Alt-L`, or `Tab` in the `Ctrl-F` search, finds a link of any buffer from a few letters of its
+  title, its address or the nick.
+- The previews of links stay on the disk, so a start shows them at once and does not download them
+  again. They are in `~/.cache/tjattui/previews` for at most 30 days.
+
 ### Changed
+
+- The cards of the links panel start in one column, with the title first and the picture at the
+  right. A narrow panel leaves the picture out and always shows the age.
 
 - The `Ctrl-K` switcher ranks the names better, shows the letters that match, finds `malmö` with
   `malmo`, and takes more than one word in any order.

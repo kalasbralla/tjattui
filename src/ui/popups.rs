@@ -424,13 +424,19 @@ pub(super) fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
 // C-f: the hits, newest first, two rows each. Enter or a click jumps to the line.
 pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
     let Some(s) = &app.search else { return };
+    if s.scope == Scope::Links {
+        return draw_link_search(f, app);
+    }
     let hits = app.search_hits();
     let area = f.area();
     let h = (hits.len() as u16 * 2 + 6)
         .max(8)
         .min(area.height.saturating_sub(4));
     let rect = centered(area, 96, h);
-    let scope = if s.all { "all buffers" } else { "this buffer" };
+    let scope = match s.scope {
+        Scope::All => "all buffers",
+        _ => "this buffer",
+    };
     let block = list_box(
         "search",
         &[("Tab", scope), ("Enter", "jump"), ("Esc", "close")],
@@ -470,6 +476,85 @@ pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
     });
 }
 
+// The text with the letters that match in the warning color. It starts at `from` in the text
+// that was searched.
+fn lit(text: &str, at: &[u32], from: usize, style: Style) -> Vec<Span<'static>> {
+    text.graphemes(true)
+        .enumerate()
+        .map(|(n, g)| {
+            if at.contains(&((from + n) as u32)) {
+                bold(g.to_string(), t().warning)
+            } else {
+                Span::styled(g.to_string(), style)
+            }
+        })
+        .collect()
+}
+
+// The links of all buffers: the title, then the address, who, where and when.
+fn draw_link_search(f: &mut Frame, app: &mut App) {
+    let Some(s) = &app.search else { return };
+    let hits = app.link_hits();
+    let area = f.area();
+    let h = (hits.len() as u16 * 2 + 6)
+        .max(8)
+        .min(area.height.saturating_sub(4));
+    let rect = centered(area, 96, h);
+    let keys = [("Tab", "links"), ("Enter", "details"), ("Esc", "close")];
+    let block = list_box("search", &keys);
+    let inner = block.inner(rect);
+    lift(f, rect, true);
+    f.render_widget(block, rect);
+    let count = format!("   {} found", hits.len());
+    let hint = "type a part of a title, an address or a nick";
+    let list = query_row(f, inner, "⌕ ", &s.query, hint, count);
+    let now = Local::now().timestamp();
+    let width = (list.width as usize).saturating_sub(4);
+    let fit = list.height as usize / 2;
+    let skip = (s.sel + 1).saturating_sub(fit);
+    for (i, h) in hits.iter().enumerate().skip(skip).take(fit) {
+        let on = i == s.sel;
+        let icon = crate::icons::site(&h.url, h.video);
+        let mut head = vec![
+            fg(if on { "▶ " } else { "  " }, t().accent),
+            fg(format!("{icon} "), t().accent),
+        ];
+        let after = h.title.graphemes(true).count() + 1;
+        let name = Style::new().fg(if on { t().bright } else { t().fg }).bold();
+        // A link with no title has its address in both rows.
+        let (title, from) = if h.title.is_empty() {
+            (&h.address, after)
+        } else {
+            (&h.title, 0)
+        };
+        head.extend(lit(&fit_left(title, width), &h.at, from, name));
+        let mut tail = Vec::new();
+        if !h.nick.is_empty() {
+            tail = vec![dim(" · "), fg(fit_left(&h.nick, 20), nick_color(&h.nick))];
+        }
+        tail.push(dim(format!(
+            " · {} · {}",
+            fit_left(&h.name, 20),
+            age(now - h.time)
+        )));
+        let address = fit_left(&h.address, width.saturating_sub(width_of(&tail)));
+        let mut row = vec![Span::raw("    ")];
+        row.extend(lit(&address, &h.at, after, Style::new().fg(t().soft)));
+        row.extend(tail);
+        let r = Rect {
+            height: 2,
+            ..row_of(list, (i - skip) * 2)
+        };
+        let rows = vec![Line::from(head), Line::from(row)];
+        f.render_widget(Paragraph::new(rows).style(row_style(on)), r);
+    }
+    app.menu_skip = skip;
+    app.menu_rect = Some(Rect {
+        height: (hits.len() as u16 * 2).min(list.height),
+        ..list
+    });
+}
+
 pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
     let Some(sw) = &app.switcher else { return };
     let hits = app.switcher_hits();
@@ -493,15 +578,8 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
         let name = fit_left(b.name(), width.saturating_sub(16 + badge.width()));
         let pad = width.saturating_sub(2 + name.width() + kind.len() + 1 + badge.width());
         let mut line = vec![fg(if on { "▶ " } else { "  " }, t().accent)];
-        line.extend(name.graphemes(true).enumerate().map(|(n, g)| {
-            if at.contains(&(n as u32)) {
-                bold(g.to_string(), t().warning)
-            } else if on {
-                bold(g.to_string(), t().bright)
-            } else {
-                fg(g.to_string(), t().fg)
-            }
-        }));
+        let color = if on { t().bright } else { t().fg };
+        line.extend(lit(&name, at, 0, Style::new().fg(color)));
         line.extend([Span::raw(" ".repeat(pad)), dim(format!("{kind} ")), badge]);
         f.render_widget(Line::from(line).style(row_style(on)), row_of(list, i));
     }

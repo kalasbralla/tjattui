@@ -165,7 +165,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/config.rs` | Reads the config and writes the `[ui]` table back. |
 | `src/setup.rs` | `tjattui setup`: it asks for the relay address and password, tests them with `relay::check` and writes the config and the `password` file (mode 600). It also runs at start when there is no config and stdin is a terminal. |
 | `src/settings.rs` | The sections and rows of the F1 page. `App::settings_act` changes a value, `draw_settings` in ui/popups.rs draws them. |
-| `src/preview/` | The previews of links. `mod.rs` has the types and the cache, `fetch.rs` the downloads and the check of the addresses, `card.rs` reads the og tags, oEmbed and yt-dlp, `pixels.rs` makes the thumbnails, tiles and avatars. |
+| `src/preview/` | The previews of links. `mod.rs` has the types and the cache in memory, `disk.rs` the cache on the disk, `fetch.rs` the downloads and the check of the addresses, `card.rs` reads the og tags, oEmbed and yt-dlp, `pixels.rs` makes the thumbnails, tiles and avatars. |
 | `src/video.rs` | Plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user. |
 | `src/emoji.rs` | The emoji shortcodes and the commands for Tab. |
 | `src/react.rs` | Reads reactions from lines of the form `<nick>: <emoji>`. |
@@ -227,6 +227,10 @@ must change one, change its line too.
   because ring has no post-quantum key exchange, and it has no ring replacement. So the call
   has `#[allow(deprecated)]`. The install commands use `--locked`, so a user gets the tested
   `Cargo.lock`.
+- The previews stay on the disk between two starts (`src/preview/disk.rs`), in
+  `$XDG_CACHE_HOME/tjattui/previews` (mode 700), one file for each link, named by its SHA-256. A
+  start deletes those older than 30 days, and the oldest over 500 MB. A card whose picture did
+  not load, and a link with no preview, are not kept, so they load again.
 - The arguments are `setup`, `-h`/`--help` and `-V`/`--version` (`HELP` in main.rs). Each other
   argument gives the usage line and exit code 2, so a typo never starts the TUI.
 - After a failed try, the setup offers the address of that try as the next default.
@@ -280,8 +284,7 @@ must change one, change its line too.
   mode. A mention drops your nick at its start (`model::strip_me`, `Buffer::me` from the local
   variable `nick`): `me: hi` shows `hi`, in the chat and in the mentions panel. The mentions
   panel names the buffer only when it is not the open one. `[ui] mentions_here` (F1) makes it
-  list only the mentions of the open buffer. A video site keeps its thumbnail in
-  a narrow links panel.
+  list only the mentions of the open buffer.
 - A panel has a rounded box (`panel()`). The sidebar is one box with sections, as in the design: the first panel has the top, each next one starts with a `├─ title ─┤` joint, and
   only the end has a bottom. In the sidebar a drag on the name of a panel moves it, a drag on
   the rest of its title row moves the edge above it. That grip is hidden until it is dragged. The wheel over a panel
@@ -407,8 +410,10 @@ must change one, change its line too.
   it, no labels; the tiles touch and a 3 px gap in the color of bg is in the pixels). `[ui]
   grid_cols` (default 3) sets the tiles in a row of the images panel; the gallery and the
   profile use the same tile width. 14 x 3 for cards. An image at the top or the
-  bottom edge of the chat shows its visible part (`Resize::Crop`). Cards in the chat and in the links panel show it
-  at the left of their text, so a card is 3 rows. Only a video file has a big slot under its
+  bottom edge of the chat shows its visible part (`Resize::Crop`). Cards in the chat show it
+  at the left of their text, so a card is 3 rows. The links panel shows it at the right, when 18
+  columns stay for the text, so the text of all cards starts in one column (`link_card`): the
+  title, then the site, who and when, then the facts if the title takes one row. Only a video file has a big slot under its
   card.
 - Images have rounded corners in their pixels (`preview::round`, blended into the bg of the
   theme, or the card tint for card thumbnails): chat images, tiles, card thumbnails, avatars.
@@ -447,6 +452,11 @@ must change one, change its line too.
   talks when (a heatmap), top words and the most mentioned nicks. It has no awards (early bird,
   novelist and so on): like the badges, they were noise. Left and Right go to the other days. A day
   rule in the chat says the messages and people of its day.
+- M-l, or Tab twice in C-f, searches the links of all buffers (`App::link_hits`) with
+  `nucleo-matcher`, in the title, the address and the nick. Hits with less than half of the best
+  score stay out, as letters far apart match nearly each long address. The titles come from the
+  previews in memory and on the disk (`preview::kept_card`), else from the text of the message.
+  Enter opens the popup of the link.
 - C-f searches the lines of this buffer or, with Tab, of all buffers. Enter or a click jumps:
   the chat puts the line in the middle (`ChatOpts::jump`) and lights it up for 4 seconds.
 - C-k, or a click on the buffer name in the chat title or on the input prompt

@@ -14,7 +14,7 @@ use tokio::time::timeout;
 
 use super::card::{host, is_video_site, is_youtube, oembed_card, parse_card, ytdlp_card};
 use super::pixels::shrink;
-use super::{Card, Fetch, Fetched, Pics};
+use super::{Card, Fetch, Fetched, Pics, disk};
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HTML: usize = 512 * 1024;
@@ -274,7 +274,7 @@ async fn file_card(url: &str) -> (Card, Option<Pics>) {
     .await
     .ok();
     let pics = match frame {
-        Some(png) => decode_pics(png, true).await.ok(),
+        Some(png) => decode(png, true).await.ok(),
         None => None,
     };
     let card = Card {
@@ -300,16 +300,17 @@ async fn read(resp: &mut reqwest::Response, max: usize) -> Result<(Vec<u8>, bool
     Ok((body, true))
 }
 
-async fn decode_pics(body: Vec<u8>, poster: bool) -> Result<Pics> {
-    tokio::task::spawn_blocking(move || -> Result<Pics> {
-        let full = shrink(decode_image(&body)?, MAX_VIEW);
-        let side = if poster { POSTER_SIDE } else { MAX_SIDE };
-        Ok(Pics {
-            thumb: shrink(full.clone(), side),
-            full,
-        })
+async fn decode(body: Vec<u8>, poster: bool) -> Result<Pics> {
+    tokio::task::spawn_blocking(move || decode_pics(&body, poster)).await?
+}
+
+pub(super) fn decode_pics(body: &[u8], poster: bool) -> Result<Pics> {
+    let full = shrink(decode_image(body)?, MAX_VIEW);
+    let side = if poster { POSTER_SIDE } else { MAX_SIDE };
+    Ok(Pics {
+        thumb: shrink(full.clone(), side),
+        full,
     })
-    .await?
 }
 
 // The default limits of image allow 512 MiB per image, and a small PNG can claim that much.
@@ -331,7 +332,7 @@ async fn read_image(resp: &mut reqwest::Response, poster: bool) -> Result<Pics> 
     if !complete {
         bail!("image is larger than {MAX_BYTES} bytes");
     }
-    decode_pics(body, poster).await
+    decode(body, poster).await
 }
 
 fn content_type(resp: &reqwest::Response) -> String {
@@ -401,7 +402,21 @@ pub async fn load(
     videos: bool,
     tx: UnboundedSender<Fetched>,
 ) {
-    let res = fetch(&client, &url, videos).await;
+    let file = disk::path(&url, videos);
+    let kept = file.clone();
+    let kept = tokio::task::spawn_blocking(move || disk::read(&kept)).await;
+    let res = match kept {
+        Ok(Some(p)) => Ok(p),
+        _ => match fetch(&client, &url, videos).await {
+            Ok(p) => tokio::task::spawn_blocking(move || {
+                let _ = disk::write(&file, &p);
+                p
+            })
+            .await
+            .map_err(Into::into),
+            e => e,
+        },
+    };
     let _ = tx.send((url, res));
 }
 
