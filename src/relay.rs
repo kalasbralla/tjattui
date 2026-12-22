@@ -43,7 +43,12 @@ const WAIT: Duration = Duration::from_secs(10);
 // A lost connection shows after three of these. What the user sends until then is lost.
 const PING: Duration = Duration::from_secs(10);
 
-pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
+pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables,input_multiline";
+
+// No event tells when a network gets or loses messages with line breaks.
+pub fn multiline(ptr: &str) -> String {
+    format!("(multiline) hdata buffer:{ptr} input_multiline")
+}
 
 // The trigger plugin has no hdata, but the option of a trigger is there while the trigger is.
 pub const TRIGGER: &str = "(trigger) infolist option 0 trigger.trigger.tjattui*.enabled";
@@ -67,9 +72,15 @@ enum Rx {
     Ws(SplitStream<Ws>),
 }
 
-enum Tx {
+enum Sink {
     Tcp(Box<dyn AsyncWrite + Send + Unpin>),
     Ws(SplitSink<Ws, WsMessage>),
+}
+
+struct Tx {
+    sink: Sink,
+    // The relay takes escaped commands (WeeChat 4.0 and newer).
+    escape: bool,
 }
 
 impl Rx {
@@ -100,16 +111,32 @@ impl Rx {
 }
 
 impl Tx {
+    fn new(sink: Sink) -> Self {
+        Self {
+            sink,
+            escape: false,
+        }
+    }
+
     async fn send(&mut self, cmd: &str) -> Result<()> {
-        let line = format!("{cmd}\n");
-        match self {
-            Tx::Tcp(w) => {
+        let line = one_line(cmd, self.escape) + "\n";
+        match &mut self.sink {
+            Sink::Tcp(w) => {
                 w.write_all(line.as_bytes()).await?;
                 w.flush().await?;
             }
-            Tx::Ws(w) => w.send(WsMessage::text(line)).await?,
+            Sink::Ws(w) => w.send(WsMessage::text(line)).await?,
         }
         Ok(())
+    }
+}
+
+// A line break would end the command and start another one.
+fn one_line(cmd: &str, escape: bool) -> String {
+    if escape {
+        cmd.replace('\\', "\\\\").replace('\n', "\\n")
+    } else {
+        cmd.replace('\n', " ")
     }
 }
 
@@ -138,7 +165,7 @@ fn host(addr: &str) -> &str {
 async fn connect(url: &str, pin: Option<&str>) -> Result<(Rx, Tx)> {
     if let Some(addr) = url.strip_prefix("tcp://") {
         let (r, w) = tcp(addr).await?.into_split();
-        return Ok((Rx::Tcp(Box::new(r)), Tx::Tcp(Box::new(w))));
+        return Ok((Rx::Tcp(Box::new(r)), Tx::new(Sink::Tcp(Box::new(w)))));
     }
     let tls = Tls::new(pin)?;
     if let Some(addr) = url.strip_prefix("tls://") {
@@ -152,7 +179,7 @@ async fn connect(url: &str, pin: Option<&str>) -> Result<(Rx, Tx)> {
         .context("TLS handshake timed out: use tcp:// if the relay was made without `tls.`")?
         .map_err(|e| tls.explain(e))?;
         let (r, w) = tokio::io::split(s);
-        return Ok((Rx::Tcp(Box::new(r)), Tx::Tcp(Box::new(w))));
+        return Ok((Rx::Tcp(Box::new(r)), Tx::new(Sink::Tcp(Box::new(w)))));
     }
     let connector = Connector::Rustls(tls.config.clone());
     let ws = tokio_tungstenite::connect_async_tls_with_config(url, None, false, Some(connector));
@@ -161,7 +188,7 @@ async fn connect(url: &str, pin: Option<&str>) -> Result<(Rx, Tx)> {
         .context("connect timed out")?
         .map_err(|e| tls.explain(e))?;
     let (w, r) = ws.split();
-    Ok((Rx::Ws(r), Tx::Ws(w)))
+    Ok((Rx::Ws(r), Tx::new(Sink::Ws(w))))
 }
 
 async fn read_message(rx: &mut Rx, acc: &mut Vec<u8>) -> Result<Message> {
@@ -243,7 +270,7 @@ async fn login(url: &str, password: &str, pin: Option<&str>) -> Result<(Rx, Tx, 
     // The relay takes the strongest algorithm that it allows too.
     tx.send(
         "(handshake) handshake password_hash_algo=\
-         plain:sha256:sha512:pbkdf2+sha256:pbkdf2+sha512,compression=zlib",
+         plain:sha256:sha512:pbkdf2+sha256:pbkdf2+sha512,compression=zlib,escape_commands=on",
     )
     .await?;
     let hs = timeout(WAIT, read_message(&mut rx, &mut acc))
@@ -265,6 +292,7 @@ async fn login(url: &str, password: &str, pin: Option<&str>) -> Result<(Rx, Tx, 
             .to_string(),
         _ => String::new(),
     };
+    tx.escape = field("escape_commands") == "on";
     let algo = field("password_hash_algo");
     if field("totp") == "on" {
         bail!("relay asks for TOTP, which tjattui does not support");
@@ -360,6 +388,12 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_break_never_starts_a_command() {
+        assert_eq!(one_line("a\\n\n/quit", true), "a\\\\n\\n/quit");
+        assert_eq!(one_line("a\\n\n/quit", false), "a\\n /quit");
+    }
 
     // The examples of the WeeChat relay protocol, the password is "test". The document has no
     // example for pbkdf2+sha512: that hash is from hashlib.pbkdf2_hmac of Python.

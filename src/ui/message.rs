@@ -538,10 +538,18 @@ pub fn wrap(s: &str, w: usize) -> Vec<Range<usize>> {
     while k < chars.len() {
         let (idx, c) = chars[k];
         let cw = c.width();
+        if c == "\n" {
+            rows.push(start..idx);
+            (start, width, space) = (idx + 1, 0, None);
+            k += 1;
+            continue;
+        }
         if width + cw > w && width > 0 {
             if c == " " {
                 rows.push(start..idx);
                 k += 1;
+                // The break after a full row and a space is the same break.
+                k += usize::from(chars.get(k).is_some_and(|c| c.1 == "\n"));
                 start = chars.get(k).map_or(s.len(), |c| c.0);
             } else if let Some(sp) = space.filter(|&sp| chars[sp].0 > start) {
                 rows.push(start..chars[sp].0);
@@ -567,7 +575,9 @@ pub fn wrap(s: &str, w: usize) -> Vec<Range<usize>> {
     rows
 }
 
+// The text in one row.
 pub(super) fn fit_left(s: &str, w: usize) -> String {
+    let s = &s.replace('\n', " ");
     if s.width() <= w {
         return s.to_string();
     }

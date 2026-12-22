@@ -41,6 +41,10 @@ impl App {
             return;
         }
         if let Some(b) = self.buffer() {
+            let mut text = text.trim_matches('\n').to_string();
+            if is_command(&text) || !b.multiline {
+                text = text.replace('\n', " ");
+            }
             let line = match &self.reply {
                 Some(r) => answer(b, r, &text),
                 None => text.clone(),
@@ -55,6 +59,14 @@ impl App {
             if !is_command(&text) {
                 self.reply = None;
             }
+        }
+    }
+
+    pub(super) fn line_break(&mut self) {
+        if self.buffer().is_some_and(|b| b.multiline) {
+            insert_text(&mut self.input, &mut self.cursor, "\n");
+        } else {
+            self.toast("this network has no messages with line breaks");
         }
     }
 
@@ -360,15 +372,17 @@ impl App {
         }
     }
 
-    // A paste is one text in the field that is open. A line break becomes a space, so it never
-    // sends a message.
+    // A paste is one text in the field that is open, and it never sends a message. Only the input
+    // of a network with multiline messages keeps the line breaks.
     pub fn on_paste(&mut self, text: &str) {
-        let text: String = text
-            .replace("\r\n", " ")
-            .replace(['\n', '\r', '\t'], " ")
+        let lines: String = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', " ")
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| *c == '\n' || !c.is_control())
             .collect();
+        let text = lines.replace('\n', " ");
         if let Some(s) = self.editing.as_mut().filter(|_| self.settings.is_some()) {
             s.push_str(&text);
         } else if let Some(s) = self.switcher.as_mut() {
@@ -387,7 +401,11 @@ impl App {
             && self.view() == "chat"
         {
             self.comp = None;
-            insert_text(&mut self.input, &mut self.cursor, &text);
+            let text = match self.buffer() {
+                Some(b) if b.multiline => lines.trim_end_matches('\n'),
+                _ => &text,
+            };
+            insert_text(&mut self.input, &mut self.cursor, text);
         }
     }
 }
@@ -464,9 +482,11 @@ fn escape_tag(v: &str) -> String {
     })
 }
 
-// WeeChat shows what /quote sends only when the server echoes it. An echo has an id.
+// WeeChat shows what /quote sends only when the server echoes it. An echo has an id, but WeeChat
+// loses the id of a message with line breaks (irc_batch_process_multiline).
 fn echoes(b: &Buffer) -> bool {
-    let mine = b.lines.iter().rev().find(|l| l.own && l.kind == Kind::Msg);
+    let plain = |l: &&Line| l.own && l.kind == Kind::Msg && !l.message.contains('\n');
+    let mine = b.lines.iter().rev().find(plain);
     mine.is_none_or(|l| l.id.is_some()) && !b.channel.is_empty()
 }
 
@@ -483,7 +503,8 @@ pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
         text.to_string()
     };
     match &r.id {
-        Some(id) if echoes(b) => format!(
+        // WeeChat puts the tag on each line, where the server drops it.
+        Some(id) if echoes(b) && !text.contains('\n') => format!(
             "/quote @+draft/reply={} PRIVMSG {} :{}",
             escape_tag(id),
             b.channel,

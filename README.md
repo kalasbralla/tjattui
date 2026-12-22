@@ -90,6 +90,7 @@ is on the same machine, press Enter at the address.
 - `Alt-R` or a double click replies to a message. The reply shows what it answers.
 - Replies use the IRCv3 message tags, so other modern clients show them too.
 - See who is typing, on networks with IRCv3. Your own typing stays private until you turn it on.
+- `Alt-Enter` makes a line break, and pasted code keeps its lines, on networks that take it.
 - See who is away and which account a nick is logged in to, on its card and its profile.
 - `Tab` completes nicks, commands and `:emoji`. A long text shows where it will split.
 - Videos play in the chat, or in mpv with sound.
@@ -219,6 +220,7 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `Ctrl-O` | Hint labels on links and images |
 | `Alt-V` / `Alt-P` | Play the video full screen / pause it |
 | `PgUp` / `PgDn`, mouse wheel | Scroll |
+| `Alt-Enter`, `Shift-Enter` | A line break, on a network with IRCv3 `draft/multiline` |
 | `Up` / `Down` | Sent lines |
 | `Tab` | Complete a command, `:emoji` or a nick |
 | `Ctrl-A` / `Ctrl-E` | Start / end of the input |

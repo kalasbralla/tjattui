@@ -584,6 +584,19 @@ fn draws_many_links_fast() {
 }
 
 #[test]
+fn the_input_shows_its_line_breaks() {
+    let mut b = buf("#a", talk(1));
+    b.multiline = true;
+    let mut a = app(vec![b]);
+    a.on_paste("one\n\ntwo");
+    let rows = render(&mut a, 120, 30);
+    let at = rows.iter().position(|r| r.contains("› one")).unwrap();
+    assert!(!rows[at + 1].contains("two"), "{rows:#?}");
+    assert!(rows[at + 2].contains("two"), "{rows:#?}");
+    assert!(!rows.iter().any(|r| r.contains("messages ")), "{rows:#?}");
+}
+
+#[test]
 fn shows_the_account_and_who_is_away() {
     let mut b = buf("#a", vec![line(now(), "ann", "hi", Kind::Msg)]);
     b.nicks.push(Nick {

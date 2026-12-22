@@ -297,6 +297,14 @@ must change one, change its line too.
   less the prefix, with 80 bytes kept for the host, cut at a space), the next part starts on a
   new row with `✂` in another tone, and a chip says how many messages go out. The field has
   round ends.
+- A message can have line breaks (IRCv3 `draft/multiline`). `Buffer::multiline` is `input_multiline` of
+  WeeChat, asked at the sync and at each change of buffer, as no event tells it. Where it is off, WeeChat
+  sends only the first line, so `submit` turns the breaks into spaces. A command never has a break.
+  WeeChat makes a batch only from a text with breaks, so a long line still splits and keeps its `✂`.
+- The handshake asks for `escape_commands`, and `one_line` in relay.rs escapes each command. So a line
+  break in a text can never start a second relay command.
+- WeeChat loses the `msgid` of a message with line breaks, as the server puts it on the `BATCH`. So such a
+  message gets text replies and text reactions, and `echoes` does not look at it.
 - Minimal mode with the sidebar is the default (`minimal = true`). The sidebar gets narrower
   to fit, down to 28 columns, before it hides. F2 with no panels left (all closed with `×`)
   brings back the default panels.

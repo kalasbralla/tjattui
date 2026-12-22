@@ -96,6 +96,7 @@ impl App {
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(page),
             KeyCode::Up => self.recall(true),
             KeyCode::Down => self.recall(false),
+            KeyCode::Enter if alt || k.modifiers.contains(KeyModifiers::SHIFT) => self.line_break(),
             KeyCode::Enter => self.submit(),
             KeyCode::Tab => self.complete(),
             _ => {

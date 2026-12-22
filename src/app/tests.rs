@@ -90,6 +90,32 @@ fn a_broken_config_says_why() {
 }
 
 #[test]
+fn a_line_break_goes_only_to_a_network_that_takes_it() {
+    let (mut a, mut sent) = app();
+    let mut last = || std::iter::from_fn(|| sent.try_recv().ok()).last();
+    let enter = |m| KeyEvent::new(KeyCode::Enter, m);
+    let ptr = a.buffer().unwrap().ptr.clone();
+    let at = a.state.buffers.iter().position(|b| b.ptr == ptr).unwrap();
+    a.on_key(enter(KeyModifiers::ALT));
+    assert_eq!(a.input, "");
+    a.state.buffers[at].multiline = true;
+    a.on_paste("one\r\n/quit\n");
+    a.on_key(enter(KeyModifiers::ALT));
+    a.on_key(enter(KeyModifiers::SHIFT));
+    assert_eq!(a.input, "one\n/quit\n\n");
+    a.on_key(enter(KeyModifiers::NONE));
+    assert_eq!(last(), Some(format!("input {ptr} one\n/quit")));
+    a.on_paste("/me one\ntwo");
+    a.on_key(enter(KeyModifiers::NONE));
+    assert_eq!(last(), Some(format!("input {ptr} /me one two")));
+    // The network lost it after the paste.
+    a.on_paste("one\ntwo");
+    a.state.buffers[at].multiline = false;
+    a.on_key(enter(KeyModifiers::NONE));
+    assert_eq!(last(), Some(format!("input {ptr} one two")));
+}
+
+#[test]
 fn a_paste_does_not_send() {
     let (mut a, mut sent) = app();
     a.on_paste("one\r\ntwo\nthree\u{1b}[31m");

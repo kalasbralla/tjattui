@@ -1,6 +1,6 @@
 # IRCv3 in tjattui
 
-Status: the parts 1 to 4 are done. Part 5 (multiline) is not started.
+Status: all parts are done.
 
 ## Goal
 
@@ -50,7 +50,8 @@ Each part is of use without the next one.
 3. **Typing (done).** "kim is typing" in the line above the input. Sending our own typing is off by
    default, because it tells others when we write. At most one message each 3 s, as the spec says.
 4. **People (done).** The account and the away state on the hover card and the profile page.
-5. **Multiline.** The `✂` mark of a long message goes away where the server takes it whole.
+5. **Multiline (done).** A message with line breaks goes out as one, and shows in rows. The `✂` mark of a
+   long line stays: WeeChat makes a batch only from a text with line breaks.
 
 ## Rules
 

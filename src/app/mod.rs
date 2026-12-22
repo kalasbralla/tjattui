@@ -696,6 +696,7 @@ impl App {
         let mut all = self.state.buffers.iter_mut();
         if let Some(b) = all.find(|b| b.full_name == full_name) {
             (b.unread, b.highlights) = (0, 0);
+            let _ = self.cmd.send(crate::relay::multiline(&b.ptr));
         }
         self.current = Some(full_name);
         self.scroll = 0;

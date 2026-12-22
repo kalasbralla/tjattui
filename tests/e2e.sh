@@ -89,7 +89,7 @@ irc_user() {
   local fd
   exec {fd}<>"/dev/tcp/127.0.0.1/${2:-$irc}"
   sock[$1]=$fd
-  printf 'CAP REQ :message-tags\r\nCAP END\r\nNICK %s\r\nUSER %s 0 * :%s\r\nJOIN %s\r\n' \
+  printf 'CAP REQ :message-tags batch draft/multiline\r\nCAP END\r\nNICK %s\r\nUSER %s 0 * :%s\r\nJOIN %s\r\n' \
     "$1" "$1" "$1" "${3:-#lab}" >&"$fd"
   (while IFS= read -r l <&"$fd"; do case $l in PING*) printf 'PONG%s\n' "${l#PING}" >&"$fd" ;; esac; echo "$l"; done >"$dir/$1") &
   pids+=($!)
@@ -309,6 +309,29 @@ t send-keys -l "loud"
 got "sends a typing notice" zoe '\+typing=active.* TAGMSG #v3'
 t send-keys C-u
 got "ends it when the input is empty" zoe '\+typing=done.* TAGMSG #v3'
+
+# Messages with line breaks.
+multi() { printf '%s\r\n' "$@" >&"${sock[zoe]}"; }
+multi 'BATCH +b1 draft/multiline #v3' '@batch=b1 PRIVMSG #v3 :first line' \
+  '@batch=b1 PRIVMSG #v3 :next line' \
+  '@batch=b1;draft/multiline-concat PRIVMSG #v3 : and its end' 'BATCH -b1'
+see "a line break starts a new row" "│ +next line and its end"
+printf 'uno\n\n/quit\n\\tres\n' | t load-buffer -
+t paste-buffer -p
+see "a paste keeps its line breaks" " {6}/quit "
+t send-keys M-Enter
+t send-keys -l "end"
+t send-keys Enter
+got "sends the lines as one message" zoe ' BATCH .*draft/multiline.*#v3'
+got "no line of it is a command" zoe 'batch=.* PRIVMSG #v3 :/quit'
+got "and keeps a backslash" zoe 'batch=.* PRIVMSG #v3 :\\tres'
+got "and the line after Alt-Enter" zoe 'batch=.* PRIVMSG #v3 :end'
+see "shows the own message in rows" "^ +│.*/quit "
+from zoe '#v3' 'last one'
+see "shows the next message" "last one"
+t send-keys M-r
+say "ok"
+got "a reply after it has its tag" zoe '@.*\+draft/reply=[^ ]+ .*PRIVMSG #v3 :zoe: ok'
 
 t send-keys C-c
 sleep 1

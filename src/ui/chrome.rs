@@ -505,6 +505,10 @@ pub(super) fn split_points(text: &str, chan: &str, me: &str) -> Vec<usize> {
     let (mut start, mut bytes) = (0usize, 0usize);
     let mut last_space: Option<(usize, usize)> = None;
     for (ci, (bi, c)) in text.char_indices().enumerate() {
+        if c == '\n' {
+            (start, bytes, last_space) = (ci + 1, bi + 1, None);
+            continue;
+        }
         if bi - bytes + c.len_utf8() > limit {
             let (cut_c, cut_b) = last_space.filter(|&(c0, _)| c0 > start).unwrap_or((ci, bi));
             out.push(cut_c);
@@ -535,6 +539,14 @@ pub(super) fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize))
     let mut i = 0;
     for (g, cw) in graphemes(&app.input) {
         let next = i + g.chars().count();
+        if g == "\n" {
+            if app.cursor == i {
+                cur = (rows.len() - 1, col);
+            }
+            rows.push((None, String::new()));
+            (i, col) = (next, 0);
+            continue;
+        }
         if (i..next).any(|k| splits.contains(&k)) {
             part += 1;
             rows.push((Some(part), String::new()));
@@ -606,7 +618,9 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         let hint = dim(format!("message {name} {}", t().glyph)).italic();
         lines = vec![Line::from(vec![prompt, sep, hint])];
     }
+    // With line breaks it goes out as one message.
     if parts > 1
+        && !app.input.contains('\n')
         && let Some(last) = lines.last_mut()
     {
         let label = format!("{parts} messages");

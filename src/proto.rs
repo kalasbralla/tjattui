@@ -422,6 +422,7 @@ pub fn parse_colors(s: &str) -> (String, Vec<(Range<usize>, Paint)>) {
             }
             '\x1c' => paint = Paint::default(),
             '\t' => out.push(' '),
+            '\n' => out.push('\n'),
             c if c.is_control() => {}
             c => {
                 let at = out.len();

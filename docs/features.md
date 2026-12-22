@@ -70,6 +70,7 @@ edits the topic and `Enter` sends it.
 | Key | Action |
 | --- | --- |
 | `Enter` | Send |
+| `Alt-Enter`, `Shift-Enter` | A line break, on a network with IRCv3 `draft/multiline` |
 | `Tab` | Complete a nick, a command such as `/join`, or an emoji such as `:heart`. `Tab` again gives the next match. |
 | `Up` / `Down` | The lines that you sent before |
 | `Ctrl-Left` / `Ctrl-Right`, `Alt-B` / `Alt-F` | One word back / forward |
@@ -80,7 +81,13 @@ edits the topic and `Enter` sends it.
 - `:heart:` turns into the emoji when you type the last `:`.
 - The input grows for a long text. `✂` shows where WeeChat will split it, and a chip shows how many
   messages it makes.
-- A paste never sends a message. New lines in it turn into spaces.
+- A message with line breaks goes out as one, on a network with IRCv3 `draft/multiline`. A network without
+  it, such as Libera.Chat, gets no line breaks, and `Alt-Enter` says so. `Shift-Enter` needs a terminal with
+  the kitty keyboard protocol.
+- A paste never sends a message. It keeps its lines where the network takes them, else they turn into
+  spaces.
+- WeeChat loses the id of a message with line breaks. So a reply to one, or a reply with line breaks, is a
+  text with the nick, and a reaction to one is a text too.
 - When the connection is lost, the text stays in the input.
 - A line that starts with `/` is a command for WeeChat. `/quit` closes tjattui, not WeeChat.
 

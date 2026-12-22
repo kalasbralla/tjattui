@@ -23,6 +23,7 @@ pub fn copy_osc52(text: &str) {
 pub fn notify(title: &str, body: &str) {
     // The title ends at the first ";", the text may have more (foot osc.c, OSC 777).
     let clean = |s: &str, max: usize| -> String {
+        let s = s.replace('\n', " ");
         s.chars().filter(|c| !c.is_control()).take(max).collect()
     };
     let mut out = std::io::stdout();

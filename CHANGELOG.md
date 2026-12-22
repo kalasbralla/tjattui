@@ -17,6 +17,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   others when you type.
 - The card and the profile of a nick show its account and if it is away, and the nick list shows a nick
   that is away in gray. This needs a network with IRCv3, and nothing new in WeeChat.
+- Messages with line breaks, on a network with IRCv3 `draft/multiline`. `Alt-Enter` or `Shift-Enter`
+  makes a line break, and a paste keeps its lines. It goes out as one message.
 - `Alt-L`, or `Tab` in the `Ctrl-F` search, finds a link of any buffer from a few letters of its
   title, its address or the nick.
 - The previews of links stay on the disk, so a start shows them at once and does not download them
@@ -32,6 +34,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ### Fixed
 
+- A message with line breaks showed its lines glued together.
 - A link card with only a title leaves no empty row in the links panel.
 - An `Alt` key sometimes typed its letter into the input. This is fixed in terminals with the kitty
   keyboard protocol, such as foot and kitty.

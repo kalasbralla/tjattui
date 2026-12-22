@@ -90,6 +90,8 @@ pub struct Buffer {
     pub reacts: Vec<React>,
     // Who types now, and until when that is true.
     pub typing: Vec<(String, Instant)>,
+    // The network takes a message with line breaks. WeeChat sends only the first line elsewhere.
+    pub multiline: bool,
     pub unread: usize,
     pub highlights: usize,
     // Lines pushed so far. The length stops at MAX_LINES, this does not.
@@ -277,6 +279,7 @@ impl State {
         }
         match id {
             "buffers"
+            | "multiline"
             | "_buffer_opened"
             | "_buffer_renamed"
             | "_buffer_title_changed"
@@ -502,6 +505,9 @@ impl State {
         let b = self.get_mut(&ptr).unwrap();
         if let Some(v) = item.int("number") {
             b.number = v;
+        }
+        if let Some(v) = item.int("input_multiline") {
+            b.multiline = v != 0;
         }
         if let Some(v) = item.str("full_name") {
             let old = std::mem::replace(&mut b.full_name, proto::strip_colors(v));

@@ -40,7 +40,7 @@ use popups::*;
 use sidebar::*;
 use widgets::*;
 
-pub const KEYS: [(&str, &str); 43] = [
+pub const KEYS: [(&str, &str); 44] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: all buffers, links"),
     ("M-l", "search the links of all buffers"),
@@ -55,6 +55,7 @@ pub const KEYS: [(&str, &str); 43] = [
     ("drag", "select text in the chat, it is copied"),
     ("right click", "copy the message under the mouse"),
     ("PgUp / PgDn", "scroll, also the wheel"),
+    ("M-Enter", "a line break, if the network has it"),
     ("Up / Down", "your earlier messages"),
     ("Tab", "complete a nick"),
     ("C-o", "hints on the links, images and videos"),
@@ -338,6 +339,15 @@ mod tests {
     }
 
     #[test]
+    fn wraps_at_a_line_break() {
+        let rows = |s: &'static str, w| wrap(s, w).into_iter().map(|r| &s[r]).collect::<Vec<_>>();
+        assert_eq!(rows("ab\n\ncd\n", 9), ["ab", "", "cd"]);
+        assert_eq!(rows("abc\nde fg", 3), ["abc", "de", "fg"]);
+        assert_eq!(rows("abc \nde", 3), ["abc", "de"]);
+        assert_eq!(fit_left("ab\ncd", 9), "ab cd");
+    }
+
+    #[test]
     fn fits_names() {
         assert_eq!(fit_left("stylesroom", 8), "stylesr+");
         assert_eq!(fit_left("ann", 8), "ann");
@@ -372,6 +382,9 @@ mod tests {
         }
         assert!(split_points("/join #x", "#chan", "me").is_empty());
         assert!(split_points("short", "#chan", "me").is_empty());
+        // Each line of a text with line breaks has its own limit.
+        let lines = "word ".repeat(60) + "\n" + &"word ".repeat(60);
+        assert!(split_points(&lines, "#chan", "me").is_empty());
     }
 
     fn style(style: MsgStyle) -> UiConfig {
