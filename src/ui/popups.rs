@@ -149,7 +149,7 @@ pub(super) fn hover(f: &mut Frame, app: &mut App) {
         || app.tab_hits.iter().any(|(r, _)| r.contains(pos));
     if target != app.pointer {
         app.pointer = target;
-        crate::app::set_pointer(target);
+        crate::term::set_pointer(target);
     }
     let Some((r, name)) = nick else {
         app.hover_nick = None;

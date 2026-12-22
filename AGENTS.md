@@ -156,7 +156,8 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/tls.rs` | The check of the certificate of the relay, and its fingerprint. |
 | `src/proto.rs` | Decodes the WeeChat binary messages and their color codes (`parse_colors`). |
 | `src/model.rs` | The buffers, lines and nicks. |
-| `src/app.rs` | The state and the keys. |
+| `src/app/` | The state (`App`) and what changes it. `mod.rs` has the state, the relay events and the buffers, `keys.rs` the keys, `mouse.rs` the mouse, `input.rs` the input line and the replies, `options.rs` the `[ui]` options and the F1 page, `media.rs` links, images and videos, `tests.rs` the tests with no screen. Each file has `use super::*`. |
+| `src/term.rs` | What the client asks of the terminal and the desktop: the clipboard, notifications, the pointer, `xdg-open`. |
 | `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests of single functions. `screen_tests.rs` draws the whole screen into a buffer. `chat.rs` the chat and its rows, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, chip, tab). Each file has `use super::*`. |
 | `src/theme.rs` | The colors and the built-in themes. |
 | `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
@@ -333,7 +334,7 @@ must change one, change its line too.
   6 s after a new mention pulse strongly with the shine.
 - Replies use the IRCv3 tags `msgid` and `+draft/reply`, which WeeChat gives as line tags
   (`Line::id`, `Line::reply`). The client sends them with `/quote @+draft/reply=... PRIVMSG`
-  (`answer` in app.rs). The text always starts with `nick: `, for the clients that do not show
+  (`answer` in app/input.rs). The text always starts with `nick: `, for the clients that do not show
   replies, and `chat_rows` hides it under the quote (`quote_row`). Without a `msgid`, or when the
   own messages have none (no `echo-message`, so WeeChat would not show the text), it is a normal
   message. The plan for reactions and typing is
@@ -358,10 +359,10 @@ must change one, change its line too.
   the header has a chip with the newest unread sender, and a click or M-a opens it (`next_active`
   takes private buffers first). Each new private message or mention (`State::alerts`, only from
   `_buffer_line_added`, so not from the sync) gives a desktop notification with OSC 777
-  (`notify` in app.rs, `[ui] notify`). Control codes are taken out of the text, which comes from
+  (`notify` in term.rs, `[ui] notify`). Control codes are taken out of the text, which comes from
   others. The terminal decides when to show it: foot shows it only without focus.
 - `/query`, `/join` and their aliases `/q` and `/j` also open the buffer in the client (`opens`
-  and `App::follow` in app.rs), as WeeChat does. The buffer comes from the relay after the
+  and `App::follow` in app/input.rs), as WeeChat does. The buffer comes from the relay after the
   command, so the client waits for it for at most 15 s, and a change of buffer by hand stops
   the wait. `-noswitch` is respected. `d` on a profile page sends `/query`.
 - A right click on a message copies its whole text with OSC 52 (`Chat::texts`, one entry for
@@ -486,7 +487,7 @@ must change one, change its line too.
   keeps the last drawn screen for this). Shift-drag still gives the selection of foot.
 - Hover: crossterm mouse capture sends motion (mode 1003). A nick under the mouse glows as a
   pill in its color with `▐ ▌` ends and lights up with a tachyonfx fade (`hover()` in ui/popups.rs).
-  Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
+  Over any target the pointer is a hand (OSC 22, `term::set_pointer`), reset at exit.
   A hovered nick also shows a small card under it (`hover_card`): mode, numbers, rank
   and its last message.
 

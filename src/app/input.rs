@@ -1,0 +1,344 @@
+// The input line: sending, replies, Tab, the history and pastes.
+use super::*;
+
+impl App {
+    pub(super) fn byte_at(&self, cursor: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(cursor)
+            .map_or(self.input.len(), |(i, _)| i)
+    }
+
+    // The relay task drops the commands of a lost connection, and a new one has no buffers before
+    // the first answer. Until then a text stays in its field.
+    pub(super) fn ready(&self) -> bool {
+        matches!(self.conn, Conn::Up(_)) && self.buffer().is_some()
+    }
+
+    pub(super) fn submit(&mut self) {
+        let text = std::mem::take(&mut self.input);
+        self.cursor = 0;
+        self.scroll = 0;
+        if text.trim().is_empty() {
+            return;
+        }
+        if text.trim() == "/quit" {
+            self.quit = true;
+            return;
+        }
+        if !self.ready() {
+            self.cursor = text.chars().count();
+            self.input = text;
+            self.toast("not connected, the message is not sent");
+            return;
+        }
+        if self.history.last() != Some(&text) {
+            self.history.push(text.clone());
+        }
+        self.hist = None;
+        if let Some(b) = self.buffer() {
+            let line = match &self.reply {
+                Some(r) => answer(b, r, &text),
+                None => text.clone(),
+            };
+            self.send(format!("input {} {line}", b.ptr));
+            self.follow = opens(&text).map(|(server, name)| Follow {
+                server: server.unwrap_or_else(|| b.server.clone()),
+                name,
+                sent: std::time::Instant::now(),
+            });
+            self.follow_opened();
+            if !is_command(&text) {
+                self.reply = None;
+            }
+        }
+    }
+
+    // Opens the buffer of the last /query or /join, once WeeChat has made it.
+    pub(super) fn follow_opened(&mut self) {
+        let Some(Follow { server, name, sent }) = &self.follow else {
+            return;
+        };
+        if sent.elapsed().as_secs() >= 15 {
+            self.follow = None;
+            return;
+        }
+        let full = self
+            .state
+            .buffers
+            .iter()
+            .filter(|b| b.kind == "private" || b.kind == "channel")
+            .find(|b| b.server == *server && b.name().eq_ignore_ascii_case(name))
+            .map(|b| b.full_name.clone());
+        if let Some(full) = full {
+            self.select(full);
+        }
+    }
+
+    // Tab: a command at the start, :name for an emoji, else a nick. Tab again gives the next
+    // match in place of the last one.
+    pub(super) fn complete(&mut self) {
+        let end = self.byte_at(self.cursor);
+        if let Some(c) = self.comp.as_mut()
+            && c.start + c.len == end
+            && c.choices.len() > 1
+        {
+            c.idx = (c.idx + 1) % c.choices.len();
+            let next = c.choices[c.idx].clone();
+            let (start, len) = (c.start, c.len);
+            c.len = next.len();
+            self.input.replace_range(start..start + len, &next);
+            self.cursor = self.input[..start + next.len()].chars().count();
+            return;
+        }
+        let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
+        let word = self.input[start..end].to_lowercase();
+        if word.is_empty() {
+            return;
+        }
+        let choices: Vec<String> = if start == 0 && word.starts_with('/') {
+            crate::emoji::COMMANDS
+                .iter()
+                .filter(|c| c.starts_with(&word))
+                .map(|c| format!("{c} "))
+                .collect()
+        } else if let Some(name) = word.strip_prefix(':') {
+            crate::emoji::starting(name)
+                .into_iter()
+                .map(String::from)
+                .collect()
+        } else {
+            let suffix = if start == 0 { ": " } else { " " };
+            self.buffer()
+                .map(|b| {
+                    b.nicks
+                        .iter()
+                        .filter(|n| n.name.to_lowercase().starts_with(&word))
+                        .map(|n| format!("{}{suffix}", n.name))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let Some(first) = choices.first().cloned() else {
+            return;
+        };
+        self.input.replace_range(start..end, &first);
+        self.cursor = self.input[..start + first.len()].chars().count();
+        self.comp = Some(Completion {
+            start,
+            len: first.len(),
+            choices,
+            idx: 0,
+        });
+    }
+
+    // A typed ":name:" becomes its emoji.
+    pub(super) fn emoji_code(&mut self) {
+        let end = self.byte_at(self.cursor);
+        let start = self.input[..end].rfind(' ').map_or(0, |i| i + 1);
+        let word = &self.input[start..end];
+        if let Some(name) = word.strip_prefix(':').and_then(|w| w.strip_suffix(':'))
+            && let Some(e) = crate::emoji::get(&name.to_lowercase())
+        {
+            self.input.replace_range(start..end, e);
+            self.cursor = self.input[..start + e.len()].chars().count();
+        }
+    }
+
+    // The word before the cursor selects the nick of the links panel. No word clears it.
+    pub(super) fn filter_word(&mut self) {
+        let end = self.byte_at(self.cursor);
+        let start = self.input[..end].trim_end().rfind(' ').map_or(0, |i| i + 1);
+        let word = self.input[start..end].trim().trim_end_matches([':', ',']);
+        self.nick_filter = (!word.is_empty()).then(|| {
+            self.buffer()
+                .and_then(|b| b.nicks.iter().find(|n| n.name.eq_ignore_ascii_case(word)))
+                .map_or_else(|| word.to_string(), |n| n.name.clone())
+        });
+    }
+
+    pub(super) fn recall(&mut self, older: bool) {
+        let n = self.history.len();
+        let next = match (self.hist, older) {
+            (None, true) if n > 0 => Some(n - 1),
+            (Some(i), true) => Some(i.saturating_sub(1)),
+            (Some(i), false) if i + 1 < n => Some(i + 1),
+            _ => None,
+        };
+        if next.is_none() && self.hist.is_none() {
+            return;
+        }
+        if self.hist.is_none() {
+            self.draft = self.input.clone();
+        }
+        self.hist = next;
+        self.input = match next {
+            Some(i) => self.history[i].clone(),
+            None => std::mem::take(&mut self.draft),
+        };
+        self.cursor = self.input.chars().count();
+    }
+
+    // The topic becomes editable in its popup; Enter sends it as /topic.
+    pub(super) fn start_topic_edit(&mut self) {
+        let topic = self
+            .buffer()
+            .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        let n = topic.chars().count();
+        self.topic_edit = Some((topic, n));
+    }
+
+    pub(super) fn reply_to(&mut self, i: usize) {
+        let Some(l) = self.buffer().and_then(|b| b.lines.get(i)) else {
+            return;
+        };
+        if let (Kind::Msg | Kind::Action, Some(nick)) = (l.kind, l.nick.clone()) {
+            self.reply = Some(Reply {
+                nick,
+                time: l.time,
+                text: l.message.clone(),
+                id: l.id.clone(),
+            });
+        }
+    }
+
+    // Replies to the newest message of another nick, then to the one before it.
+    pub(super) fn reply_older(&mut self) {
+        let Some(b) = self.buffer() else { return };
+        let (_, hidden) = crate::react::reactions(&b.lines);
+        let from = self.reply.as_ref().and_then(|r| {
+            let at = |l: &Line| l.time == r.time && l.message == r.text;
+            b.lines.iter().rposition(at)
+        });
+        let older = (0..from.unwrap_or(b.lines.len())).rev().find(|i| {
+            let l = &b.lines[*i];
+            matches!(l.kind, Kind::Msg | Kind::Action) && !l.own && !hidden.contains(i)
+        });
+        if let Some(i) = older {
+            self.reply_to(i);
+            self.jump = self.reply.as_ref().map(|r| (r.time, r.text.clone()));
+        }
+    }
+
+    // A paste is one text in the field that is open. A line break becomes a space, so it never
+    // sends a message.
+    pub fn on_paste(&mut self, text: &str) {
+        let text: String = text
+            .replace("\r\n", " ")
+            .chars()
+            .map(|c| {
+                if matches!(c, '\n' | '\r' | '\t') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .filter(|c| !c.is_control())
+            .collect();
+        let insert = |s: &mut String, cur: &mut usize| {
+            let at = s.char_indices().nth(*cur).map_or(s.len(), |(i, _)| i);
+            s.insert_str(at, &text);
+            *cur += text.chars().count();
+        };
+        if let Some(s) = self.editing.as_mut().filter(|_| self.settings.is_some()) {
+            s.push_str(&text);
+        } else if let Some(s) = self.switcher.as_mut() {
+            s.query.push_str(&text);
+            s.sel = 0;
+        } else if let Some(s) = self.search.as_mut() {
+            s.query.push_str(&text);
+            s.sel = 0;
+        } else if let Some((s, cur)) = self.topic_edit.as_mut() {
+            insert(s, cur);
+        } else if !self.popup_open()
+            && self.settings.is_none()
+            && self.viewer.is_none()
+            && self.profile.is_none()
+            && self.daily.is_none()
+            && self.hint.is_none()
+            && !self.video_full
+            && !self.gallery
+        {
+            self.comp = None;
+            insert(&mut self.input, &mut self.cursor);
+        }
+    }
+}
+
+// "//text" is the text "/text", as in WeeChat.
+fn is_command(text: &str) -> bool {
+    text.starts_with('/') && !text.starts_with("//")
+}
+
+// The value of a message tag (https://ircv3.net/specs/extensions/message-tags#escaping-values).
+fn escape_tag(v: &str) -> String {
+    v.chars().fold(String::new(), |mut s, c| {
+        match c {
+            ';' => s.push_str("\\:"),
+            ' ' => s.push_str("\\s"),
+            '\\' => s.push_str("\\\\"),
+            '\r' => s.push_str("\\r"),
+            '\n' => s.push_str("\\n"),
+            _ => s.push(c),
+        }
+        s
+    })
+}
+
+// The input for WeeChat that answers a message. In a channel the text names the nick, for the
+// clients that do not show replies.
+pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
+    if is_command(text) {
+        return text.to_string();
+    }
+    let named = b.kind != "private" && crate::model::strip_me(text, &r.nick) == text;
+    let text = if named {
+        format!("{}: {}", r.nick, text.strip_prefix('/').unwrap_or(text))
+    } else {
+        text.to_string()
+    };
+    // WeeChat shows an own message of /quote only when the server echoes it. An echo has an id.
+    let mine = b.lines.iter().rev().find(|l| l.own && l.kind == Kind::Msg);
+    match &r.id {
+        Some(id) if mine.is_none_or(|l| l.id.is_some()) && !b.channel.is_empty() => format!(
+            "/quote @+draft/reply={} PRIVMSG {} :{}",
+            escape_tag(id),
+            b.channel,
+            if named {
+                &text
+            } else {
+                text.strip_prefix('/').unwrap_or(&text)
+            }
+        ),
+        _ => text,
+    }
+}
+
+// The server (from -server) and the name of the buffer that a /query or a /join opens. /q and
+// /j are the default aliases of WeeChat. Of a list of names, the first one opens.
+pub(super) fn opens(text: &str) -> Option<(Option<String>, String)> {
+    let mut words = text.split_whitespace();
+    let cmd = words.next()?.to_lowercase();
+    if !["/query", "/q", "/join", "/j"].contains(&cmd.as_str()) {
+        return None;
+    }
+    let mut server = None;
+    while let Some(w) = words.next() {
+        match w {
+            "-server" => server = Some(words.next()?.to_string()),
+            "-noswitch" => return None,
+            _ => {
+                let name = w.split(',').next().filter(|n| !n.is_empty())?;
+                let bare = cmd.starts_with("/j") && !name.starts_with(['#', '&', '+', '!']);
+                let name = if bare {
+                    format!("#{name}")
+                } else {
+                    name.to_string()
+                };
+                return Some((server, name));
+            }
+        }
+    }
+    None
+}

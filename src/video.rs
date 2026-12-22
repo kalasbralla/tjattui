@@ -202,13 +202,13 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
 // mpv plays with sound in its own window. It finds the stream of a site with yt-dlp itself.
 // Without mpv the link goes to xdg-open.
 pub fn open_mpv(url: &str) {
-    if !crate::app::detach(std::process::Command::new("mpv").args([
+    if !crate::term::detach(std::process::Command::new("mpv").args([
         "--force-window=immediate",
         "--really-quiet",
         "--",
         url,
     ])) {
-        crate::app::detach(std::process::Command::new("xdg-open").arg(url));
+        crate::term::xdg_open(url);
     }
 }
 

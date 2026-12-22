@@ -11,6 +11,7 @@ mod react;
 mod relay;
 mod settings;
 mod setup;
+mod term;
 mod theme;
 mod tls;
 mod ui;
@@ -94,7 +95,7 @@ async fn main() -> Result<()> {
     // The hook of ratatui::init restores the screen, but not the mouse mode and the pointer.
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        app::set_pointer(false);
+        term::set_pointer(false);
         let _ = execute!(
             std::io::stdout(),
             DisableMouseCapture,
@@ -158,7 +159,7 @@ async fn main() -> Result<()> {
         }
     }
     .await;
-    app::set_pointer(false);
+    term::set_pointer(false);
     let _ = execute!(
         std::io::stdout(),
         DisableMouseCapture,
