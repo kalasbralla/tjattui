@@ -160,11 +160,7 @@ pub(super) fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     .spacing(1)
     .split(area);
     for (i, (name, value, color)) in tiles.into_iter().enumerate() {
-        let p = Paragraph::new(Span::styled(
-            value.to_string(),
-            Style::new().fg(color).bold(),
-        ))
-        .block(panel(title(name)));
+        let p = Paragraph::new(bold(value.to_string(), color)).block(panel(title(name)));
         f.render_widget(p, areas[i]);
     }
     let block = panel(title("messages / 5m, last 3h"));
@@ -189,8 +185,8 @@ pub(super) fn draw_side_stats(f: &mut Frame, b: &Buffer, area: Rect) {
         let v = value.to_string();
         let pad = 12usize.saturating_sub(v.len() + 1 + name.len());
         vec![
-            Span::styled(v, Style::new().fg(color).bold()),
-            Span::styled(format!(" {name}"), Style::new().fg(t().dim)),
+            bold(v, color),
+            dim(format!(" {name}")),
             Span::raw(" ".repeat(pad)),
         ]
     };
@@ -264,7 +260,7 @@ pub(super) fn scroll_of(app: &mut App, key: &str, area: Rect, len: usize) -> usi
 
 pub(super) fn skipped(skip: usize) -> Span<'static> {
     if skip > 0 {
-        Span::styled(format!("↑{skip} "), Style::new().fg(t().warning))
+        fg(format!("↑{skip} "), t().warning)
     } else {
         Span::raw("")
     }
@@ -284,16 +280,13 @@ pub(super) fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option
                 "images"
             },
         ),
-        Span::styled(format!("{} ", items.len()), Style::new().fg(t().dim)),
+        dim(format!("{} ", items.len())),
         skipped(skip),
     ]));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if items.is_empty() {
-        let p = Paragraph::new(Span::styled(
-            "no images yet",
-            Style::new().fg(t().dim).italic(),
-        ));
+        let p = Paragraph::new(dim("no images yet").italic());
         f.render_widget(p, inner);
         return;
     }
@@ -363,7 +356,7 @@ pub(super) fn draw_nicks(
 ) -> Vec<(Rect, String)> {
     let block = panel(Line::from(vec![
         ititle(crate::icons::users(), "nicks"),
-        Span::styled(format!("{} ", b.nicks.len()), Style::new().fg(t().dim)),
+        dim(format!("{} ", b.nicks.len())),
     ]));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -389,8 +382,8 @@ pub(super) fn draw_nicks(
                 .filter(|m| group(&m.prefix).0 == name)
                 .count();
             let header = Line::from(vec![
-                Span::styled(format!("{name} "), Style::new().fg(color).bold()),
-                Span::styled(count.to_string(), Style::new().fg(t().dim)),
+                bold(format!("{name} "), color),
+                dim(count.to_string()),
             ]);
             let gap = u16::from(!last.is_empty() && y + 1 < inner.bottom());
             f.render_widget(
@@ -414,13 +407,13 @@ pub(super) fn draw_nicks(
         };
         let on = filter.is_some_and(|f| f.eq_ignore_ascii_case(&n.name));
         let line = Line::from(vec![
-            Span::styled(
+            bold(
                 format!("{:>1} ", n.prefix.chars().next().unwrap_or(' ')),
-                Style::new().fg(color).bold(),
+                color,
             ),
-            Span::styled(
+            fg(
                 fit_left(&n.name, width.saturating_sub(2)),
-                Style::new().fg(nick_color(&n.name)),
+                nick_color(&n.name),
             ),
         ]);
         let line = if on {
@@ -458,15 +451,12 @@ pub(super) fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
     let current = app.current.clone();
     let block = panel(Line::from(vec![
         ititle(crate::icons::at(), "mentions"),
-        Span::styled(format!("{} ", all.len()), Style::new().fg(t().dim)),
+        dim(format!("{} ", all.len())),
     ]));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if all.is_empty() {
-        let p = Paragraph::new(Span::styled(
-            "no one mentioned you",
-            Style::new().fg(t().dim).italic(),
-        ));
+        let p = Paragraph::new(dim("no one mentioned you").italic());
         f.render_widget(p, inner);
         return;
     }
@@ -492,17 +482,14 @@ pub(super) fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
         // The buffer shows only when it is not the open one, and your nick at the start goes.
         let mut head = Vec::new();
         if Some(full.as_str()) != current.as_deref() {
-            head.push(Span::styled(
-                format!("{name} "),
-                Style::new().fg(t().accent2).bold(),
-            ));
+            head.push(bold(format!("{name} "), t().accent2));
         }
         head.extend([
-            Span::styled(nick.clone(), Style::new().fg(nick_color(&nick))),
-            Span::styled(format!(" · {}", age(now - time)), Style::new().fg(t().dim)),
+            fg(nick.clone(), nick_color(&nick)),
+            dim(format!(" · {}", age(now - time))),
         ]);
         let head = Line::from(head);
-        let text = Line::from(Span::styled(fit_left(&msg, width), Style::new().fg(t().fg)));
+        let text = Line::from(fg(fit_left(&msg, width), t().fg));
         let r = Rect {
             y,
             height: 2,
@@ -567,8 +554,8 @@ pub(super) fn draw_link_cards(
     let block = panel(match filter {
         Some(n) if clear_hint => Line::from(vec![
             title("links of"),
-            Span::styled(format!("{n} "), Style::new().fg(nick_color(n)).bold()),
-            Span::styled("Esc all ", Style::new().fg(t().dim)),
+            bold(format!("{n} "), nick_color(n)),
+            dim("Esc all "),
         ]),
         _ => Line::from(ititle(crate::icons::link(), "links")),
     });
@@ -634,37 +621,34 @@ pub(super) fn draw_link_cards(
             crate::icons::site(&url, card.is_some_and(|c| c.video))
         };
         let mut head = vec![
-            Span::styled(format!("{icon} "), Style::new().fg(t().accent)),
-            Span::styled(fit_left(&site, tw / 2), Style::new().fg(t().accent2).bold()),
+            fg(format!("{icon} "), t().accent),
+            bold(fit_left(&site, tw / 2), t().accent2),
         ];
         let used: usize = head.iter().map(|s| s.width()).sum();
-        head.push(Span::styled(
+        head.push(fg(
             fit_left(&format!("  {who}"), tw.saturating_sub(used + 6)),
-            Style::new().fg(nick_color(&who)),
+            nick_color(&who),
         ));
-        head.push(Span::styled(
-            format!(" · {}", age(now - time)),
-            Style::new().fg(t().dim),
-        ));
+        head.push(dim(format!(" · {}", age(now - time))));
         rows.push(Line::from(head));
         match card {
             Some(c) => {
-                rows.push(Line::from(Span::styled(
-                    fit_left(&c.title, tw),
-                    Style::new().fg(t().fg).bold(),
-                )));
+                rows.push(Line::from(bold(fit_left(&c.title, tw), t().fg)));
                 let meta = card_meta(c);
                 let more = if meta.is_empty() {
-                    Span::styled(fit_left(&c.text, tw), Style::new().fg(t().soft))
+                    fg(fit_left(&c.text, tw), t().soft)
                 } else {
-                    Span::styled(fit_left(&meta.join(" · "), tw), Style::new().fg(t().dim))
+                    dim(fit_left(&meta.join(" · "), tw))
                 };
                 rows.push(Line::from(more));
             }
-            None => rows.push(Line::from(Span::styled(
-                fit_left(if path.is_empty() { host } else { path }, tw),
-                Style::new().fg(t().accent).underlined(),
-            ))),
+            None => rows.push(Line::from(
+                fg(
+                    fit_left(if path.is_empty() { host } else { path }, tw),
+                    t().accent,
+                )
+                .underlined(),
+            )),
         }
         let h = (rows.len() as u16).max(small.map_or(0, |(_, r)| r as u16));
         if y + h > inner.bottom() {
@@ -701,14 +685,14 @@ pub(super) fn draw_link_cards(
         y += h + 1;
     }
     if hits.is_empty() {
-        let p = Paragraph::new(Span::styled(
-            if filter.is_some() {
+        let p = Paragraph::new(
+            dim(if filter.is_some() {
                 "no links"
             } else {
                 "no links yet"
-            },
-            Style::new().fg(t().dim).italic(),
-        ));
+            })
+            .italic(),
+        );
         f.render_widget(p, inner);
     }
     // A click opens the popup of the link, a hint label opens the link.

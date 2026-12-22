@@ -1,4 +1,18 @@
 use super::*;
+use std::borrow::Cow;
+
+// A text in a color, in bold, and in the dim color of side notes.
+pub(super) fn fg<'a>(s: impl Into<Cow<'a, str>>, c: Color) -> Span<'a> {
+    Span::styled(s, Style::new().fg(c))
+}
+
+pub(super) fn bold<'a>(s: impl Into<Cow<'a, str>>, c: Color) -> Span<'a> {
+    fg(s, c).bold()
+}
+
+pub(super) fn dim<'a>(s: impl Into<Cow<'a, str>>) -> Span<'a> {
+    fg(s, t().dim)
+}
 
 // A panel has a rounded box. In the sidebar it is a section of one box: it has no bottom, and
 // draw_sidebar turns the top corners of the later sections into joints and draws the bottom.
@@ -18,12 +32,12 @@ pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
 }
 
 pub(super) fn title(s: &str) -> Span<'static> {
-    Span::styled(format!(" {s} "), Style::new().fg(t().accent).bold())
+    bold(format!(" {s} "), t().accent)
 }
 
 // A title with an icon before it.
 pub(super) fn ititle(icon: &str, s: &str) -> Span<'static> {
-    Span::styled(format!(" {icon} {s} "), Style::new().fg(t().accent).bold())
+    bold(format!(" {icon} {s} "), t().accent)
 }
 
 // A rounded chip: with Nerd Fonts its ends are half circles, which round_caps colors.
@@ -93,7 +107,7 @@ pub(super) fn gradient(s: &str, a: Color, b: Color) -> Vec<Span<'static>> {
         .enumerate()
         .map(|(i, (g, _))| {
             let k = 1.0 - i as f32 / n as f32;
-            Span::styled(g.to_string(), Style::new().fg(theme::mix(a, b, k)).bold())
+            bold(g.to_string(), theme::mix(a, b, k))
         })
         .collect()
 }
@@ -121,7 +135,7 @@ pub(super) fn rainbow(s: &str) -> Vec<Span<'static>> {
             let k = p.floor() as usize;
             let next = stops[(k + 1).min(stops.len() - 1)];
             let col = theme::mix(next, stops[k], p - k as f32);
-            Span::styled(g.to_string(), Style::new().fg(col))
+            fg(g.to_string(), col)
         })
         .collect()
 }

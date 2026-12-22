@@ -68,9 +68,9 @@ pub(super) fn draw_menu(f: &mut Frame, app: &mut App) {
             Line::from(vec![
                 chip(hint_label(i, n), t().bg, t().accent2),
                 Span::raw(" "),
-                Span::styled(*label, Style::new().fg(t().fg)),
+                fg(*label, t().fg),
                 Span::raw(" ".repeat(pad)),
-                Span::styled(*key, Style::new().fg(t().dim)),
+                dim(*key),
             ])
         })
         .collect();
@@ -230,46 +230,36 @@ pub(super) fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: 
         .map(|l| l.message.clone());
     let w = 44u16;
     let iw = (w - 4) as usize;
-    let mut name = vec![Span::styled(
-        format!("{} ", crate::icons::nick(&t().name)),
-        Style::new().fg(color),
-    )];
+    let mut name = vec![fg(format!("{} ", crate::icons::nick(&t().name)), color)];
     name.extend(gradient(nick, color, t().accent2));
-    name.push(Span::styled(format!("  {mode}"), Style::new().fg(t().dim)));
+    name.push(dim(format!("  {mode}")));
     let mut rows = vec![
         Line::from(name),
         Line::from(vec![
-            Span::styled(fx.msgs.to_string(), Style::new().fg(t().accent).bold()),
-            Span::styled(" msgs  ", Style::new().fg(t().dim)),
-            Span::styled(
-                format!("{}%", fx.share),
-                Style::new().fg(t().accent2).bold(),
-            ),
-            Span::styled(" of talk  ", Style::new().fg(t().dim)),
-            Span::styled(
+            bold(fx.msgs.to_string(), t().accent),
+            dim(" msgs  "),
+            bold(format!("{}%", fx.share), t().accent2),
+            dim(" of talk  "),
+            bold(
                 if fx.rank > 0 {
                     format!("#{}", fx.rank)
                 } else {
                     "-".into()
                 },
-                Style::new().fg(t().warning).bold(),
+                t().warning,
             ),
-            Span::styled(
-                format!("  seen {}", fx.last.map_or("-".into(), |l| age(now - l))),
-                Style::new().fg(t().dim),
-            ),
+            dim(format!(
+                "  seen {}",
+                fx.last.map_or("-".into(), |l| age(now - l))
+            )),
         ]),
     ];
     if let Some(m) = last {
-        rows.push(Line::from(Span::styled(
-            fit_left(&format!("“{m}”"), iw),
-            Style::new().fg(t().soft).italic(),
-        )));
+        rows.push(Line::from(
+            fg(fit_left(&format!("“{m}”"), iw), t().soft).italic(),
+        ));
     }
-    rows.push(Line::from(Span::styled(
-        "click for the profile",
-        Style::new().fg(t().dim),
-    )));
+    rows.push(Line::from(dim("click for the profile")));
     let h = rows.len() as u16 + 2;
     let area = f.area();
     let y = if row + 1 + h <= area.bottom() {
@@ -305,11 +295,11 @@ pub(super) fn draw_picker(f: &mut Frame, app: &mut App) {
         .title_bottom(Line::from(vec![
             Span::raw(" "),
             chip("Up/Down", t().accent, t().overlay),
-            Span::styled(" try  ", Style::new().fg(t().dim)),
+            dim(" try  "),
             chip("Enter", t().accent, t().overlay),
-            Span::styled(" keep  ", Style::new().fg(t().dim)),
+            dim(" keep  "),
             chip("Esc", t().accent, t().overlay),
-            Span::styled(" back ", Style::new().fg(t().dim)),
+            dim(" back "),
         ]))
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
@@ -326,8 +316,8 @@ pub(super) fn draw_picker(f: &mut Frame, app: &mut App) {
         }
         let on = i == cur;
         let mut spans = vec![
-            Span::styled(if on { " ▶ " } else { "   " }, Style::new().fg(th.accent)),
-            Span::styled(format!("{} ", th.glyph), Style::new().fg(th.accent2)),
+            fg(if on { " ▶ " } else { "   " }, th.accent),
+            fg(format!("{} ", th.glyph), th.accent2),
             Span::styled(
                 format!("{:<22}", th.name),
                 if on {
@@ -338,7 +328,7 @@ pub(super) fn draw_picker(f: &mut Frame, app: &mut App) {
             ),
         ];
         for c in [th.accent, th.accent2, th.success, th.warning, th.error] {
-            spans.push(Span::styled("● ", Style::new().fg(c)));
+            spans.push(fg("● ", c));
         }
         let line = Line::from(spans).style(Style::new().bg(th.bg));
         f.render_widget(
@@ -360,10 +350,7 @@ pub(super) fn draw_viewer(f: &mut Frame, app: &mut App) {
     let font = app.font_size();
     let area = f.area();
     let key = |k: &'static str, what: &'static str| {
-        [
-            chip(k, t().accent, t().overlay),
-            Span::styled(format!(" {what}  "), Style::new().fg(t().dim)),
-        ]
+        [chip(k, t().accent, t().overlay), dim(format!(" {what}  "))]
     };
     let (url, size, label, keys, proto) = if app.video_full
         && let Some(p) = app.player.as_mut()
@@ -406,16 +393,13 @@ pub(super) fn draw_viewer(f: &mut Frame, app: &mut App) {
         .border_style(Style::new().fg(t().accent2))
         .title(Line::from(vec![
             title(&label),
-            Span::styled(
-                format!(
-                    " {} ",
-                    fit_left(
-                        &url,
-                        (area.width as usize).saturating_sub(label.width() + 10)
-                    )
-                ),
-                Style::new().fg(t().dim),
-            ),
+            dim(format!(
+                " {} ",
+                fit_left(
+                    &url,
+                    (area.width as usize).saturating_sub(label.width() + 10)
+                )
+            )),
         ]))
         .title_bottom(Line::from(bottom))
         .padding(Padding::uniform(1))
@@ -448,14 +432,14 @@ pub(super) fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
         .filter(|&i| text.is_char_boundary(i) && text.is_char_boundary(i + q.len()));
     match at {
         Some(i) => vec![
-            Span::styled(text[..i].to_string(), Style::new().fg(t().fg)),
+            fg(text[..i].to_string(), t().fg),
             Span::styled(
                 text[i..i + q.len()].to_string(),
                 Style::new().fg(t().bg).bg(t().warning).bold(),
             ),
-            Span::styled(text[i + q.len()..].to_string(), Style::new().fg(t().fg)),
+            fg(text[i + q.len()..].to_string(), t().fg),
         ],
-        None => vec![Span::styled(text, Style::new().fg(t().fg))],
+        None => vec![fg(text, t().fg)],
     }
 }
 
@@ -476,18 +460,15 @@ pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
         .title_bottom(Line::from(vec![
             Span::raw(" "),
             chip("Tab", t().accent, t().overlay),
-            Span::styled(
-                if all {
-                    " all buffers  "
-                } else {
-                    " this buffer  "
-                },
-                Style::new().fg(t().dim),
-            ),
+            dim(if all {
+                " all buffers  "
+            } else {
+                " this buffer  "
+            }),
             chip("Enter", t().accent, t().overlay),
-            Span::styled(" jump  ", Style::new().fg(t().dim)),
+            dim(" jump  "),
             chip("Esc", t().accent, t().overlay),
-            Span::styled(" close ", Style::new().fg(t().dim)),
+            dim(" close "),
         ]))
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
@@ -495,13 +476,13 @@ pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
     lift(f, rect, true);
     f.render_widget(block, rect);
     let input = Line::from(vec![
-        Span::styled("⌕ ", Style::new().fg(t().accent2).bold()),
+        bold("⌕ ", t().accent2),
         if query.is_empty() {
-            Span::styled("type to search", Style::new().fg(t().dim).italic())
+            dim("type to search").italic()
         } else {
-            Span::styled(query.clone(), Style::new().fg(t().bright).bold())
+            bold(query.clone(), t().bright)
         },
-        Span::styled(format!("   {} hits", hits.len()), Style::new().fg(t().dim)),
+        dim(format!("   {} hits", hits.len())),
     ]);
     f.render_widget(input, Rect { height: 1, ..inner });
     let x = inner.x + 2 + query.width() as u16;
@@ -522,16 +503,10 @@ pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
         }
         let on = i == sel;
         let head = Line::from(vec![
-            Span::styled(if on { "▶ " } else { "  " }, Style::new().fg(t().accent)),
-            Span::styled(
-                format!("{} ", hit.name),
-                Style::new().fg(t().accent2).bold(),
-            ),
-            Span::styled(hit.nick.clone(), Style::new().fg(nick_color(&hit.nick))),
-            Span::styled(
-                format!(" · {}", age(now - hit.time)),
-                Style::new().fg(t().dim),
-            ),
+            fg(if on { "▶ " } else { "  " }, t().accent),
+            bold(format!("{} ", hit.name), t().accent2),
+            fg(hit.nick.clone(), nick_color(&hit.nick)),
+            dim(format!(" · {}", age(now - hit.time))),
         ]);
         let mut text = vec![Span::raw("  ")];
         text.extend(marked(&hit.message, &query, width.saturating_sub(2)));
@@ -567,11 +542,11 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
         .title_bottom(Line::from(vec![
             Span::raw(" "),
             chip("Up/Down", t().accent, t().overlay),
-            Span::styled(" pick  ", Style::new().fg(t().dim)),
+            dim(" pick  "),
             chip("Enter", t().accent, t().overlay),
-            Span::styled(" open  ", Style::new().fg(t().dim)),
+            dim(" open  "),
             chip("Esc", t().accent, t().overlay),
-            Span::styled(" close ", Style::new().fg(t().dim)),
+            dim(" close "),
         ]))
         .padding(Padding::new(1, 1, 1, 0))
         .style(Style::new().bg(t().surface).fg(t().fg));
@@ -579,11 +554,11 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
     lift(f, rect, true);
     f.render_widget(block, rect);
     let input = Line::from(vec![
-        Span::styled("› ", Style::new().fg(t().accent2).bold()),
+        bold("› ", t().accent2),
         if sw.query.is_empty() {
-            Span::styled("type a part of a name", Style::new().fg(t().dim).italic())
+            dim("type a part of a name").italic()
         } else {
-            Span::styled(sw.query.clone(), Style::new().fg(t().bright).bold())
+            bold(sw.query.clone(), t().bright)
         },
     ]);
     f.render_widget(input, Rect { height: 1, ..inner });
@@ -614,7 +589,7 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
         let name = fit_left(b.name(), width.saturating_sub(16 + badge.width()));
         let pad = width.saturating_sub(2 + name.width() + kind.len() + 1 + badge.width());
         let line = Line::from(vec![
-            Span::styled(if on { "▶ " } else { "  " }, Style::new().fg(t().accent)),
+            fg(if on { "▶ " } else { "  " }, t().accent),
             Span::styled(
                 name,
                 if on {
@@ -624,7 +599,7 @@ pub(super) fn draw_switcher(f: &mut Frame, app: &mut App) {
                 },
             ),
             Span::raw(" ".repeat(pad)),
-            Span::styled(format!("{kind} "), Style::new().fg(t().dim)),
+            dim(format!("{kind} ")),
             badge,
         ]);
         let line = if on {
@@ -688,18 +663,18 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
     let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
     let crumbs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     let mut addr = vec![
-        Span::styled(
+        fg(
             format!(
                 "{} ",
                 crate::icons::site(&url, card.as_ref().is_some_and(|c| c.video))
             ),
-            Style::new().fg(t().accent),
+            t().accent,
         ),
-        Span::styled(host.to_string(), Style::new().fg(t().success).bold()),
+        bold(host.to_string(), t().success),
     ];
     for c in crumbs.iter().take(4) {
-        addr.push(Span::styled(" › ", Style::new().fg(t().dim)));
-        addr.push(Span::styled(c.to_string(), Style::new().fg(t().soft)));
+        addr.push(dim(" › "));
+        addr.push(fg(c.to_string(), t().soft));
     }
     let addr = fit_spans(addr, tw);
     rows.push((Line::from(addr), Some(InfoHit::Open)));
@@ -710,40 +685,25 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
         .unwrap_or_else(|| shown.to_string());
     for r in wrap(&title_text, tw).into_iter().take(2) {
         rows.push((
-            Line::from(Span::styled(
-                title_text[r].to_string(),
-                Style::new().fg(t().accent).bold().underlined(),
-            )),
+            Line::from(bold(title_text[r].to_string(), t().accent).underlined()),
             Some(InfoHit::Open),
         ));
     }
     if let Some(c) = &card {
-        let mut facts = vec![Span::styled(
-            c.site.clone(),
-            Style::new().fg(t().accent2).bold(),
-        )];
+        let mut facts = vec![bold(c.site.clone(), t().accent2)];
         for m in card_meta(c) {
-            facts.push(Span::styled(format!(" · {m}"), Style::new().fg(t().dim)));
+            facts.push(dim(format!(" · {m}")));
         }
         rows.push((Line::from(fit_spans(facts, tw)), None));
         for r in wrap(&c.text, tw).into_iter().take(5) {
-            rows.push((
-                Line::from(Span::styled(
-                    c.text[r].to_string(),
-                    Style::new().fg(t().soft),
-                )),
-                None,
-            ));
+            rows.push((Line::from(fg(c.text[r].to_string(), t().soft)), None));
         }
     } else {
         let state = match app.previews.get(&url) {
             Some(Preview::Loading) => "loading the page",
             _ => "no preview of this page",
         };
-        rows.push((
-            Line::from(Span::styled(state, Style::new().fg(t().dim).italic())),
-            None,
-        ));
+        rows.push((Line::from(dim(state).italic()), None));
     }
     while rows.len() < small.map_or(0, |(_, r)| r) {
         rows.push((Line::default(), None));
@@ -764,13 +724,10 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
     rows.push((
         Line::from(vec![
             title("discussion"),
-            Span::styled(
-                match posts.len() {
-                    1 => "posted once".to_string(),
-                    n => format!("posted {n} times"),
-                },
-                Style::new().fg(t().dim),
-            ),
+            dim(match posts.len() {
+                1 => "posted once".to_string(),
+                n => format!("posted {n} times"),
+            }),
         ]),
         None,
     ));
@@ -784,11 +741,8 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
             Line::from(vec![
                 chip((n + 1).to_string(), t().bg, t().accent2),
                 Span::raw(" "),
-                Span::styled(who.clone(), Style::new().fg(nick_color(&who)).bold()),
-                Span::styled(
-                    format!("  {} · {} ago", clock(l.time), age(now - l.time)),
-                    Style::new().fg(t().dim),
-                ),
+                bold(who.clone(), nick_color(&who)),
+                dim(format!("  {} · {} ago", clock(l.time), age(now - l.time))),
             ]),
             Some(jump.clone()),
         ));
@@ -798,10 +752,7 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
             rows.push((
                 Line::from(vec![
                     Span::raw("    "),
-                    Span::styled(
-                        fit_left(text, iw.saturating_sub(4)),
-                        Style::new().fg(t().fg),
-                    ),
+                    fg(fit_left(text, iw.saturating_sub(4)), t().fg),
                 ]),
                 Some(jump.clone()),
             ));
@@ -815,14 +766,14 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
             let rn = nick_of(r);
             rows.push((
                 Line::from(vec![
-                    Span::styled("    ↳ ", Style::new().fg(t().line)),
-                    Span::styled(rn.clone(), Style::new().fg(nick_color(&rn))),
-                    Span::styled(
+                    fg("    ↳ ", t().line),
+                    fg(rn.clone(), nick_color(&rn)),
+                    fg(
                         format!(
                             " {}",
                             fit_left(&r.message, iw.saturating_sub(8 + rn.width()))
                         ),
-                        Style::new().fg(t().soft),
+                        t().soft,
                     ),
                 ]),
                 Some(InfoHit::Jump(r.time, r.message.clone())),
@@ -836,19 +787,19 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
         .border_type(BorderType::Rounded)
         .title(Line::from(vec![
             Span::raw(" "),
-            Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
+            fg(format!("{} ", t().glyph), t().accent),
             title("link"),
         ]))
         .title_bottom(
             Line::from(vec![
-                Span::styled(" o ", Style::new().fg(t().accent).bold()),
-                Span::styled("open  ", Style::new().fg(t().dim)),
-                Span::styled("y ", Style::new().fg(t().accent).bold()),
-                Span::styled("copy  ", Style::new().fg(t().dim)),
-                Span::styled("j 1-5 ", Style::new().fg(t().accent).bold()),
-                Span::styled("jump  ", Style::new().fg(t().dim)),
-                Span::styled("Esc ", Style::new().fg(t().accent).bold()),
-                Span::styled("close ", Style::new().fg(t().dim)),
+                bold(" o ", t().accent),
+                dim("open  "),
+                bold("y ", t().accent),
+                dim("copy  "),
+                bold("j 1-5 ", t().accent),
+                dim("jump  "),
+                bold("Esc ", t().accent),
+                dim("close "),
             ])
             .right_aligned(),
         )
@@ -913,10 +864,7 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
     let mut rows: Vec<Line> = Vec::new();
     let topic = b.title.split_whitespace().collect::<Vec<_>>().join(" ");
     if topic.is_empty() {
-        rows.push(Line::from(Span::styled(
-            "no topic",
-            Style::new().fg(t().dim).italic(),
-        )));
+        rows.push(Line::from(dim("no topic").italic()));
     }
     match &app.topic_edit {
         // The edited text on an input field, with a block cursor.
@@ -954,16 +902,10 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
     let changes: Vec<&model::Line> = b.lines.iter().rev().filter(|l| l.topic).collect();
     rows.push(Line::from(vec![
         title("history"),
-        Span::styled(
-            format!("{} changes", changes.len()),
-            Style::new().fg(t().dim),
-        ),
+        dim(format!("{} changes", changes.len())),
     ]));
     if changes.is_empty() {
-        rows.push(Line::from(Span::styled(
-            "no changes in the backlog",
-            Style::new().fg(t().dim).italic(),
-        )));
+        rows.push(Line::from(dim("no changes in the backlog").italic()));
     }
     for l in changes {
         let when = Local
@@ -980,7 +922,7 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
         let text_w = inner_w.saturating_sub(head.width()).max(10);
         for (i, r) in wrap(&l.message, text_w).into_iter().enumerate() {
             let lead = if i == 0 {
-                Span::styled(head.clone(), Style::new().fg(t().dim))
+                dim(head.clone())
             } else {
                 Span::raw(" ".repeat(head.width()))
             };
@@ -988,13 +930,10 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
             let mut v = vec![lead];
             match text.strip_prefix(who.as_str()).filter(|_| i == 0) {
                 Some(rest) => {
-                    v.push(Span::styled(
-                        who.clone(),
-                        Style::new().fg(nick_color(&who)).bold(),
-                    ));
-                    v.push(Span::styled(rest.to_string(), Style::new().fg(t().soft)));
+                    v.push(bold(who.clone(), nick_color(&who)));
+                    v.push(fg(rest.to_string(), t().soft));
                 }
-                None => v.push(Span::styled(text.to_string(), Style::new().fg(t().soft))),
+                None => v.push(fg(text.to_string(), t().soft)),
             }
             rows.push(Line::from(v));
         }
@@ -1005,23 +944,23 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
         .border_type(BorderType::Rounded)
         .title(Line::from(vec![
             Span::raw(" "),
-            Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
+            fg(format!("{} ", t().glyph), t().accent),
             title(&format!("topic of {}", b.name())),
         ]))
         .title_bottom(
             Line::from(if app.topic_edit.is_some() {
                 vec![
-                    Span::styled(" Enter ", Style::new().fg(t().accent).bold()),
-                    Span::styled("set the topic  ", Style::new().fg(t().dim)),
-                    Span::styled("Esc ", Style::new().fg(t().accent).bold()),
-                    Span::styled("stop editing ", Style::new().fg(t().dim)),
+                    bold(" Enter ", t().accent),
+                    dim("set the topic  "),
+                    bold("Esc ", t().accent),
+                    dim("stop editing "),
                 ]
             } else {
                 vec![
-                    Span::styled(" e ", Style::new().fg(t().accent).bold()),
-                    Span::styled("or a click edits  ", Style::new().fg(t().dim)),
-                    Span::styled("any other key ", Style::new().fg(t().accent).bold()),
-                    Span::styled("closes ", Style::new().fg(t().dim)),
+                    bold(" e ", t().accent),
+                    dim("or a click edits  "),
+                    bold("any other key ", t().accent),
+                    dim("closes "),
                 ]
             })
             .right_aligned(),
@@ -1050,8 +989,7 @@ pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
         (None, Conn::Up(v)) => format!(" connected to WeeChat {v} "),
         _ => String::new(),
     };
-    let block = panel(title("settings"))
-        .title_bottom(Line::from(Span::styled(foot, Style::new().fg(t().dim))));
+    let block = panel(title("settings")).title_bottom(Line::from(dim(foot)));
     let inner = block.inner(left);
     f.render_widget(block, left);
     let [tabs, _, body] = Layout::horizontal([
@@ -1068,7 +1006,7 @@ pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
         };
         let on = i == page.tab;
         let line = Line::from(vec![
-            Span::styled(if on { "▌ " } else { "  " }, Style::new().fg(t().accent)),
+            fg(if on { "▌ " } else { "  " }, t().accent),
             Span::styled(
                 *name,
                 if on {
@@ -1109,9 +1047,9 @@ pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
         let on = i == sel;
         let switch = |on: bool| {
             if on {
-                Span::styled("● on", Style::new().fg(t().success).bold())
+                bold("● on", t().success)
             } else {
-                Span::styled("○ off", Style::new().fg(t().dim))
+                dim("○ off")
             }
         };
         let editing = app.editing.as_ref().filter(|_| on);
@@ -1129,14 +1067,14 @@ pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
                 false,
             ),
             Value::Text(field) => (chip(field(&mut ui).clone(), t().bg, t().accent), false),
-            Value::Ignored(_) => (Span::styled("× remove", Style::new().fg(t().error)), false),
-            Value::Ignore => (Span::styled("+ add", Style::new().fg(t().accent)), false),
+            Value::Ignored(_) => (fg("× remove", t().error), false),
+            Value::Ignore => (fg("+ add", t().accent), false),
         };
         let label = fit_left(&row.label, label_w);
         let pad = label_w.saturating_sub(label.width()) + 1;
-        let mut spans = vec![Span::styled(
+        let mut spans = vec![fg(
             format!(" {label}{}", " ".repeat(pad)),
-            Style::new().fg(if on { t().bright } else { t().fg }),
+            if on { t().bright } else { t().fg },
         )];
         let x = r.x + label_w as u16 + 2;
         let w = value.width() as u16;
@@ -1158,10 +1096,7 @@ pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
         hit(r.x, r.width, Hit::Row(i));
         let used = Line::from(spans.clone()).width();
         let gap = (label_w + 24).saturating_sub(used).max(2);
-        spans.push(Span::styled(
-            format!("{}{}", " ".repeat(gap), row.key),
-            Style::new().fg(t().dim),
-        ));
+        spans.push(dim(format!("{}{}", " ".repeat(gap), row.key)));
         let bg = if on { t().overlay } else { t().surface };
         f.render_widget(
             Paragraph::new(Line::from(spans)).style(Style::new().bg(bg)),
@@ -1195,8 +1130,8 @@ pub(super) fn keys_panel() -> Paragraph<'static> {
         .iter()
         .map(|(k, what)| {
             Line::from(vec![
-                Span::styled(format!("{k:<16}"), Style::new().fg(t().accent).bold()),
-                Span::styled(*what, Style::new().fg(t().fg)),
+                bold(format!("{k:<16}"), t().accent),
+                fg(*what, t().fg),
             ])
         })
         .collect();

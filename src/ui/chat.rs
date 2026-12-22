@@ -7,21 +7,19 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             ""
         };
-        let p = Paragraph::new(Span::styled(hint, Style::new().fg(t().warning)));
+        let p = Paragraph::new(fg(hint, t().warning));
         f.render_widget(p.block(panel(title("chat"))), area);
         return;
     };
     // The chat is a box with the name of the buffer and its numbers, also in minimal mode.
     let glyph = if b.kind == "private" { "@" } else { "" };
     let block = panel(Line::from(vec![
-        Span::styled(
-            format!(" {glyph}{} ", b.name()),
-            Style::new().fg(t().bright).bold(),
-        ),
-        Span::styled(
-            format!("{} members · {} lines ", b.nicks.len(), b.lines.len()),
-            Style::new().fg(t().dim),
-        ),
+        bold(format!(" {glyph}{} ", b.name()), t().bright),
+        dim(format!(
+            "{} members · {} lines ",
+            b.nicks.len(),
+            b.lines.len()
+        )),
     ]));
     let inner = block.inner(area);
     let playing = app
@@ -395,10 +393,7 @@ pub fn chat_rows(
         .peekable();
     let lead_n = lead_w(ui);
     let lead = || match ui.style {
-        MsgStyle::Rail => vec![
-            Span::raw(" ".repeat(nick_w(ui) - 1)),
-            Span::styled(RAIL, Style::new().fg(t().line)),
-        ],
+        MsgStyle::Rail => vec![Span::raw(" ".repeat(nick_w(ui) - 1)), fg(RAIL, t().line)],
         _ => vec![Span::raw(" ".repeat(lead_n))],
     };
     let time_cols = if ui.style == MsgStyle::Rail {
@@ -654,11 +649,8 @@ pub(super) fn fold_row(run: &[&model::Line], lead: &dyn Fn() -> Vec<Span<'static
         who.push_str(&format!(" +{}", names.len() - 4));
     }
     let mut spans = lead();
-    spans.push(Span::styled("⇄ ", Style::new().fg(t().accent2)));
-    spans.push(Span::styled(
-        format!("{}: {who}", parts.join(", ")),
-        Style::new().fg(t().dim).italic(),
-    ));
+    spans.push(fg("⇄ ", t().accent2));
+    spans.push(dim(format!("{}: {who}", parts.join(", "))).italic());
     Row::new(Line::from(spans))
 }
 
@@ -696,9 +688,9 @@ pub(super) fn new_rule(width: usize) -> Row {
     let label = " new messages ";
     let left = width.saturating_sub(label.width() + 2);
     Row::new(Line::from(vec![
-        Span::styled("─".repeat(left), Style::new().fg(t().error)),
-        Span::styled(label, Style::new().fg(t().error).bold()),
-        Span::styled("──", Style::new().fg(t().error)),
+        fg("─".repeat(left), t().error),
+        bold(label, t().error),
+        fg("──", t().error),
     ]))
 }
 
@@ -781,21 +773,18 @@ pub(super) fn quote_row(
     lead: &dyn Fn() -> Vec<Span<'static>>,
 ) -> Row {
     let mut spans = lead();
-    let dim = Style::new().fg(t().dim);
-    spans.push(Span::styled("╭ ", Style::new().fg(t().line)));
+    let quiet = Style::new().fg(t().dim);
+    spans.push(fg("╭ ", t().line));
     let Some(p) = parent else {
-        spans.push(Span::styled("an older message", dim.italic()));
+        spans.push(Span::styled("an older message", quiet.italic()));
         return Row::new(Line::from(spans));
     };
     let nick = nick_of(p);
-    spans.push(Span::styled(
-        format!("{nick} "),
-        Style::new().fg(nick_color(&nick)),
-    ));
+    spans.push(fg(format!("{nick} "), nick_color(&nick)));
     let used: usize = spans.iter().map(|s| s.width()).sum();
     spans.push(Span::styled(
         fit_left(&p.message, width.saturating_sub(used)),
-        dim,
+        quiet,
     ));
     Row {
         jump: Some((p.time, p.message.clone())),
@@ -828,7 +817,7 @@ pub(super) fn preview_rows(
                 s.style(style)
             }));
         } else {
-            v.push(Span::styled("▎ ", Style::new().fg(edge)));
+            v.push(fg("▎ ", edge));
             v.extend(spans);
         }
         Row::new(Line::from(v))
@@ -858,26 +847,17 @@ pub(super) fn preview_rows(
                 let site = fit_left(&c.site, (room / 2).saturating_sub(2));
                 let meta = card_meta(c);
                 let mut head = vec![
-                    Span::styled(
-                        format!("{} ", crate::icons::site(url, c.video)),
-                        Style::new().fg(t().accent),
-                    ),
-                    Span::styled(site.clone(), Style::new().fg(t().accent2).bold()),
+                    fg(format!("{} ", crate::icons::site(url, c.video)), t().accent),
+                    bold(site.clone(), t().accent2),
                 ];
                 if !meta.is_empty() {
-                    head.push(Span::styled(
-                        fit_left(
-                            &format!("  {}", meta.join(" · ")),
-                            room.saturating_sub(site.width()),
-                        ),
-                        Style::new().fg(t().dim),
-                    ));
+                    head.push(dim(fit_left(
+                        &format!("  {}", meta.join(" · ")),
+                        room.saturating_sub(site.width()),
+                    )));
                 }
                 text.push(head);
-                text.push(vec![Span::styled(
-                    fit_left(&c.title, room),
-                    Style::new().fg(t().bright).bold(),
-                )]);
+                text.push(vec![bold(fit_left(&c.title, room), t().bright)]);
                 if c.video {
                     let state = match playing {
                         Some((u, true)) if u == url => "❚❚ paused · M-p play · M-v full · Esc stop",
@@ -887,15 +867,9 @@ pub(super) fn preview_rows(
                         _ if preview::is_video_site(url) => "▶ open in mpv",
                         _ => "▶ play here · M-v full screen",
                     };
-                    text.push(vec![Span::styled(
-                        fit_left(state, room),
-                        Style::new().fg(t().accent).bold(),
-                    )]);
+                    text.push(vec![bold(fit_left(state, room), t().accent)]);
                 } else if !c.text.is_empty() {
-                    text.push(vec![Span::styled(
-                        fit_left(&c.text, room),
-                        Style::new().fg(t().soft),
-                    )]);
+                    text.push(vec![fg(fit_left(&c.text, room), t().soft)]);
                 }
                 let n = text.len().max(small.map_or(0, |m| m.rows));
                 let mut text = text.into_iter();
@@ -962,9 +936,9 @@ pub(super) fn day_rule(b: &Buffer, time: i64, width: usize) -> Row {
     let left = width.saturating_sub(label.width()) / 2;
     let right = width.saturating_sub(label.width() + left);
     Row::new(Line::from(vec![
-        Span::styled("─".repeat(left), Style::new().fg(t().line)),
-        Span::styled(label, Style::new().fg(t().accent2).bold()),
-        Span::styled("─".repeat(right), Style::new().fg(t().line)),
+        fg("─".repeat(left), t().line),
+        bold(label, t().accent2),
+        fg("─".repeat(right), t().line),
     ]))
 }
 
@@ -1091,7 +1065,7 @@ pub(super) fn line_rows(
             let spans = if i == 0 {
                 let mut v = Vec::new();
                 if timestamps {
-                    v.push(Span::styled(format!("{time} "), Style::new().fg(t().dim)));
+                    v.push(dim(format!("{time} ")));
                 }
                 v.extend([
                     Span::raw(" ".repeat(pad)),
@@ -1158,12 +1132,12 @@ pub(super) fn rail_rows(
                     Span::raw(" ".repeat(pad)),
                     Span::styled(cell.clone(), cell_style),
                     Span::raw(" "),
-                    Span::styled(RAIL, Style::new().fg(rail)),
+                    fg(RAIL, rail),
                 ]
             } else {
                 vec![
                     Span::raw(" ".repeat(rail_w)),
-                    Span::styled(RAIL, Style::new().fg(theme::mix(rail, t().bg, 0.45))),
+                    fg(RAIL, theme::mix(rail, t().bg, 0.45)),
                 ]
             };
             let mut row = text_row(
@@ -1177,8 +1151,7 @@ pub(super) fn rail_rows(
                 let used = row.line.width();
                 row.line
                     .push_span(Span::raw(" ".repeat(width.saturating_sub(used + 5))));
-                row.line
-                    .push_span(Span::styled(clock(l.time), Style::new().fg(t().dim)));
+                row.line.push_span(dim(clock(l.time)));
             }
             if let Some(bg) = tint {
                 row.line = row.line.style(Style::new().bg(bg));
@@ -1227,29 +1200,20 @@ pub(super) fn slack_rows(
                 GLOW_LOW + (GLOW_HIGH - GLOW_LOW) * pulse,
             );
             vec![
-                Span::styled(
-                    format!(" {} ", crate::icons::nick(&t().name)),
-                    Style::new().fg(avatar),
-                ),
+                fg(format!(" {} ", crate::icons::nick(&t().name)), avatar),
                 Span::styled(
                     format!("{a}{nick}{b}"),
                     Style::new().fg(t().bright).bg(glow).bold(),
                 ),
             ]
         } else {
-            let mut v = vec![Span::styled(
-                format!(" {}  ", crate::icons::nick(&t().name)),
-                Style::new().fg(avatar),
-            )];
+            let mut v = vec![fg(format!(" {}  ", crate::icons::nick(&t().name)), avatar)];
             v.extend(nick_spans(&nick, color));
             v
         };
         let nick_w: usize = spans.iter().skip(1).map(|s| s.width()).sum();
         if timestamps {
-            spans.push(Span::styled(
-                format!("  {}", clock(l.time)),
-                Style::new().fg(t().dim),
-            ));
+            spans.push(dim(format!("  {}", clock(l.time))));
         }
         let mut row = Row::new(Line::from(spans));
         row.nick = Some((0, 4 + nick_w, nick.clone()));
@@ -1267,28 +1231,10 @@ pub(super) fn slack_rows(
     let (lead, text_style) = match l.kind {
         Kind::Event => {
             let (icon, c) = event_icon(l);
-            (
-                vec![
-                    Span::raw("  "),
-                    Span::styled(format!("{icon} "), Style::new().fg(c)),
-                ],
-                text_style,
-            )
+            (vec![Span::raw("  "), fg(format!("{icon} "), c)], text_style)
         }
-        Kind::Other => (
-            vec![
-                Span::raw("  "),
-                Span::styled("• ", Style::new().fg(t().line)),
-            ],
-            text_style,
-        ),
-        Kind::Action => (
-            vec![
-                Span::raw("  "),
-                Span::styled("* ", Style::new().fg(color).bold()),
-            ],
-            text_style,
-        ),
+        Kind::Other => (vec![Span::raw("  "), fg("• ", t().line)], text_style),
+        Kind::Action => (vec![Span::raw("  "), bold("* ", color)], text_style),
         _ => (vec![Span::raw(" ".repeat(AVATAR_W))], text_style),
     };
     // A line that is not talk has its time on its first row: 5 cells and a space.
@@ -1316,8 +1262,7 @@ pub(super) fn slack_rows(
             let used = row.line.width();
             row.line
                 .push_span(Span::raw(" ".repeat(width.saturating_sub(used + 5))));
-            row.line
-                .push_span(Span::styled(clock(l.time), Style::new().fg(t().dim)));
+            row.line.push_span(dim(clock(l.time)));
         }
         out.push(row);
     }
@@ -1377,7 +1322,7 @@ pub(super) fn mention_rows(l: &model::Line, text_w: usize, pulse: f32, shine: bo
         };
         before += n;
         out.push(text_row(
-            vec![Span::raw("  "), Span::styled("┃ ", Style::new().fg(bar))],
+            vec![Span::raw("  "), fg("┃ ", bar)],
             (spans, links),
         ));
     }

@@ -184,10 +184,7 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let (name, icon) = (&app.ui.app_name, &app.ui.app_icon);
     let mut left = vec![Span::raw("   ")];
     left.extend(gradient(name, t().accent, t().accent2));
-    left.push(Span::styled(
-        format!(" {icon} "),
-        Style::new().fg(t().accent2),
-    ));
+    left.push(fg(format!(" {icon} "), t().accent2));
     let topic = app
         .buffer()
         .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -195,7 +192,7 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     let topic_x = area.x + Line::from(left.clone()).width() as u16 + 1;
     if let Some(s) = &topic {
         let g = t().glyph;
-        left.push(Span::styled(format!(" {g} "), Style::new().fg(t().accent)));
+        left.push(fg(format!(" {g} "), t().accent));
         left.extend(rainbow(s));
     }
     let (dot, label) = match &app.conn {
@@ -246,10 +243,7 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     // A long error gives way to the tabs. The setup shows it whole.
     let room = area.width.saturating_sub(tabs_w + dm_w + 32) as usize;
     let label = fit_left(&label, room.max(16));
-    right.extend([
-        Span::styled("● ", Style::new().fg(dot)),
-        Span::styled(format!("{label}  "), Style::new().fg(t().soft)),
-    ]);
+    right.extend([fg("● ", dot), fg(format!("{label}  "), t().soft)]);
     right.push(chip(
         Local::now().format("%H:%M").to_string(),
         t().bg,
@@ -323,8 +317,8 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
     };
     let block = panel(Line::from(vec![
         title(net),
-        Span::styled("● ", Style::new().fg(dot)),
-        Span::styled(format!("{state} "), Style::new().fg(t().dim)),
+        fg("● ", dot),
+        dim(format!("{state} ")),
     ]));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -344,10 +338,7 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
         if !rows.is_empty() {
             rows.push((Line::default(), None));
         }
-        let head = Line::from(vec![
-            Span::styled("▾ ", Style::new().fg(t().dim)),
-            Span::styled(name, Style::new().fg(t().soft).bold()),
-        ]);
+        let head = Line::from(vec![dim("▾ "), bold(name, t().soft)]);
         rows.push((head, None));
         for b in list {
             let on = Some(b.full_name.as_str()) == app.current.as_deref();
@@ -367,32 +358,23 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
             };
             let (glyph, name) = match b.kind.as_str() {
                 "channel" => (
-                    Span::styled(
-                        format!(" {} ", crate::icons::channel()),
-                        Style::new().fg(t().dim),
-                    ),
+                    dim(format!(" {} ", crate::icons::channel())),
                     b.name().trim_start_matches(['#', '&']),
                 ),
                 "private" => (
-                    Span::styled(
+                    fg(
                         format!(" {} ", crate::icons::nick(&t().name)),
-                        Style::new().fg(nick_color(b.name())),
+                        nick_color(b.name()),
                     ),
                     b.name(),
                 ),
-                _ => (
-                    Span::styled(
-                        format!(" {} ", crate::icons::server()),
-                        Style::new().fg(t().dim),
-                    ),
-                    b.name(),
-                ),
+                _ => (dim(format!(" {} ", crate::icons::server())), b.name()),
             };
             let room = width.saturating_sub(5 + badge.width());
             let shown = fit_left(name, room);
             let pad = room.saturating_sub(shown.width());
             let mark = if on {
-                Span::styled("▌", Style::new().fg(t().accent))
+                fg("▌", t().accent)
             } else {
                 Span::raw(" ")
             };
@@ -467,13 +449,13 @@ pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(r) = &app.reply else { return };
     let end = " Esc × ";
     let mut spans = vec![
-        Span::styled(" ↳ reply to ", Style::new().fg(t().dim)),
-        Span::styled(r.nick.clone(), Style::new().fg(nick_color(&r.nick)).bold()),
+        dim(" ↳ reply to "),
+        bold(r.nick.clone(), nick_color(&r.nick)),
         Span::raw("  "),
     ];
     let used: usize = spans.iter().map(|s| s.width()).sum::<usize>() + end.width();
     let text = fit_left(&r.text, (area.width as usize).saturating_sub(used));
-    spans.push(Span::styled(text, Style::new().fg(t().soft)));
+    spans.push(fg(text, t().soft));
     f.render_widget(Clear, area);
     f.render_widget(
         Paragraph::new(Line::from(spans)).style(Style::new().bg(t().surface)),
@@ -484,7 +466,7 @@ pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
         width: (end.width() as u16).min(area.width),
         ..area
     };
-    f.render_widget(Span::styled(end, Style::new().fg(t().dim)), x);
+    f.render_widget(dim(end), x);
     app.closers.push((x, "reply".into()));
 }
 
@@ -500,16 +482,13 @@ pub(super) fn prompt(app: &App, width: u16) -> (Span<'static>, Span<'static>) {
     // A narrow nick column gets an icon in place of the channel name.
     let narrow = app.ui.style != MsgStyle::Slack && nick_w(&app.ui) < 10;
     let p = if narrow {
-        Span::styled(
-            crate::icons::talk().to_string(),
-            Style::new().fg(color).bold(),
-        )
+        bold(crate::icons::talk().to_string(), color)
     } else if app.ui.input_chip {
         chip(name, t().bg, color)
     } else {
-        Span::styled(name.to_string(), Style::new().fg(color).bold())
+        bold(name.to_string(), color)
     };
-    (p, Span::styled(" › ", Style::new().fg(t().accent2).bold()))
+    (p, bold(" › ", t().accent2))
 }
 
 // Where WeeChat splits a long message, as char indexes: IRC allows 512 bytes for a line with
@@ -615,7 +594,7 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         } else if start.is_some() {
             vec![
                 Span::raw(" ".repeat(prompt_w.saturating_sub(2))),
-                Span::styled("✂ ", Style::new().fg(t().accent2)),
+                fg("✂ ", t().accent2),
             ]
         } else {
             vec![Span::raw(" ".repeat(prompt_w))]
@@ -626,17 +605,14 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
             theme::mix(t().accent2, t().bright, 0.55)
         };
         let mut spans = lead;
-        spans.push(Span::styled(text.clone(), Style::new().fg(color)));
+        spans.push(fg(text.clone(), color));
         lines.push(Line::from(spans));
     }
     if app.input.is_empty() {
         lines = vec![Line::from(vec![
             prompt.clone(),
             sep.clone(),
-            Span::styled(
-                format!("message {name} {}", t().glyph),
-                Style::new().fg(t().dim).italic(),
-            ),
+            dim(format!("message {name} {}", t().glyph)).italic(),
         ])];
     }
     if parts > 1
@@ -718,20 +694,14 @@ pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         ]
     };
     let mut right = Vec::new();
-    right.push(Span::styled(
-        format!("{} {}", t().glyph, t().name),
-        Style::new().fg(t().accent2),
-    ));
-    right.push(Span::styled(
-        concat!("  tjattui ", env!("CARGO_PKG_VERSION")),
-        Style::new().fg(t().dim),
-    ));
+    right.push(fg(format!("{} {}", t().glyph, t().name), t().accent2));
+    right.push(dim(concat!("  tjattui ", env!("CARGO_PKG_VERSION"))));
     let right = Line::from(right).right_aligned();
     let mut room = (area.width as usize).saturating_sub(right.width());
     let mut spans = Vec::new();
     for (k, label) in keys {
         let key = chip(*k, t().accent, t().overlay);
-        let label = Span::styled(format!(" {label}  "), Style::new().fg(t().dim));
+        let label = dim(format!(" {label}  "));
         room = room.saturating_sub(key.width() + label.width());
         if room == 0 {
             break;

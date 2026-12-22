@@ -4,7 +4,7 @@ use std::ops::Range;
 use chrono::{Local, TimeZone};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Offset, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
@@ -104,19 +104,9 @@ fn nick_color(nick: &str) -> Color {
 // A nick in the look of the theme. Returns the spans and their width.
 fn nick_spans(nick: &str, color: Color) -> Vec<Span<'static>> {
     match t().nick_look {
-        NickLook::Bold => vec![Span::styled(
-            nick.to_string(),
-            Style::new().fg(color).bold(),
-        )],
-        NickLook::Underline => vec![Span::styled(
-            nick.to_string(),
-            Style::new().fg(color).bold().underlined(),
-        )],
-        NickLook::Brackets => vec![
-            Span::styled("‹", Style::new().fg(t().dim)),
-            Span::styled(nick.to_string(), Style::new().fg(color).bold()),
-            Span::styled("›", Style::new().fg(t().dim)),
-        ],
+        NickLook::Bold => vec![bold(nick.to_string(), color)],
+        NickLook::Underline => vec![bold(nick.to_string(), color).underlined()],
+        NickLook::Brackets => vec![dim("‹"), bold(nick.to_string(), color), dim("›")],
         NickLook::Pill => {
             let (a, b) = caps();
             vec![Span::styled(
