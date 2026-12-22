@@ -7,18 +7,15 @@ use ratatui::layout::{Constraint, Layout, Offset, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Scrollbar,
-    ScrollbarOrientation, ScrollbarState, Shadow, Sparkline,
+    Block, BorderType, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Shadow, Sparkline, Wrap,
 };
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
 use tachyonfx::{Interpolation, Motion, fx};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{
-    App, Conn, Drag, ICON_ROW, InfoHit, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
-    hint_label, panel_size,
-};
+use crate::app::{App, Conn, Drag, InfoHit, MENU, PROFILE_TABS, Target, hint_label, panel_size};
 use crate::config::{Air, MsgStyle, PANELS, UiConfig};
 use crate::model::{self, Buffer, Kind};
 use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
@@ -83,6 +80,7 @@ pub const KEYS: [(&str, &str); 41] = [
 ];
 use crate::app::XAct;
 use crate::daily;
+use crate::settings::{self, Hit, Page, SECTIONS, Value};
 use crate::theme::{self, NickLook, Theme};
 use crate::transfer;
 use crate::video;
@@ -180,6 +178,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     DRAWN.with_borrow_mut(Vec::clear);
     app.hits.clear();
     app.spots.clear();
+    app.set_hits.clear();
     app.nick_hits.clear();
     app.edges.clear();
     app.scroll_rects.clear();
@@ -621,14 +620,6 @@ mod tests {
         fix_emoji(&mut new);
         let xs: Vec<u16> = old.diff_iter(&new).map(|(x, _, _)| x).collect();
         assert_eq!(xs, [0, 1, 3, 4, 5, 6, 7]);
-    }
-
-    // A label has its own column of 36 cells, before the key.
-    #[test]
-    fn toggles_fit_their_column() {
-        for (label, _) in crate::app::TOGGLES {
-            assert!(label.width() < 36, "{label}");
-        }
     }
 
     #[test]

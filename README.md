@@ -227,7 +227,7 @@ buffer in tjattui too.
 
 tjattui also asks the terminal for a desktop notification for each private message and
 mention (OSC 777). foot shows it when its window has no focus. Set `notify = false` in `[ui]`
-(or on the `F1` page) to stop it.
+(or on the `F1` page) to stop it, or only `notify_private` or `notify_mentions`.
 
 ## Configuration
 
@@ -239,7 +239,7 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default `~/.config/tjattui/c
 | `url` | Relay address. `TJATTUI_URL` overrides it. |
 | `password_command` | Shell command that prints the relay password. `tjattui setup` sets it to read the file `password` next to the config (mode 600). `TJATTUI_PASSWORD` overrides it. |
 | `[theme]` | Your own colors as 6 hex digits. It shows as the theme `nixos` in the picker. |
-| `[ui]` | Layout, style and filters. The `F1` settings page writes this table. |
+| `[ui]` | Layout, style and filters. The `F1` settings page has nearly all of them and writes this table. |
 
 The password is never in `config.toml`. You can change `password_command` to the command of
 your password manager, for example `pass show weechat-relay`.
@@ -258,7 +258,7 @@ the sites of links that others post see your IP address. Video sites are queried
 Previews do not go to private, loopback or link-local addresses.
 
 To stop all previews, set `previews = false` in `[ui]` (or on the `F1` page). Then tjattui
-connects only to your relay by itself. [SECURITY.md](SECURITY.md)
+connects only to your relay by itself. `preview_videos = false` stops only the cards of videos. [SECURITY.md](SECURITY.md)
 has more.
 
 ## How it is built and tested

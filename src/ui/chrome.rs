@@ -782,8 +782,9 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
 pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let keys: &[(&str, &str)] = if app.settings.is_some() {
         &[
-            ("Up/Down", "move"),
-            ("Space", "toggle"),
+            ("Tab", "section"),
+            ("Up/Down", "row"),
+            ("Left/Right", "change"),
             ("Esc", "close"),
             ("C-c", "quit"),
         ]
@@ -823,12 +824,10 @@ pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         format!("{} {}", t().glyph, t().name),
         Style::new().fg(t().accent2),
     ));
-    if let Conn::Up(v) = &app.conn {
-        right.push(Span::styled(
-            format!("  weechat {v}"),
-            Style::new().fg(t().dim),
-        ));
-    }
+    right.push(Span::styled(
+        concat!("  tjattui ", env!("CARGO_PKG_VERSION")),
+        Style::new().fg(t().dim),
+    ));
     let right = Line::from(right).right_aligned();
     let mut room = (area.width as usize).saturating_sub(right.width());
     let mut spans = Vec::new();

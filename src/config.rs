@@ -50,6 +50,8 @@ pub enum Air {
 }
 
 impl Air {
+    pub const ALL: [Air; 3] = [Air::Off, Air::Pause, Air::Speaker];
+
     pub fn name(self) -> &'static str {
         match self {
             Air::Off => "off",
@@ -120,8 +122,14 @@ pub struct UiConfig {
     pub mentions_here: bool,
     // A desktop notification for a private message or a mention (OSC 777).
     pub notify: bool,
+    pub notify_private: bool,
+    pub notify_mentions: bool,
+    // The pulse of a mention on the screen. It needs effects.
+    pub mention_glow: bool,
     // Download previews of the links that others post.
     pub previews: bool,
+    // The cards of video sites and video files, made with yt-dlp and ffmpeg.
+    pub preview_videos: bool,
     // The cells of the nick column in the classic and rail styles, 3 to 20: with the sidebar,
     // and without it.
     pub nick_width: u16,
@@ -161,7 +169,11 @@ impl Default for UiConfig {
             input_chip: false,
             mentions_here: false,
             notify: true,
+            notify_private: true,
+            notify_mentions: true,
+            mention_glow: true,
             previews: true,
+            preview_videos: true,
             nick_width: 12,
             nick_width_full: 12,
             air: Air::Pause,
@@ -357,7 +369,11 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("input_chip", input_chip, ui.input_chip);
     put!("mentions_here", mentions_here, ui.mentions_here);
     put!("notify", notify, ui.notify);
+    put!("notify_private", notify_private, ui.notify_private);
+    put!("notify_mentions", notify_mentions, ui.notify_mentions);
+    put!("mention_glow", mention_glow, ui.mention_glow);
     put!("previews", previews, ui.previews);
+    put!("preview_videos", preview_videos, ui.preview_videos);
     put!("nick_width", nick_width, ui.nick_width as i64);
     put!(
         "nick_width_full",
@@ -386,6 +402,11 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
         "hidden_buffers",
         hidden_buffers,
         ui.hidden_buffers.iter().collect::<toml_edit::Array>()
+    );
+    put!(
+        "ignored_nicks",
+        ignored_nicks,
+        ui.ignored_nicks.iter().collect::<toml_edit::Array>()
     );
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -508,5 +529,23 @@ mod tests {
             (MsgStyle::Rail, vec!["links".to_string()])
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_the_finer_switches_and_the_ignored_nicks() {
+        let dir = std::env::temp_dir().join(format!("tjattui-finer-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let old = UiConfig::default();
+        let ui = UiConfig {
+            notify_private: false,
+            notify_mentions: false,
+            mention_glow: false,
+            preview_videos: false,
+            ignored_nicks: vec!["linkbot".into()],
+            ..old.clone()
+        };
+        save_ui(&path, &old, &ui).unwrap();
+        assert_eq!(load_ui(&path).unwrap(), ui);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

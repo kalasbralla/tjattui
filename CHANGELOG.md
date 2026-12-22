@@ -7,6 +7,21 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Added
+
+- The `F1` page has sections: layout, sidebar, messages, previews, alerts, look, buffers and
+  ignored nicks. New on the page are the theme, the widths, the space between speakers, the
+  images in a row, the order of the panels and the ignored nicks. `Left` and `Right` change a
+  value, the mouse works, and each row has a help text.
+- Finer switches in `[ui]`: `notify_private` and `notify_mentions`, `preview_videos`, and
+  `mention_glow`. All are on by default.
+
+### Changed
+
+- The right corner of the footer shows the version of tjattui. The version of WeeChat is on the
+  `F1` page.
+- A change of the ignored nicks applies at once, also to the lines that are already there.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

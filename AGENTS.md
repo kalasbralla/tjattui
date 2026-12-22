@@ -161,6 +161,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
 | `src/config.rs` | Reads the config and writes the `[ui]` table back. |
 | `src/setup.rs` | `tjattui setup`: it asks for the relay address and password, tests them with `relay::check` and writes the config and the `password` file (mode 600). It also runs at start when there is no config and stdin is a terminal. |
+| `src/settings.rs` | The sections and rows of the F1 page. `App::settings_act` changes a value, `draw_settings` in ui/popups.rs draws them. |
 | `src/preview.rs` | Downloads links, reads the og tags of web pages and holds the preview cache. |
 | `src/video.rs` | Plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user. |
 | `src/emoji.rs` | The emoji shortcodes and the commands for Tab. |
@@ -197,6 +198,12 @@ must change one, change its line too.
   `MAX_FRAME`. The answer replaces the lines that came before it. Older lines are
   only in the logs of WeeChat, which the relay cannot read. The relay messages use zlib.
 - The `[theme]` keys are 12 color tokens, so Nix can pass an attrset directly.
+- Each new `[ui]` key gets a row in `settings::rows`, with a help text of at most two rows. Only
+  `panel_sizes` has none: a drag sets it. Each change goes through `App::change`, which also
+  makes the thumbnails again or asks for the lines again (`follow_ui`).
+- `notify`, `previews` and `effects` are main switches. The finer keys (`notify_private`,
+  `notify_mentions`, `preview_videos`, `mention_glow`) work only while the main one is on.
+- The footer shows the version of tjattui, and the F1 page the one of WeeChat.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
   file is read-only (from the Nix store), a change lasts until exit.
 - The client saves only the `[ui]` keys that it changed, and it reads the file again on each

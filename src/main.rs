@@ -9,6 +9,7 @@ mod profile;
 mod proto;
 mod react;
 mod relay;
+mod settings;
 mod setup;
 mod theme;
 mod transfer;

@@ -56,7 +56,7 @@ fn app(buffers: Vec<Buffer>) -> App {
     let mut a = App::new(
         unbounded_channel().0,
         UiConfig::default(),
-        std::env::temp_dir().join("tjattui-no-config.toml"),
+        "/dev/null/config.toml".into(),
         ratatui_image::picker::Picker::halfblocks(),
         crate::preview::client().unwrap(),
         unbounded_channel().0,
@@ -105,7 +105,7 @@ fn draws_each_page_at_each_size() {
             a.ui.style = style;
             a.ui.minimal = page % 2 == 0;
             match page {
-                1 => a.settings = Some(9),
+                1 => a.settings = Some(Page { tab: 1, row: 7 }),
                 2 => a.daily = Some(0),
                 3 => a.gallery = true,
                 4 => {
@@ -130,6 +130,59 @@ fn draws_each_page_at_each_size() {
                 for h in [1, 2, 5, 12, 40] {
                     render(&mut a, w, h);
                 }
+            }
+        }
+    }
+}
+
+fn click(a: &mut App, x: u16, y: u16) {
+    a.on_mouse(MouseEvent {
+        kind: MouseEventKind::Down(ratatui::crossterm::event::MouseButton::Left),
+        column: x,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn settings_take_clicks() {
+    let mut a = app(vec![buf("#a", vec![])]);
+    a.settings = Some(Page::default());
+    render(&mut a, 100, 30);
+    let at = |a: &App, h: Hit| a.set_hits.iter().find(|x| x.1 == h).unwrap().0;
+    let r = at(&a, Hit::Tab(2));
+    click(&mut a, r.x, r.y);
+    let rows = render(&mut a, 100, 30);
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("timestamps") && r.contains("● on"))
+    );
+    let r = at(&a, Hit::Act(1));
+    click(&mut a, r.x, r.y);
+    assert!(!a.ui.timestamps);
+    let r = at(&a, Hit::Step(0, 1));
+    assert_eq!(rows[r.y as usize].chars().nth(r.x as usize + 1), Some('›'));
+    click(&mut a, r.x + 1, r.y);
+    assert_eq!(a.ui.style, MsgStyle::Rail);
+    // A click on the name of a row only selects it.
+    let r = at(&a, Hit::Row(1));
+    click(&mut a, r.x + 1, r.y);
+    assert!(!a.ui.timestamps);
+    assert_eq!(a.settings, Some(Page { tab: 2, row: 1 }));
+}
+
+#[test]
+fn settings_show_each_row_and_its_help() {
+    let mut a = app(vec![buf("#a", vec![])]);
+    for tab in 0..SECTIONS.len() {
+        for row in 0..settings::rows(&a, tab).len() {
+            a.settings = Some(Page { tab, row });
+            for (w, h) in [(80, 24), (100, 14), (170, 45)] {
+                let text = render(&mut a, w, h).join(" ");
+                let r = settings::rows(&a, tab).swap_remove(row);
+                assert!(text.contains(&r.label), "{} at {w}x{h}", r.label);
+                let end = r.help.split(' ').next_back().unwrap();
+                assert!(text.contains(end), "{} at {w}x{h}", r.help);
             }
         }
     }
@@ -302,7 +355,12 @@ fn header_and_footer_do_not_overlap() {
         a.ui.minimal = false;
         a.conn = Conn::Up("4.7.1".into());
         let rows = render(&mut a, w, 30);
-        let right = format!("{} {}  weechat 4.7.1", t().glyph, t().name);
+        let right = format!(
+            "{} {}  tjattui {}",
+            t().glyph,
+            t().name,
+            env!("CARGO_PKG_VERSION")
+        );
         let foot = rows[29].trim_end();
         // Below 90 columns the client is minimal, with no footer.
         if w >= 90 {

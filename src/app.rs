@@ -12,30 +12,15 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::config::{self, ImageSize, MsgStyle, PANELS, UiConfig};
+use crate::config::{self, MsgStyle, UiConfig};
 use crate::model::{Buffer, Effect, FIRST_START, Kind, Line, State};
 use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
+use crate::settings::{self, Flag, Hit, Page, Value};
 use crate::theme;
 use crate::transfer::{self, Transfer};
 use crate::ui::Anchor;
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
-
-pub const TOGGLES: [(&str, &str); 13] = [
-    ("minimal: only chat and sidebar", "F4"),
-    ("channel list", "F3"),
-    ("sidebar: the panels at the right", "F2"),
-    ("dashboard: stat row", "F5"),
-    ("timestamps", ""),
-    ("joins, parts and quits", ""),
-    ("hide the links of images", ""),
-    ("nerd font icons", ""),
-    ("animations", ""),
-    ("channel name on a chip in the input", ""),
-    ("mentions panel: open channel only", ""),
-    ("notify: private messages, mentions", ""),
-    ("previews: download posted links", ""),
-];
 
 pub const MENU: [(&str, &str); 10] = [
     ("settings and keys", "F1"),
@@ -172,13 +157,6 @@ pub struct Switcher {
     pub sel: usize,
 }
 
-// The rows of the settings page after the toggles: the message style, then one row per panel.
-pub const STYLE_ROW: usize = TOGGLES.len();
-pub const IMAGE_ROW: usize = STYLE_ROW + 1;
-pub const NAME_ROW: usize = IMAGE_ROW + 1;
-pub const ICON_ROW: usize = NAME_ROW + 1;
-pub const PANEL_ROW: usize = ICON_ROW + 1;
-
 // A rough fuzzy score: the characters of the query in order. Earlier and closer is better.
 pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
     let name = name.to_lowercase();
@@ -227,7 +205,8 @@ pub struct App {
     pub chat_height: usize,
     pub conn: Conn,
     pub ui: UiConfig,
-    pub settings: Option<usize>,
+    pub settings: Option<Page>,
+    pub set_hits: Vec<(Rect, Hit)>,
     pub notice: Option<String>,
     pub quit: bool,
     pub previews: Cache,
@@ -384,6 +363,7 @@ impl App {
             conn: Conn::Connecting,
             ui,
             settings: None,
+            set_hits: Vec::new(),
             notice: None,
             quit: false,
             previews: Cache::default(),
@@ -550,7 +530,12 @@ impl App {
                     }
                 }
                 for a in std::mem::take(&mut self.state.alerts) {
-                    if self.ui.notify && self.shown().any(|b| b.full_name == a.buffer) {
+                    let buffer = self.shown().find(|b| b.full_name == a.buffer);
+                    let on = buffer.is_some_and(|b| match b.kind.as_str() {
+                        "private" => self.ui.notify_private,
+                        _ => self.ui.notify_mentions,
+                    });
+                    if self.ui.notify && on {
                         notify(&a.title, &a.text);
                     }
                 }
@@ -617,7 +602,8 @@ impl App {
         for url in self.previews.want(urls) {
             self.previews.insert(url.clone(), Preview::Loading);
             let (http, images) = (self.http.clone(), self.images.clone());
-            self.fetches.spawn(preview::load(http, url, images));
+            let videos = self.ui.preview_videos;
+            self.fetches.spawn(preview::load(http, url, videos, images));
         }
     }
 
@@ -658,6 +644,7 @@ impl App {
 
     pub fn pulsing(&self) -> bool {
         self.ui.effects
+            && self.ui.mention_glow
             && self
                 .pulse_until
                 .is_some_and(|u| std::time::Instant::now() < u)
@@ -666,7 +653,7 @@ impl App {
     // The glow of mentions: a wave from 0 to 1 every 1.4 s in the 6 s after a new mention or a
     // change of buffer, else a slow soft breath of 3 s up to 0.35.
     pub fn pulse(&self) -> f32 {
-        if !self.ui.effects {
+        if !self.ui.effects || !self.ui.mention_glow {
             return 0.0;
         }
         let s = std::time::SystemTime::now()
@@ -682,7 +669,7 @@ impl App {
 
     // A mention is on screen and breathes, so the loop draws 10 times a second.
     pub fn breathing(&self) -> bool {
-        self.ui.effects && self.mention_shown
+        self.ui.effects && self.ui.mention_glow && self.mention_shown
     }
 
     // The read mark of a buffer, when lines came after it.
@@ -810,14 +797,9 @@ impl App {
         {
             theme::select(i);
         }
-        let size = ui.image_size != self.ui.image_size;
-        self.ui = ui.clone();
+        let old = std::mem::replace(&mut self.ui, ui.clone());
         self.saved = ui;
-        if size {
-            for th in self.previews.images_mut() {
-                **th = preview::image_thumb(&self.picker, th.full.clone(), self.ui.image_size);
-            }
-        }
+        self.follow_ui(&old);
         self.toast("config changed, applied");
     }
 
@@ -844,64 +826,50 @@ impl App {
         });
     }
 
-    pub fn toggle_value(&self, i: usize) -> bool {
-        let u = &self.ui;
-        // One value for each row of TOGGLES, checked by the compiler.
-        let v: [bool; TOGGLES.len()] = [
-            u.minimal,
-            u.buffer_list,
-            u.side_panels,
-            u.stats,
-            u.timestamps,
-            u.joins_parts,
-            u.hide_image_urls,
-            u.nerd_icons,
-            u.effects,
-            u.input_chip,
-            u.mentions_here,
-            u.notify,
-            u.previews,
-        ];
-        v[i]
-    }
-
-    fn toggle(&mut self, i: usize) {
-        let u = &mut self.ui;
-        let v: [&mut bool; TOGGLES.len()] = [
-            &mut u.minimal,
-            &mut u.buffer_list,
-            &mut u.side_panels,
-            &mut u.stats,
-            &mut u.timestamps,
-            &mut u.joins_parts,
-            &mut u.hide_image_urls,
-            &mut u.nerd_icons,
-            &mut u.effects,
-            &mut u.input_chip,
-            &mut u.mentions_here,
-            &mut u.notify,
-            &mut u.previews,
-        ];
-        if let Some(v) = v.into_iter().nth(i) {
-            *v = !*v;
-        }
+    // A change on the settings page or with a key applies at once and goes to the file.
+    fn change(&mut self, f: impl FnOnce(&mut UiConfig)) {
+        let old = self.ui.clone();
+        f(&mut self.ui);
         // A sidebar with no panels left gets the default panels again.
-        if i == 2 && self.ui.side_panels && self.ui.panels.is_empty() {
+        if self.ui.side_panels && !old.side_panels && self.ui.panels.is_empty() {
             self.ui.panels = config::PANELS.iter().map(|p| p.to_string()).collect();
         }
+        self.follow_ui(&old);
         self.save();
     }
 
-    pub fn settings_buffers(&self) -> Vec<&Buffer> {
-        self.state.visible().collect()
+    // What a new [ui] changes beside the next drawing.
+    fn follow_ui(&mut self, old: &UiConfig) {
+        // The thumbnails are made again from the copy for the big view.
+        if old.image_size != self.ui.image_size {
+            for th in self.previews.images_mut() {
+                **th = preview::image_thumb(&self.picker, th.full.clone(), self.ui.image_size);
+            }
+        }
+        if self.ui.preview_videos && !old.preview_videos {
+            self.previews.drop_skipped();
+        }
+        // The model has no ignored lines, so it asks for the lines of each buffer again.
+        if old.ignored_nicks != self.ui.ignored_nicks {
+            self.state.buffers.iter_mut().for_each(|b| b.asked = false);
+            self.send(relay::BUFFERS.to_string());
+        }
+    }
+
+    fn flip(&mut self, flag: Flag) {
+        self.change(|u| {
+            let v = flag(u);
+            *v = !*v;
+        });
     }
 
     fn set_hidden(&mut self, full_name: &str, hidden: bool) {
-        self.ui.hidden_buffers.retain(|n| n != full_name);
-        if hidden {
-            self.ui.hidden_buffers.push(full_name.to_string());
-        }
-        self.save();
+        self.change(|u| {
+            u.hidden_buffers.retain(|n| n != full_name);
+            if hidden {
+                u.hidden_buffers.push(full_name.to_string());
+            }
+        });
     }
 
     fn hide_current(&mut self) {
@@ -928,15 +896,6 @@ impl App {
         self.save();
     }
 
-    fn cycle_style(&mut self) {
-        let i = MsgStyle::ALL
-            .iter()
-            .position(|s| *s == self.ui.style)
-            .unwrap_or(0);
-        self.ui.style = MsgStyle::ALL[(i + 1) % MsgStyle::ALL.len()];
-        self.save();
-    }
-
     // The name and the icon of the header.
     pub fn identity(&self) -> (String, String) {
         (self.ui.app_name.clone(), self.ui.app_icon.clone())
@@ -952,8 +911,8 @@ impl App {
         self.save();
     }
 
-    // The settings row of the name or the icon takes the typed text.
-    fn on_edit_key(&mut self, k: KeyEvent, cursor: usize) {
+    // The settings row in edit takes the typed text.
+    fn on_edit_key(&mut self, k: KeyEvent, page: Page) {
         let Some(text) = self.editing.as_mut() else {
             return;
         };
@@ -966,55 +925,132 @@ impl App {
             KeyCode::Enter => {
                 let v = text.trim().to_string();
                 self.editing = None;
-                if !v.is_empty() {
-                    if cursor == NAME_ROW {
-                        self.ui.app_name = v;
-                    } else {
-                        self.ui.app_icon = v;
-                    }
-                    self.save();
+                if v.is_empty() {
+                    return;
+                }
+                match self.settings_row(page).map(|r| r.value) {
+                    Some(Value::Text(field)) => self.change(|u| *field(u) = v),
+                    Some(Value::Ignore) => self.change(|u| {
+                        if !u.ignored_nicks.iter().any(|n| n.eq_ignore_ascii_case(&v)) {
+                            u.ignored_nicks.push(v);
+                        }
+                    }),
+                    _ => {}
                 }
             }
             _ => {}
         }
     }
 
-    // The thumbnails are made again from the copy for the big view.
-    fn cycle_image_size(&mut self) {
-        let i = self.ui.image_size as usize;
-        let size = ImageSize::ALL[(i + 1) % ImageSize::ALL.len()];
-        self.ui.image_size = size;
-        for th in self.previews.images_mut() {
-            **th = preview::image_thumb(&self.picker, th.full.clone(), size);
-        }
-        self.save();
+    // A buffer can close while the page is open, so the row can be gone.
+    fn settings_row(&self, page: Page) -> Option<settings::Row> {
+        let mut rows = settings::rows(self, page.tab);
+        (page.row < rows.len()).then(|| rows.swap_remove(page.row))
     }
 
-    fn on_settings_key(&mut self, k: KeyEvent, cursor: usize) {
-        let rows = PANEL_ROW + PANELS.len() + self.settings_buffers().len();
+    // Enter (0) or a step to the left (-1) or the right (1) on a row.
+    fn settings_act(&mut self, page: Page, step: i32) {
+        let Some(row) = self.settings_row(page) else {
+            return;
+        };
+        match (row.value, step) {
+            (Value::Switch(flag), 0) => self.flip(flag),
+            (Value::Switch(flag), d) => {
+                if *flag(&mut self.ui) != (d > 0) {
+                    self.flip(flag);
+                }
+            }
+            (Value::Step(_, f), d) => self.change(|u| f(u, if d == 0 { 1 } else { d })),
+            (Value::Theme, d) => {
+                let n = theme::all().len() as i32;
+                let d = if d == 0 { 1 } else { d };
+                theme::select((theme::index() as i32 + d).rem_euclid(n) as usize);
+                self.keep_theme();
+            }
+            (Value::Panel(name), 0) => {
+                self.toggle_panel(name);
+                self.settings_panel(page, name);
+            }
+            (Value::Panel(name), d) => {
+                self.change(|u| {
+                    if let Some(i) = u.panels.iter().position(|p| p == name) {
+                        let to = (i as i32 + d).clamp(0, u.panels.len() as i32 - 1);
+                        u.panels.swap(i, to as usize);
+                    }
+                });
+                self.settings_panel(page, name);
+            }
+            (Value::Buffer(name), d) => {
+                let hidden = self.ui.hidden_buffers.contains(&name);
+                if d == 0 || hidden == (d > 0) {
+                    self.set_hidden(&name, !hidden);
+                }
+            }
+            (Value::Text(field), 0) => self.editing = Some(field(&mut self.ui).clone()),
+            (Value::Ignore, 0) => self.editing = Some(String::new()),
+            (Value::Ignored(nick), 0) => self.change(|u| u.ignored_nicks.retain(|n| *n != nick)),
+            _ => {}
+        }
+    }
+
+    // The cursor stays on a panel that moved.
+    fn settings_panel(&mut self, page: Page, name: &str) {
+        let rows = settings::rows(self, page.tab);
+        let at = |r: &settings::Row| matches!(r.value, Value::Panel(p) if p == name);
+        if let Some(row) = rows.iter().position(at) {
+            self.settings = Some(Page { row, ..page });
+        }
+    }
+
+    fn on_settings_key(&mut self, k: KeyEvent, page: Page) {
+        let last = settings::rows(self, page.tab).len().saturating_sub(1);
+        let tab = |d: usize| Page {
+            tab: (page.tab + d) % settings::SECTIONS.len(),
+            row: 0,
+        };
+        let to = |row: usize| Some(Page { row, ..page });
         match k.code {
             KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('q') => self.settings = None,
-            KeyCode::Up | KeyCode::Char('k') => self.settings = Some(cursor.saturating_sub(1)),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.settings = Some((cursor + 1).min(rows.saturating_sub(1)))
+            KeyCode::Tab => self.settings = Some(tab(1)),
+            KeyCode::BackTab => self.settings = Some(tab(settings::SECTIONS.len() - 1)),
+            KeyCode::Up | KeyCode::Char('k') => self.settings = to(page.row.saturating_sub(1)),
+            KeyCode::Down | KeyCode::Char('j') => self.settings = to((page.row + 1).min(last)),
+            KeyCode::Left | KeyCode::Char('h') => self.settings_act(page, -1),
+            KeyCode::Right | KeyCode::Char('l') => self.settings_act(page, 1),
+            KeyCode::Enter | KeyCode::Char(' ') => self.settings_act(page, 0),
+            _ => {}
+        }
+    }
+
+    fn on_settings_mouse(&mut self, m: MouseEvent, page: Page) {
+        let last = settings::rows(self, page.tab).len().saturating_sub(1);
+        match m.kind {
+            MouseEventKind::ScrollUp => {
+                let row = page.row.saturating_sub(1);
+                (self.editing, self.settings) = (None, Some(Page { row, ..page }));
             }
-            KeyCode::Enter | KeyCode::Char(' ') if cursor < TOGGLES.len() => self.toggle(cursor),
-            KeyCode::Enter | KeyCode::Char(' ') if cursor == STYLE_ROW => self.cycle_style(),
-            KeyCode::Enter | KeyCode::Char(' ') if cursor == IMAGE_ROW => self.cycle_image_size(),
-            KeyCode::Enter if cursor == NAME_ROW => self.editing = Some(self.ui.app_name.clone()),
-            KeyCode::Enter if cursor == ICON_ROW => self.editing = Some(self.ui.app_icon.clone()),
-            KeyCode::Enter | KeyCode::Char(' ') if cursor < PANEL_ROW + PANELS.len() => {
-                self.toggle_panel(PANELS[cursor - PANEL_ROW])
+            MouseEventKind::ScrollDown => {
+                let row = (page.row + 1).min(last);
+                (self.editing, self.settings) = (None, Some(Page { row, ..page }));
             }
-            KeyCode::Enter | KeyCode::Char(' ') => {
-                // The buffer of this row can close while the page is open.
-                let list = self.settings_buffers();
-                let Some(b) = list.get(cursor - PANEL_ROW - PANELS.len()) else {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let Some(hit) = find(&self.set_hits, Position::new(m.column, m.row)) else {
                     return;
                 };
-                let name = b.full_name.clone();
-                let hidden = !self.ui.hidden_buffers.contains(&name);
-                self.set_hidden(&name, hidden);
+                self.editing = None;
+                let to = |row: usize| Page { row, ..page };
+                match hit {
+                    Hit::Tab(tab) => self.settings = Some(Page { tab, row: 0 }),
+                    Hit::Row(i) => self.settings = Some(to(i)),
+                    Hit::Act(i) => {
+                        self.settings = Some(to(i));
+                        self.settings_act(to(i), 0);
+                    }
+                    Hit::Step(i, d) => {
+                        self.settings = Some(to(i));
+                        self.settings_act(to(i), d);
+                    }
+                }
             }
             _ => {}
         }
@@ -1518,12 +1554,12 @@ impl App {
         match i {
             0 => {
                 self.notice = None;
-                self.settings = Some(0);
+                self.settings = Some(Page::default());
             }
-            1 => self.toggle(2),
-            2 => self.toggle(1),
-            3 => self.toggle(0),
-            4 => self.toggle(3),
+            1 => self.flip(|u| &mut u.side_panels),
+            2 => self.flip(|u| &mut u.buffer_list),
+            3 => self.flip(|u| &mut u.minimal),
+            4 => self.flip(|u| &mut u.stats),
             5 => self.hint = Some(String::new()),
             6 => self.theme_picker = Some(theme::index()),
             7 => self.random_theme(),
@@ -1882,7 +1918,8 @@ impl App {
             self.hover = Some(Position::new(m.column, m.row));
             return;
         }
-        if self.settings.is_some() {
+        if let Some(page) = self.settings {
+            self.on_settings_mouse(m, page);
             return;
         }
         if self.viewer.is_some() || self.video_full {
@@ -2320,17 +2357,17 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
-        if let Some(cursor) = self.settings
+        if let Some(page) = self.settings
             && self.editing.is_some()
         {
-            self.on_edit_key(k, cursor);
+            self.on_edit_key(k, page);
             return;
         }
-        if let Some(cursor) = self.settings {
+        if let Some(page) = self.settings {
             if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                 self.quit = true;
             }
-            self.on_settings_key(k, cursor);
+            self.on_settings_key(k, page);
             return;
         }
         if self.viewer.is_some() {
@@ -2536,12 +2573,12 @@ impl App {
             KeyCode::Char('h') if alt => self.hide_current(),
             KeyCode::F(1) => {
                 self.notice = None;
-                self.settings = Some(0);
+                self.settings = Some(Page::default());
             }
-            KeyCode::F(2) => self.toggle(2),
-            KeyCode::F(3) => self.toggle(1),
-            KeyCode::F(4) => self.toggle(0),
-            KeyCode::F(5) => self.toggle(3),
+            KeyCode::F(2) => self.flip(|u| &mut u.side_panels),
+            KeyCode::F(3) => self.flip(|u| &mut u.buffer_list),
+            KeyCode::F(4) => self.flip(|u| &mut u.minimal),
+            KeyCode::F(5) => self.flip(|u| &mut u.stats),
             KeyCode::PageUp => self.scroll += page,
             KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(page),
             KeyCode::Enter => self.submit(),
@@ -2800,7 +2837,8 @@ mod tests {
         let mut a = App::new(
             cmd,
             UiConfig::default(),
-            std::env::temp_dir().join("tjattui-no-config.toml"),
+            // No folder can be made there, so a test never writes a config.
+            "/dev/null/config.toml".into(),
             Picker::halfblocks(),
             preview::client().unwrap(),
             tokio::sync::mpsc::unbounded_channel().0,
@@ -2924,10 +2962,75 @@ mod tests {
     #[test]
     fn the_settings_page_outlives_a_buffer() {
         let (mut a, _sent) = app();
-        a.settings = Some(PANEL_ROW + PANELS.len() + 1);
+        a.settings = Some(Page { tab: 6, row: 1 });
         a.state.buffers.clear();
         press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
         assert!(a.settings.is_some());
+    }
+
+    fn row_at(a: &App, tab: &str, label: &str) -> Page {
+        let tab = settings::SECTIONS.iter().position(|s| *s == tab).unwrap();
+        let rows = settings::rows(a, tab);
+        let row = rows.iter().position(|r| r.label == label).unwrap();
+        Page { tab, row }
+    }
+
+    #[test]
+    fn each_settings_row_changes_its_value() {
+        let (mut a, _sent) = app();
+        for tab in 0..settings::SECTIONS.len() {
+            for row in 0..settings::rows(&a, tab).len() {
+                let page = Page { tab, row };
+                a.settings = Some(page);
+                let r = settings::rows(&a, tab).swap_remove(row);
+                assert!(r.label.chars().count() <= 34, "{}", r.label);
+                assert!(!r.help.is_empty());
+                match r.value {
+                    Value::Switch(flag) => {
+                        press(&mut a, KeyCode::Left, KeyModifiers::NONE);
+                        assert!(!*flag(&mut a.ui), "{}", r.label);
+                        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+                        assert!(*flag(&mut a.ui), "{}", r.label);
+                    }
+                    Value::Step(show, _) => {
+                        let old = show(&a.ui);
+                        press(&mut a, KeyCode::Right, KeyModifiers::NONE);
+                        assert_ne!(show(&a.ui), old, "{}", r.label);
+                        press(&mut a, KeyCode::Left, KeyModifiers::NONE);
+                        assert_eq!(show(&a.ui), old, "{}", r.label);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_move_a_panel_and_follow_it() {
+        let (mut a, _sent) = app();
+        a.settings = Some(row_at(&a, "sidebar", "panel: images"));
+        press(&mut a, KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(a.ui.panels[..2], ["links", "images"]);
+        assert_eq!(a.settings, Some(row_at(&a, "sidebar", "panel: images")));
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(!a.ui.panels.contains(&"images".to_string()));
+        assert_eq!(a.settings, Some(row_at(&a, "sidebar", "panel: images")));
+    }
+
+    #[test]
+    fn settings_ignore_a_nick_and_ask_for_the_lines_again() {
+        let (mut a, mut sent) = app();
+        a.settings = Some(row_at(&a, "ignored", "ignore a nick"));
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        a.on_paste("linkbot");
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!(a.ui.ignored_nicks, ["linkbot"]);
+        assert_eq!(sent.try_recv().unwrap(), relay::BUFFERS);
+        assert!(a.state.buffers.iter().all(|b| !b.asked));
+        a.settings = Some(row_at(&a, "ignored", "linkbot"));
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(a.ui.ignored_nicks.is_empty());
+        assert_eq!(sent.try_recv().unwrap(), relay::BUFFERS);
     }
 
     #[test]

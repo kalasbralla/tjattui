@@ -344,6 +344,11 @@ impl Cache {
         self.map.retain(|_, p| !matches!(p, Preview::Loading));
     }
 
+    // The links with no preview can load again, as the settings changed.
+    pub fn drop_skipped(&mut self) {
+        self.map.retain(|_, p| !matches!(p, Preview::Skip));
+    }
+
     pub fn images_mut(&mut self) -> impl Iterator<Item = &mut Box<Thumb>> {
         self.map.values_mut().filter_map(|p| match p {
             Preview::Image(t) => Some(t),
@@ -979,9 +984,12 @@ async fn card_pics(client: &reqwest::Client, card: &Card) -> Option<Pics> {
     read_image(&mut resp, card.video).await.ok()
 }
 
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
+async fn fetch(client: &reqwest::Client, url: &str, videos: bool) -> Result<Fetch> {
     if !public_url(&reqwest::Url::parse(url)?) {
         bail!("not a public address");
+    }
+    if !videos && is_video_site(url) {
+        return Ok(Fetch::Other);
     }
     let _permit = FETCHES.acquire().await?;
     if is_video_site(url)
@@ -1003,6 +1011,9 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Fetch> {
     }
     if ct.starts_with("video/") {
         drop(resp);
+        if !videos {
+            return Ok(Fetch::Other);
+        }
         let (card, pics) = file_card(url).await;
         return Ok(Fetch::Card(card, pics));
     }
@@ -1028,8 +1039,13 @@ fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
     }
 }
 
-pub async fn load(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>) {
-    let res = fetch(&client, &url).await;
+pub async fn load(
+    client: reqwest::Client,
+    url: String,
+    videos: bool,
+    tx: UnboundedSender<Fetched>,
+) {
+    let res = fetch(&client, &url, videos).await;
     let _ = tx.send((url, res));
 }
 

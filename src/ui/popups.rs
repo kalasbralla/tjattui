@@ -143,6 +143,7 @@ pub(super) fn hover(f: &mut Frame, app: &mut App) {
     };
     let target = nick.is_some()
         || app.hits.iter().any(|(r, _)| r.contains(pos))
+        || app.set_hits.iter().any(|(r, _)| r.contains(pos))
         || app.closers.iter().any(|(r, _)| r.contains(pos))
         || app.info_hits.iter().any(|(r, _)| r.contains(pos))
         || app.tab_hits.iter().any(|(r, _)| r.contains(pos));
@@ -1033,117 +1034,151 @@ pub(super) fn draw_topic(f: &mut Frame, app: &mut App) {
     app.info_rect = Some(rect);
 }
 
-pub(super) fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
-    let section = |s: &str| {
-        ListItem::new(Line::from(Span::styled(
-            s.to_string(),
-            Style::new().fg(t().accent).bold(),
-        )))
-    };
-    let check = |on: bool| {
-        if on {
-            Span::styled("[x] ", Style::new().fg(t().success).bold())
-        } else {
-            Span::styled("[ ] ", Style::new().fg(t().dim))
-        }
-    };
-    let mut items = vec![section("display")];
-    for (i, (label, key)) in TOGGLES.iter().enumerate() {
-        items.push(ListItem::new(Line::from(vec![
-            Span::raw(" "),
-            check(app.toggle_value(i)),
-            Span::styled(format!("{label:<36}"), Style::new().fg(t().fg)),
-            Span::styled(*key, Style::new().fg(t().dim)),
-        ])));
-    }
-    items.push(ListItem::new(Line::from(vec![
-        Span::raw(" "),
-        chip(app.ui.style.name(), t().bg, t().accent2),
-        Span::styled(format!(" {:<30}", "message style"), Style::new().fg(t().fg)),
-        Span::styled("Enter: slack, rail, classic", Style::new().fg(t().dim)),
-    ])));
-    items.push(ListItem::new(Line::from(vec![
-        Span::raw(" "),
-        chip(app.ui.image_size.name(), t().bg, t().accent2),
-        Span::styled(format!(" {:<30}", "image size"), Style::new().fg(t().fg)),
-        Span::styled("Enter: small, medium, large", Style::new().fg(t().dim)),
-    ])));
-    let (name, icon) = app.identity();
-    let cursor_row = app.settings.unwrap_or(0);
-    for (row, label, value) in [(NAME_ROW, "name", name), (ICON_ROW, "icon", icon)] {
-        let edit = app.editing.as_ref().filter(|_| cursor_row == row);
-        let value = match edit {
-            Some(text) => Span::styled(
-                format!(" {text}▏"),
-                Style::new().fg(t().bright).bg(t().overlay).bold(),
-            ),
-            None => chip(value, t().bg, t().accent),
-        };
-        let hint = if edit.is_some() {
-            "type, Enter: keep, Esc: back"
-        } else {
-            "Enter: edit"
-        };
-        let pad = 30usize.saturating_sub(value.width());
-        items.push(ListItem::new(Line::from(vec![
-            Span::raw(" "),
-            value,
-            Span::styled(format!(" {label:<pad$}"), Style::new().fg(t().fg)),
-            Span::styled(hint, Style::new().fg(t().dim)),
-        ])));
-    }
-    items.push(ListItem::new(""));
-    items.push(section("sidebar panels"));
-    for p in PANELS {
-        let on = app.ui.panels.iter().any(|q| q == p);
-        items.push(ListItem::new(Line::from(vec![
-            Span::raw(" "),
-            check(on),
-            Span::styled(format!("{p:<36}"), Style::new().fg(t().fg)),
-            Span::styled("drag the title to move it", Style::new().fg(t().dim)),
-        ])));
-    }
-    items.push(ListItem::new(""));
-    items.push(section("buffers"));
-    for b in app.settings_buffers() {
-        let shown = !app.ui.hidden_buffers.contains(&b.full_name);
-        items.push(ListItem::new(Line::from(vec![
-            Span::raw(" "),
-            check(shown),
-            Span::styled(format!("{:>2} ", b.number), Style::new().fg(t().dim)),
-            Span::styled(format!("{:<25}", b.name()), Style::new().fg(t().fg)),
-            Span::styled(b.full_name.clone(), Style::new().fg(t().dim)),
-        ])));
-    }
-    let cursor = app.settings.unwrap_or(0);
-    // The list has section rows and empty rows that the cursor skips.
-    let selected = if cursor <= ICON_ROW {
-        cursor + 1
-    } else if cursor < PANEL_ROW + PANELS.len() {
-        cursor + 3
-    } else {
-        cursor + 5
-    };
-    let mut block = panel(title("settings"));
-    if let Some(n) = &app.notice {
-        block = block.title_bottom(Line::from(Span::styled(
-            format!(" {n} "),
-            Style::new().fg(t().dim),
-        )));
-    }
-    let list = List::new(items)
-        .block(block)
-        .highlight_style(Style::new().bg(t().overlay).add_modifier(Modifier::BOLD));
-    let mut state = ListState::default().with_selected(Some(selected));
+// F1: the sections at the left, the rows of the open section, and the help of the selected row.
+pub(super) fn draw_settings(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(page) = app.settings else { return };
     let want = keys_width();
-    let keys_w = if area.width >= want + 50 { want } else { 0 };
+    let keys_w = if area.width >= want + 64 { want } else { 0 };
     let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(keys_w)])
-        .spacing(if keys_w > 0 { 1 } else { 0 })
+        .spacing(u16::from(keys_w > 0))
         .areas(area);
-    f.render_stateful_widget(list, left, &mut state);
     if keys_w > 0 {
         f.render_widget(keys_panel(), right);
     }
+    let foot = match (&app.notice, &app.conn) {
+        (Some(n), _) => format!(" {n} "),
+        (None, Conn::Up(v)) => format!(" connected to WeeChat {v} "),
+        _ => String::new(),
+    };
+    let block = panel(title("settings"))
+        .title_bottom(Line::from(Span::styled(foot, Style::new().fg(t().dim))));
+    let inner = block.inner(left);
+    f.render_widget(block, left);
+    let [tabs, _, body] = Layout::horizontal([
+        Constraint::Length(12),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    for (i, name) in SECTIONS.iter().enumerate().take(tabs.height as usize) {
+        let r = Rect {
+            y: tabs.y + i as u16,
+            height: 1,
+            ..tabs
+        };
+        let on = i == page.tab;
+        let line = Line::from(vec![
+            Span::styled(if on { "▌ " } else { "  " }, Style::new().fg(t().accent)),
+            Span::styled(
+                *name,
+                if on {
+                    Style::new().fg(t().bright).bold()
+                } else {
+                    Style::new().fg(t().soft)
+                },
+            ),
+        ]);
+        let bg = if on { t().overlay } else { t().surface };
+        f.render_widget(Paragraph::new(line).style(Style::new().bg(bg)), r);
+        app.set_hits.push((r, Hit::Tab(i)));
+    }
+    let [list, _, help] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(2),
+    ])
+    .areas(body);
+    let rows = settings::rows(app, page.tab);
+    // A buffer can close while the page is open.
+    let sel = page.row.min(rows.len().saturating_sub(1));
+    app.settings = Some(Page { row: sel, ..page });
+    let mut ui = app.ui.clone();
+    let label_w = (list.width as usize).saturating_sub(18).min(34);
+    let skip = (sel + 1).saturating_sub(list.height as usize);
+    for (i, row) in rows
+        .iter()
+        .enumerate()
+        .skip(skip)
+        .take(list.height as usize)
+    {
+        let r = Rect {
+            y: list.y + (i - skip) as u16,
+            height: 1,
+            ..list
+        };
+        let on = i == sel;
+        let switch = |on: bool| {
+            if on {
+                Span::styled("● on", Style::new().fg(t().success).bold())
+            } else {
+                Span::styled("○ off", Style::new().fg(t().dim))
+            }
+        };
+        let editing = app.editing.as_ref().filter(|_| on);
+        let (value, steps) = match &row.value {
+            Value::Switch(flag) => (switch(*flag(&mut ui)), false),
+            Value::Panel(p) => (switch(ui.panels.iter().any(|q| q == p)), false),
+            Value::Buffer(n) => (switch(!ui.hidden_buffers.contains(n)), false),
+            Value::Step(show, _) => (Span::raw(show(&ui)), true),
+            Value::Theme => (Span::raw(t().name.clone()), true),
+            Value::Text(_) | Value::Ignore if editing.is_some() => (
+                Span::styled(
+                    format!(" {}▏", editing.map_or("", |s| s)),
+                    Style::new().fg(t().bright).bg(t().overlay).bold(),
+                ),
+                false,
+            ),
+            Value::Text(field) => (chip(field(&mut ui).clone(), t().bg, t().accent), false),
+            Value::Ignored(_) => (Span::styled("× remove", Style::new().fg(t().error)), false),
+            Value::Ignore => (Span::styled("+ add", Style::new().fg(t().accent)), false),
+        };
+        let label = fit_left(&row.label, label_w);
+        let pad = label_w.saturating_sub(label.width()) + 1;
+        let mut spans = vec![Span::styled(
+            format!(" {label}{}", " ".repeat(pad)),
+            Style::new().fg(if on { t().bright } else { t().fg }),
+        )];
+        let x = r.x + label_w as u16 + 2;
+        let w = value.width() as u16;
+        let mut hit = |x: u16, w: u16, h: Hit| {
+            let r = Rect { x, width: w, ..r }.intersection(r);
+            app.set_hits.push((r, h));
+        };
+        if steps {
+            let arrow = Style::new().fg(t().accent2).bold();
+            hit(x, 2, Hit::Step(i, -1));
+            hit(x + 2 + w, 2, Hit::Step(i, 1));
+            spans.push(Span::styled("‹ ", arrow));
+            spans.push(value.style(Style::new().fg(t().bright).bold()));
+            spans.push(Span::styled(" ›", arrow));
+        } else {
+            hit(x, w, Hit::Act(i));
+            spans.push(value);
+        }
+        hit(r.x, r.width, Hit::Row(i));
+        let used = Line::from(spans.clone()).width();
+        let gap = (label_w + 24).saturating_sub(used).max(2);
+        spans.push(Span::styled(
+            format!("{}{}", " ".repeat(gap), row.key),
+            Style::new().fg(t().dim),
+        ));
+        let bg = if on { t().overlay } else { t().surface };
+        f.render_widget(
+            Paragraph::new(Line::from(spans)).style(Style::new().bg(bg)),
+            r,
+        );
+    }
+    let text = match &app.editing {
+        Some(_) => "Type the text. Enter keeps it, Esc goes back.",
+        None => rows.get(sel).map_or("", |r| r.help),
+    };
+    f.render_widget(
+        Paragraph::new(text)
+            .style(Style::new().fg(t().soft).italic())
+            .wrap(Wrap { trim: true })
+            .block(Block::new().padding(Padding::left(1))),
+        help,
+    );
 }
 
 // The width of the keys panel: a key column of 16 cells, the longest text, and 2 borders and
