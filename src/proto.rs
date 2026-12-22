@@ -516,7 +516,9 @@ pub fn find_urls(s: &str) -> Vec<Range<usize>> {
             .map_or(s.len(), |e| start + e);
         while end > start {
             let last = s[..end].chars().next_back().unwrap();
-            let unbalanced = last == ')' && !s[start..end].contains('(');
+            let count = |c: char| s[start..end].matches(c).count();
+            let unbalanced = (last == ')' && count(')') > count('('))
+                || (last == ']' && count(']') > count('['));
             if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'') || unbalanced {
                 end -= last.len_utf8();
             } else {
@@ -534,6 +536,14 @@ pub fn find_urls(s: &str) -> Vec<Range<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_lose_only_the_brackets_around_them() {
+        let url = |s: &str| s[find_urls(s)[0].clone()].to_string();
+        assert_eq!(url("[https://x.example/a]"), "https://x.example/a");
+        assert_eq!(url("(http://y.example/a_(b))."), "http://y.example/a_(b)");
+        assert_eq!(url("http://y.example/a[1]"), "http://y.example/a[1]");
+    }
 
     #[test]
     fn names_http_and_tls_answers() {

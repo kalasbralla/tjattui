@@ -64,6 +64,10 @@ impl Player {
 
     // SIGSTOP holds ffmpeg where it is. The stream can time out after a long pause.
     pub fn toggle_pause(&mut self) {
+        // ffmpeg does not run yet.
+        if self.pid.load(Ordering::Relaxed) == 0 {
+            return;
+        }
         self.paused = !self.paused;
         self.signal(if self.paused { "-STOP" } else { "-CONT" });
     }
@@ -122,12 +126,23 @@ pub fn filter() -> String {
 
 async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>) -> Result<()> {
     let src = stream_url(url).await?;
+    // A video file can come from anyone, so it gets the limits of its card.
+    let limits: &[&str] = if preview::is_video_site(url) {
+        &[]
+    } else {
+        &[
+            "-protocol_whitelist",
+            preview::MEDIA_PROTOCOLS,
+            "-format_whitelist",
+            preview::MEDIA_FORMATS,
+        ]
+    };
     let mut child = Command::new("ffmpeg")
+        .env("http_proxy", preview::media_proxy().await?)
+        .env_remove("no_proxy")
+        .args(["-nostdin", "-loglevel", "error", "-re"])
+        .args(limits)
         .args([
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-re",
             "-i",
             &src,
             "-an",
@@ -147,6 +162,17 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
         .context("run ffmpeg")?;
     pid.store(child.id().unwrap_or(0), Ordering::Relaxed);
     let mut out = child.stdout.take().context("no ffmpeg stdout")?;
+    // ffmpeg stops when nobody reads its errors, so they are read while it plays.
+    let mut err = child.stderr.take().context("no ffmpeg stderr")?;
+    let errors = tokio::spawn(async move {
+        let mut text = Vec::new();
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = err.read(&mut buf).await {
+            text.extend_from_slice(&buf[..n]);
+            text.drain(..text.len().saturating_sub(4096));
+        }
+        String::from_utf8_lossy(&text).trim().to_string()
+    });
     let mut buf = vec![0u8; (FRAME_W * FRAME_H * 3) as usize];
     loop {
         match out.read_exact(&mut buf).await {
@@ -165,14 +191,10 @@ async fn run(url: &str, id: u64, pid: &AtomicU32, tx: &UnboundedSender<VideoMsg>
             return Ok(());
         }
     }
-    let res = child.wait_with_output().await;
+    let status = child.wait().await;
     pid.store(0, Ordering::Relaxed);
-    let res = res?;
-    if !res.status.success() {
-        bail!(
-            "ffmpeg failed: {}",
-            String::from_utf8_lossy(&res.stderr).trim()
-        );
+    if !status?.success() {
+        bail!("ffmpeg failed: {}", errors.await.unwrap_or_default());
     }
     Ok(())
 }

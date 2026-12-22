@@ -306,6 +306,8 @@ pub struct App {
     // The number of the line on each row of the chat (Buffer::pushed counts them).
     pub chat_lines: Vec<Option<i64>>,
     pub reply: Option<Reply>,
+    // The text of the input before Up brought back a sent line.
+    draft: String,
     last_click: Option<(Position, std::time::Instant)>,
     // The sidebar was on screen in the last draw.
     pub side_shown: bool,
@@ -429,6 +431,7 @@ impl App {
             chat_rect: Rect::default(),
             chat_lines: Vec::new(),
             reply: None,
+            draft: String::new(),
             last_click: None,
             side_shown: true,
             mention_shown: false,
@@ -482,7 +485,12 @@ impl App {
                 self.conn = Conn::Up(version);
                 self.state = State::default();
             }
-            Event::Down(reason) => self.conn = Conn::Down(reason),
+            Event::Down(reason) => {
+                if matches!(self.conn, Conn::Up(_)) {
+                    self.save_marks();
+                }
+                self.conn = Conn::Down(reason);
+            }
             Event::Message(m) => {
                 let before = self.buffer().map(|b| b.pushed);
                 match self.state.apply(
@@ -493,7 +501,14 @@ impl App {
                 ) {
                     Effect::None => {}
                     Effect::RefetchBuffers => self.send(relay::BUFFERS.to_string()),
+                    Effect::FetchLines(mut ptrs) => {
+                        // The open buffer first, so that it shows at once.
+                        let open = self.buffer().map(|b| &b.ptr);
+                        ptrs.sort_by_key(|p| Some(p) != open);
+                        ptrs.iter().for_each(|p| self.send(relay::lines(p)));
+                    }
                     Effect::Resync => {
+                        self.save_marks();
                         self.state = State::default();
                         relay::sync_commands()
                             .into_iter()
@@ -501,6 +516,24 @@ impl App {
                     }
                 }
                 self.scan_offers();
+                // A nick change renames a private buffer.
+                for (old, new) in std::mem::take(&mut self.state.renames) {
+                    if self.current.as_ref() == Some(&old) {
+                        self.current = Some(new.clone());
+                    }
+                    if let Some(mark) = self.read_marks.remove(&old) {
+                        self.read_marks.insert(new.clone(), mark);
+                    }
+                    if self.ui.hidden_buffers.contains(&old) {
+                        self.ui.hidden_buffers.retain(|n| *n != old);
+                        self.set_hidden(&new, true);
+                    }
+                }
+                if self.state.synced.take() == self.current
+                    && let Some(name) = &self.current
+                {
+                    self.marker = self.marker_of(name);
+                }
                 for a in std::mem::take(&mut self.state.alerts) {
                     if self.ui.notify && self.shown().any(|b| b.full_name == a.buffer) {
                         notify(&a.title, &a.text);
@@ -527,6 +560,12 @@ impl App {
                         .or_else(|| self.shown().next())
                         .map(|b| b.full_name.clone());
                     if let Some(name) = pick {
+                        // The text was for the buffer that is gone, not for the next one.
+                        if self.current.is_some() && !self.input.is_empty() {
+                            self.history.push(std::mem::take(&mut self.input));
+                            self.cursor = 0;
+                            self.toast("the buffer is gone, Up brings your text back");
+                        }
                         self.select(name);
                     }
                 }
@@ -559,7 +598,8 @@ impl App {
                     .take(60),
             );
         }
-        for url in preview::wanted(b, &want, &self.previews) {
+        let urls = preview::wanted(b, &want);
+        for url in self.previews.want(urls) {
             self.previews.insert(url.clone(), Preview::Loading);
             let (http, images) = (self.http.clone(), self.images.clone());
             self.fetches.spawn(preview::load(http, url, images));
@@ -630,6 +670,14 @@ impl App {
         self.ui.effects && self.mention_shown
     }
 
+    // The read mark of a buffer, when lines came after it.
+    fn marker_of(&self, full_name: &str) -> Option<i64> {
+        let mark = self.read_marks.get(full_name).copied()?;
+        let mut all = self.state.buffers.iter();
+        let last = all.find(|b| b.full_name == full_name)?.lines.last()?;
+        (last.time > mark).then_some(mark)
+    }
+
     fn select(&mut self, full_name: String) {
         self.follow = None;
         self.anchor = None;
@@ -644,13 +692,7 @@ impl App {
             self.read_marks.insert(name, time);
             let _ = config::save_marks(&config::marks_path(), &self.read_marks);
         }
-        self.marker = self.read_marks.get(&full_name).copied().filter(|m| {
-            self.state
-                .buffers
-                .iter()
-                .find(|b| b.full_name == full_name)
-                .is_some_and(|b| b.lines.last().is_some_and(|l| l.time > *m))
-        });
+        self.marker = self.marker_of(&full_name);
         if let Some(b) = self
             .state
             .buffers
@@ -950,7 +992,11 @@ impl App {
                 self.toggle_panel(PANELS[cursor - PANEL_ROW])
             }
             KeyCode::Enter | KeyCode::Char(' ') => {
-                let b = self.settings_buffers()[cursor - PANEL_ROW - PANELS.len()];
+                // The buffer of this row can close while the page is open.
+                let list = self.settings_buffers();
+                let Some(b) = list.get(cursor - PANEL_ROW - PANELS.len()) else {
+                    return;
+                };
                 let name = b.full_name.clone();
                 let hidden = !self.ui.hidden_buffers.contains(&name);
                 self.set_hidden(&name, hidden);
@@ -1474,7 +1520,7 @@ impl App {
     fn on_menu_key(&mut self, k: KeyEvent) {
         match k.code {
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
-            KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => self.menu = false,
+            KeyCode::Esc | KeyCode::F(10) => self.menu = false,
             KeyCode::Char(c) => {
                 let n = MENU.len();
                 if let Some(i) = (0..n).position(|i| hint_label(i, n) == c.to_string()) {
@@ -1583,8 +1629,14 @@ impl App {
         if next.is_none() && self.hist.is_none() {
             return;
         }
+        if self.hist.is_none() {
+            self.draft = self.input.clone();
+        }
         self.hist = next;
-        self.input = next.map_or_else(String::new, |i| self.history[i].clone());
+        self.input = match next {
+            Some(i) => self.history[i].clone(),
+            None => std::mem::take(&mut self.draft),
+        };
         self.cursor = self.input.chars().count();
     }
 
@@ -1854,12 +1906,15 @@ impl App {
             }
             _ => {}
         }
-        if m.kind == MouseEventKind::Down(MouseButton::Left)
-            && !self.menu
-            && self.switcher.is_none()
-            && self.theme_picker.is_none()
-            && self.search.is_none()
-        {
+        // An open popup takes each click, so nothing behind it gets one.
+        if self.popup_open() {
+            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+                self.hint = None;
+                self.click_popup(pos);
+            }
+            return;
+        }
+        if m.kind == MouseEventKind::Down(MouseButton::Left) {
             if let Some(name) = find(&self.closers, pos) {
                 self.close_panel(&name);
                 return;
@@ -1871,9 +1926,6 @@ impl App {
         }
         // The tabs of the pages, and nicks and buffers on the stats pages, work on each page.
         if m.kind == MouseEventKind::Down(MouseButton::Left)
-            && !self.menu
-            && self.link_info.is_none()
-            && !self.topic_view
             && let Some(t) = find(&self.hits, pos)
             && matches!(t, Target::View(_) | Target::Nick(_) | Target::Buffer(_))
         {
@@ -1923,15 +1975,7 @@ impl App {
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
-            MouseEventKind::Down(MouseButton::Right)
-                if self.chat_rect.contains(pos)
-                    && !self.menu
-                    && !self.topic_view
-                    && self.switcher.is_none()
-                    && self.theme_picker.is_none()
-                    && self.search.is_none()
-                    && self.link_info.is_none() =>
-            {
+            MouseEventKind::Down(MouseButton::Right) if self.chat_rect.contains(pos) => {
                 let line = self.line_at(m.row).zip(self.buffer());
                 if let Some((i, b)) = line {
                     copy_osc52(&b.lines[i].message);
@@ -1940,62 +1984,6 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 self.hint = None;
-                if self.search.is_some() {
-                    match self.menu_rect {
-                        Some(r) if r.contains(pos) => self.go_hit(((m.row - r.y) / 2) as usize),
-                        _ => self.search = None,
-                    }
-                    return;
-                }
-                if self.switcher.is_some() {
-                    match self.menu_rect {
-                        Some(r) if r.contains(pos) => {
-                            let i = (m.row - r.y) as usize;
-                            let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
-                            self.switcher = None;
-                            if let Some(name) = name {
-                                self.select(name);
-                            }
-                        }
-                        _ => self.switcher = None,
-                    }
-                    return;
-                }
-                if self.theme_picker.is_some() {
-                    if let Some(r) = self.menu_rect
-                        && r.contains(pos)
-                    {
-                        theme::select((m.row - r.y) as usize);
-                        self.keep_theme();
-                    }
-                    return;
-                }
-                if self.topic_view {
-                    if self.info_rect.is_some_and(|r| r.contains(pos)) {
-                        if self.topic_edit.is_none() {
-                            self.start_topic_edit();
-                        }
-                    } else {
-                        self.topic_edit = None;
-                        self.topic_view = false;
-                    }
-                    return;
-                }
-                if self.link_info.is_some() {
-                    match find(&self.info_hits, pos) {
-                        Some(h) => self.info_act(h),
-                        None if self.info_rect.is_some_and(|r| r.contains(pos)) => {}
-                        None => self.link_info = None,
-                    }
-                    return;
-                }
-                if self.menu {
-                    match self.menu_rect {
-                        Some(r) if r.contains(pos) => self.menu_action((m.row - r.y) as usize),
-                        _ => self.menu = false,
-                    }
-                    return;
-                }
                 let target = self
                     .hits
                     .iter()
@@ -2036,6 +2024,73 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn popup_open(&self) -> bool {
+        self.menu
+            || self.topic_view
+            || self.switcher.is_some()
+            || self.theme_picker.is_some()
+            || self.search.is_some()
+            || self.link_info.is_some()
+    }
+
+    fn click_popup(&mut self, pos: Position) {
+        if self.search.is_some() {
+            match self.menu_rect {
+                Some(r) if r.contains(pos) => self.go_hit(((pos.y - r.y) / 2) as usize),
+                _ => self.search = None,
+            }
+            return;
+        }
+        if self.switcher.is_some() {
+            match self.menu_rect {
+                Some(r) if r.contains(pos) => {
+                    let i = (pos.y - r.y) as usize;
+                    let name = self.switcher_hits().get(i).map(|b| b.full_name.clone());
+                    self.switcher = None;
+                    if let Some(name) = name {
+                        self.select(name);
+                    }
+                }
+                _ => self.switcher = None,
+            }
+            return;
+        }
+        if self.theme_picker.is_some() {
+            if let Some(r) = self.menu_rect
+                && r.contains(pos)
+            {
+                theme::select((pos.y - r.y) as usize);
+                self.keep_theme();
+            }
+            return;
+        }
+        if self.topic_view {
+            if self.info_rect.is_some_and(|r| r.contains(pos)) {
+                if self.topic_edit.is_none() {
+                    self.start_topic_edit();
+                }
+            } else {
+                self.topic_edit = None;
+                self.topic_view = false;
+            }
+            return;
+        }
+        if self.link_info.is_some() {
+            match find(&self.info_hits, pos) {
+                Some(h) => self.info_act(h),
+                None if self.info_rect.is_some_and(|r| r.contains(pos)) => {}
+                None => self.link_info = None,
+            }
+            return;
+        }
+        if self.menu {
+            match self.menu_rect {
+                Some(r) if r.contains(pos) => self.menu_action((pos.y - r.y) as usize),
+                _ => self.menu = false,
+            }
         }
     }
 
@@ -2200,6 +2255,50 @@ impl App {
         }
     }
 
+    // A paste is one text in the field that is open. A line break becomes a space, so it never
+    // sends a message.
+    pub fn on_paste(&mut self, text: &str) {
+        let text: String = text
+            .replace("\r\n", " ")
+            .chars()
+            .map(|c| {
+                if matches!(c, '\n' | '\r' | '\t') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .filter(|c| !c.is_control())
+            .collect();
+        let insert = |s: &mut String, cur: &mut usize| {
+            let at = s.char_indices().nth(*cur).map_or(s.len(), |(i, _)| i);
+            s.insert_str(at, &text);
+            *cur += text.chars().count();
+        };
+        if let Some(s) = self.editing.as_mut().filter(|_| self.settings.is_some()) {
+            s.push_str(&text);
+        } else if let Some(s) = self.switcher.as_mut() {
+            s.query.push_str(&text);
+            s.sel = 0;
+        } else if let Some(s) = self.search.as_mut() {
+            s.query.push_str(&text);
+            s.sel = 0;
+        } else if let Some((s, cur)) = self.topic_edit.as_mut() {
+            insert(s, cur);
+        } else if !self.popup_open()
+            && self.settings.is_none()
+            && self.viewer.is_none()
+            && self.profile.is_none()
+            && self.daily.is_none()
+            && self.hint.is_none()
+            && !self.video_full
+            && !self.gallery
+        {
+            self.comp = None;
+            insert(&mut self.input, &mut self.cursor);
+        }
+    }
+
     pub fn on_key(&mut self, k: KeyEvent) {
         if k.kind != KeyEventKind::Press {
             return;
@@ -2235,40 +2334,6 @@ impl App {
         }
         if let Some(original) = self.theme_picker {
             self.on_picker_key(k, original);
-            return;
-        }
-        if let Some(back) = self.daily {
-            let n = self.buffer().map_or(0, |b| crate::daily::days(b).len());
-            match k.code {
-                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
-                KeyCode::Left | KeyCode::Char('h') => {
-                    self.daily = Some((back + 1).min(n.saturating_sub(1)))
-                }
-                KeyCode::Right | KeyCode::Char('l') => self.daily = Some(back.saturating_sub(1)),
-                KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(7) => self.daily = None,
-                _ => {}
-            }
-            return;
-        }
-        if self.gallery && self.hint.is_none() {
-            let v = self.panel_scroll.entry("gallery".to_string()).or_insert(0);
-            match k.code {
-                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
-                KeyCode::Char('o') if ctrl_of(&k) => self.hint = Some(String::new()),
-                KeyCode::Esc | KeyCode::Char('q') => self.gallery = false,
-                KeyCode::Char('g') if k.modifiers.contains(KeyModifiers::ALT) => {
-                    self.gallery = false
-                }
-                KeyCode::Up => *v = v.saturating_sub(4),
-                KeyCode::Down => *v += 4,
-                KeyCode::PageUp => *v = v.saturating_sub(16),
-                KeyCode::PageDown => *v += 16,
-                _ => {}
-            }
-            return;
-        }
-        if self.profile.is_some() && self.hint.is_none() {
-            self.on_profile_key(k);
             return;
         }
         if self.menu {
@@ -2318,9 +2383,17 @@ impl App {
                 let n = text.chars().count();
                 match k.code {
                     KeyCode::Enter => {
-                        let topic = text.trim().to_string();
+                        if !matches!(self.conn, Conn::Up(_)) {
+                            self.toast("not connected, the topic is not sent");
+                            return;
+                        }
+                        let topic = match text.trim() {
+                            "" => "-delete".to_string(),
+                            t => t.to_string(),
+                        };
+                        // The channel goes first, as a topic can start with the name of another.
                         if let Some(b) = self.buffer() {
-                            self.send(format!("input {} /topic {topic}", b.ptr));
+                            self.send(format!("input {} /topic {} {topic}", b.ptr, b.channel));
                         }
                         self.toast("topic sent".to_string());
                         self.topic_edit = None;
@@ -2344,7 +2417,11 @@ impl App {
                         text.clear();
                         *cur = 0;
                     }
-                    KeyCode::Char(c) => {
+                    KeyCode::Char(c)
+                        if !k
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    {
                         let i = at(text, *cur);
                         text.insert(i, c);
                         *cur += 1;
@@ -2358,6 +2435,40 @@ impl App {
                 return;
             }
             self.topic_view = false;
+            return;
+        }
+        if let Some(back) = self.daily {
+            let n = self.buffer().map_or(0, |b| crate::daily::days(b).len());
+            match k.code {
+                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+                KeyCode::Left | KeyCode::Char('h') => {
+                    self.daily = Some((back + 1).min(n.saturating_sub(1)))
+                }
+                KeyCode::Right | KeyCode::Char('l') => self.daily = Some(back.saturating_sub(1)),
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(7) => self.daily = None,
+                _ => {}
+            }
+            return;
+        }
+        if self.gallery && self.hint.is_none() {
+            let v = self.panel_scroll.entry("gallery".to_string()).or_insert(0);
+            match k.code {
+                KeyCode::Char('c') if ctrl_of(&k) => self.quit = true,
+                KeyCode::Char('o') if ctrl_of(&k) => self.hint = Some(String::new()),
+                KeyCode::Esc | KeyCode::Char('q') => self.gallery = false,
+                KeyCode::Char('g') if k.modifiers.contains(KeyModifiers::ALT) => {
+                    self.gallery = false
+                }
+                KeyCode::Up => *v = v.saturating_sub(4),
+                KeyCode::Down => *v += 4,
+                KeyCode::PageUp => *v = v.saturating_sub(16),
+                KeyCode::PageDown => *v += 16,
+                _ => {}
+            }
+            return;
+        }
+        if self.profile.is_some() && self.hint.is_none() {
+            self.on_profile_key(k);
             return;
         }
         if let Some(typed) = self.hint.clone() {
@@ -2541,10 +2652,14 @@ pub fn selected_text(
         let x0 = if y == a.y { a.x } else { area.x };
         let x1 = if y == b.y { b.x + 1 } else { area.right() };
         let mut row = String::new();
-        for x in x0..x1 {
-            if let Some(c) = screen.cell(Position::new(x, y)) {
-                row.push_str(c.symbol());
-            }
+        let mut x = x0;
+        while x < x1 {
+            let Some(c) = screen.cell(Position::new(x, y)) else {
+                break;
+            };
+            row.push_str(c.symbol());
+            // A wide symbol covers the cells after it.
+            x += ratatui::buffer::CellWidth::cell_width(c).max(1);
         }
         rows.push(row.trim_end().to_string());
     }
@@ -2670,6 +2785,152 @@ pub fn detach(cmd: &mut Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An app with the open private buffer irc.x.kim and the channel irc.x.#a.
+    fn app() -> (App, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (cmd, sent) = tokio::sync::mpsc::unbounded_channel();
+        let mut a = App::new(
+            cmd,
+            UiConfig::default(),
+            std::env::temp_dir().join("tjattui-no-config.toml"),
+            Picker::halfblocks(),
+            preview::client().unwrap(),
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+        );
+        a.conn = Conn::Up("4".into());
+        for (ptr, name, kind) in [("0x1", "#a", "channel"), ("0x2", "kim", "private")] {
+            a.state.buffers.push(Buffer {
+                ptr: ptr.into(),
+                full_name: format!("irc.x.{name}"),
+                short_name: name.into(),
+                channel: name.into(),
+                kind: kind.into(),
+                asked: true,
+                ..Default::default()
+            });
+        }
+        a.current = Some("irc.x.kim".into());
+        (a, sent)
+    }
+
+    fn buffer_event(id: &str, ptr: &str, name: &str) -> Event {
+        use crate::proto::{Hdata, Item, Message, Obj};
+        Event::Message(Message {
+            id: id.into(),
+            objects: vec![Obj::Hda(Hdata {
+                path: vec!["buffer".into()],
+                items: vec![Item {
+                    pointers: vec![ptr.into()],
+                    values: [("full_name".to_string(), Obj::Str(Some(name.into())))].into(),
+                }],
+            })],
+        })
+    }
+
+    fn press(a: &mut App, code: KeyCode, mods: KeyModifiers) {
+        a.on_key(KeyEvent::new(code, mods));
+    }
+
+    #[test]
+    fn a_private_draft_never_goes_to_another_buffer() {
+        let (mut a, _sent) = app();
+        a.on_paste("only for kim");
+        a.on_relay(buffer_event("_buffer_renamed", "0x2", "irc.x.kim_away"));
+        assert_eq!(a.current.as_deref(), Some("irc.x.kim_away"));
+        assert_eq!(a.input, "only for kim");
+        a.on_relay(buffer_event("_buffer_closing", "0x2", "irc.x.kim_away"));
+        assert_eq!(a.current.as_deref(), Some("irc.x.#a"));
+        assert_eq!(a.input, "");
+        press(&mut a, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(a.input, "only for kim");
+    }
+
+    #[test]
+    fn a_paste_does_not_send() {
+        let (mut a, mut sent) = app();
+        a.on_paste("one\r\ntwo\nthree\u{1b}[31m");
+        assert_eq!(a.input, "one two three[31m");
+        assert!(sent.try_recv().is_err());
+        a.search = Some(Search::default());
+        a.on_paste("find");
+        assert_eq!(a.search.as_ref().unwrap().query, "find");
+        assert_eq!(a.input, "one two three[31m");
+    }
+
+    #[test]
+    fn down_brings_the_draft_back() {
+        let (mut a, _sent) = app();
+        a.history = vec!["old".into()];
+        a.on_paste("draft");
+        press(&mut a, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(a.input, "old");
+        press(&mut a, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(a.input, "draft");
+    }
+
+    #[test]
+    fn the_topic_goes_to_its_own_channel() {
+        let (mut a, mut sent) = app();
+        a.current = Some("irc.x.#a".into());
+        for (text, want) in [
+            ("#rust is nice", "input 0x1 /topic #a #rust is nice"),
+            ("", "input 0x1 /topic #a -delete"),
+        ] {
+            a.topic_view = true;
+            a.topic_edit = Some((text.into(), 0));
+            press(&mut a, KeyCode::Char('a'), KeyModifiers::CONTROL);
+            press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+            assert_eq!(sent.try_recv().unwrap(), want);
+        }
+        a.conn = Conn::Down("gone".into());
+        a.topic_view = true;
+        a.topic_edit = Some(("new".into(), 0));
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(sent.try_recv().is_err());
+        assert!(a.topic_edit.is_some());
+    }
+
+    #[test]
+    fn popups_take_keys_and_clicks_before_the_page_behind_them() {
+        let (mut a, _sent) = app();
+        a.gallery = true;
+        a.menu = true;
+        press(&mut a, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(a.gallery && !a.menu);
+        a.gallery = false;
+        let panels = a.ui.panels.clone();
+        a.closers = vec![(Rect::new(0, 0, 9, 9), panels[0].clone())];
+        a.link_info = Some("https://x.example".into());
+        a.on_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(a.ui.panels, panels);
+        assert!(a.link_info.is_none());
+    }
+
+    #[test]
+    fn the_settings_page_outlives_a_buffer() {
+        let (mut a, _sent) = app();
+        a.settings = Some(PANEL_ROW + PANELS.len() + 1);
+        a.state.buffers.clear();
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(a.settings.is_some());
+    }
+
+    #[test]
+    fn copies_wide_text_without_gaps() {
+        let area = Rect::new(0, 0, 12, 1);
+        let mut screen = ratatui::buffer::Buffer::empty(area);
+        screen.set_string(0, 0, "日本👍ok", ratatui::style::Style::new());
+        let (from, to) = (Position::new(0, 0), Position::new(11, 0));
+        assert_eq!(selected_text(&screen, area, from, to), "日本👍ok");
+    }
 
     #[test]
     fn scores_fuzzy() {

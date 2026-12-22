@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDate, TimeZone, Timelike};
 
@@ -65,12 +65,23 @@ fn word_ok(w: &str) -> bool {
     w.chars().count() >= 4 && w.chars().all(char::is_alphabetic)
 }
 
+// The word in lower case. A nick keeps the signs that are a part of it, as in "ann_:".
+pub fn nick_or_word(w: &str, is_nick: impl Fn(&str) -> bool) -> String {
+    let nick = w.trim_end_matches([':', ',', '.', '!', '?', ';']);
+    let nick = nick.to_lowercase();
+    if is_nick(&nick) {
+        return nick;
+    }
+    w.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
 pub fn day(b: &Buffer, d: NaiveDate) -> Day {
     let mut out = Day::default();
     let mut talkers: HashMap<String, Talker> = HashMap::new();
     let mut words: HashMap<String, usize> = HashMap::new();
     let mut mentioned: HashMap<String, usize> = HashMap::new();
-    let names: Vec<String> = b.nicks.iter().map(|n| n.name.to_lowercase()).collect();
+    let names: HashSet<String> = b.nicks.iter().map(|n| n.name.to_lowercase()).collect();
     for l in b.lines.iter().filter(|l| date(l.time) == Some(d)) {
         if l.kind == Kind::Event {
             match l.prefix.trim() {
@@ -103,9 +114,7 @@ pub fn day(b: &Buffer, d: NaiveDate) -> Day {
         out.links += l.urls.len();
         out.hours[hour] += 1;
         for w in l.message.split_whitespace() {
-            let w = w
-                .trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
+            let w = nick_or_word(w, |n| names.contains(n));
             if names.contains(&w) && w != nick.to_lowercase() {
                 *mentioned.entry(w).or_default() += 1;
             } else if word_ok(&w) {
@@ -156,6 +165,16 @@ mod tests {
             own: false,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn finds_nicks_with_signs() {
+        let known = |n: &str| ["ann", "ann_", "[bo]"].contains(&n);
+        let word = |w| nick_or_word(w, known);
+        assert_eq!(word("Ann_:"), "ann_");
+        assert_eq!(word("[bo],"), "[bo]");
+        assert_eq!(word("(ann)"), "ann");
+        assert_eq!(word("\"hello\"!"), "hello");
     }
 
     #[test]

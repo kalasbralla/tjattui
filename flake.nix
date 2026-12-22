@@ -75,6 +75,7 @@
                 nativeBuildInputs = with pkgs; [
                   tjattui
                   ngircd
+                  ergochat
                   weechat
                   tmux
                 ];

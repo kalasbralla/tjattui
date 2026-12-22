@@ -28,6 +28,8 @@ pub struct Line {
     pub own: bool,
     // A change of the topic (tag irc_topic).
     pub topic: bool,
+    // The number of the line in WeeChat, or -1. In a buffer with free content it is the row.
+    pub num: i64,
     // The IRCv3 message id, and the id of the message that this one replies to.
     pub id: Option<String>,
     pub reply: Option<String>,
@@ -60,6 +62,8 @@ pub struct Buffer {
     pub highlights: usize,
     // Lines pushed so far. The length stops at MAX_LINES, this does not.
     pub pushed: u64,
+    // The lines are asked for, or the buffer is new and has none.
+    pub asked: bool,
 }
 
 impl Buffer {
@@ -73,6 +77,18 @@ impl Buffer {
             self.highlights += 1;
         } else if level >= 1 {
             self.unread += 1;
+        }
+    }
+
+    // Puts a line in the place of the line with its number.
+    fn replace(&mut self, line: Line) -> bool {
+        let old = self.lines.iter_mut().rev();
+        match old.into_iter().find(|l| l.num >= 0 && l.num == line.num) {
+            Some(l) => {
+                *l = line;
+                true
+            }
+            None => false,
         }
     }
 
@@ -102,6 +118,14 @@ impl Buffer {
     }
 
     fn push(&mut self, line: Line) {
+        // In a buffer with free content (as /fset) a row is drawn again, or comes in between.
+        if line.num >= 0 && self.lines.last().is_some_and(|l| l.num >= line.num) {
+            if !self.replace(line.clone()) {
+                let at = self.lines.partition_point(|l| l.num < line.num);
+                self.lines.insert(at, line);
+            }
+            return;
+        }
         self.lines.push(line);
         self.pushed += 1;
         // In steps, so a full buffer does not move all its lines for each new one.
@@ -121,6 +145,10 @@ impl Buffer {
 pub struct State {
     pub buffers: Vec<Buffer>,
     pub alerts: Vec<Alert>,
+    // The old and the new full name of each renamed buffer.
+    pub renames: Vec<(String, String)>,
+    // The full name of the buffer that just got its lines of the sync.
+    pub synced: Option<String>,
 }
 
 // A new private message or mention, for a notification.
@@ -139,6 +167,8 @@ pub const FIRST_START: &str = "";
 pub enum Effect {
     None,
     RefetchBuffers,
+    // The pointers of the buffers that have no lines yet.
+    FetchLines(Vec<String>),
     Resync,
 }
 
@@ -189,12 +219,24 @@ impl State {
                     self.upsert(item, id);
                 }
                 self.buffers.sort_by_key(|b| b.number);
+                if id == "buffers" {
+                    let new = self.buffers.iter_mut().filter(|b| !b.asked);
+                    return Effect::FetchLines(
+                        new.map(|b| {
+                            b.asked = true;
+                            b.ptr.clone()
+                        })
+                        .collect(),
+                    );
+                }
             }
             "_buffer_closing" => {
                 for item in &h.items {
                     self.buffers
                         .retain(|b| Some(&b.ptr) != item.pointers.first());
                 }
+                // The buffers after it get new numbers, with no event for them.
+                return Effect::RefetchBuffers;
             }
             "_buffer_cleared" => {
                 for item in &h.items {
@@ -204,6 +246,13 @@ impl State {
                 }
             }
             "lines" => {
+                // The lines of one buffer. Lines that came since the sync are in them too.
+                let ptr = h.items.first().and_then(|i| i.str("buffer"));
+                if let Some(b) = ptr.and_then(|p| self.get_mut(p)) {
+                    b.lines.clear();
+                    (b.unread, b.highlights) = (0, 0);
+                    self.synced = Some(b.full_name.clone());
+                }
                 for item in &h.items {
                     if let Some((ptr, mut line)) = parse_line(item)
                         && !is_ignored(&line, ignored)
@@ -251,6 +300,15 @@ impl State {
                     self.alerts.extend(alert);
                 }
             }
+            "_buffer_line_data_changed" => {
+                for item in &h.items {
+                    if let Some((ptr, line)) = parse_line(item)
+                        && let Some(b) = self.get_mut(&ptr)
+                    {
+                        b.replace(line);
+                    }
+                }
+            }
             "nicklist" | "_nicklist" => {
                 let mut seen: Vec<String> = Vec::new();
                 for item in &h.items {
@@ -273,10 +331,15 @@ impl State {
                 }
             }
             "_nicklist_diff" => {
+                let mut changed: Vec<&String> = Vec::new();
                 for item in &h.items {
-                    let Some(b) = item.pointers.first().and_then(|p| self.get_mut(p)) else {
+                    let Some(ptr) = item.pointers.first() else {
                         continue;
                     };
+                    let Some(b) = self.get_mut(ptr) else { continue };
+                    if !changed.contains(&ptr) {
+                        changed.push(ptr);
+                    }
                     let Some(n) = parse_nick(item) else { continue };
                     match item.int("_diff").map(|d| d as u8 as char) {
                         Some('+') => b.nicks.push(n),
@@ -288,7 +351,11 @@ impl State {
                         }
                         _ => {}
                     }
-                    b.sort_nicks();
+                }
+                for ptr in changed {
+                    if let Some(b) = self.get_mut(ptr) {
+                        b.sort_nicks();
+                    }
                 }
             }
             _ => {}
@@ -301,17 +368,24 @@ impl State {
             return;
         };
         if self.get(&ptr).is_none() {
+            // WeeChat still sends changes of a buffer after _buffer_closing.
+            if !matches!(id, "buffers" | "_buffer_opened") {
+                return;
+            }
             self.buffers.push(Buffer {
                 ptr: ptr.clone(),
+                asked: id == "_buffer_opened",
                 ..Default::default()
             });
         }
+        let mut renamed = None;
         let b = self.get_mut(&ptr).unwrap();
         if let Some(v) = item.int("number") {
             b.number = v;
         }
         if let Some(v) = item.str("full_name") {
-            b.full_name = proto::strip_colors(v);
+            let old = std::mem::replace(&mut b.full_name, proto::strip_colors(v));
+            renamed = (!old.is_empty() && old != b.full_name).then(|| (old, b.full_name.clone()));
         }
         if let Some(v) = item.str("short_name") {
             b.short_name = proto::strip_colors(v);
@@ -335,6 +409,7 @@ impl State {
             b.server = vars.get("server").cloned().unwrap_or_default();
             b.channel = vars.get("channel").cloned().unwrap_or_default();
         }
+        self.renames.extend(renamed);
     }
 }
 
@@ -415,6 +490,7 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
         highlight: item.int("highlight").unwrap_or(0) != 0,
         own: has("self_msg"),
         topic: has("irc_topic"),
+        num: item.int("id").unwrap_or(-1),
         id: tag("msgid"),
         reply: tag("+draft/reply").or_else(|| tag("+reply")),
     };
@@ -546,6 +622,73 @@ mod tests {
                 alert("irc.x.#a", "bo in #a", "at 4")
             ]
         );
+    }
+
+    // A message about buffers with (pointer, full name).
+    fn about(id: &str, rows: &[(&str, &str)]) -> proto::Message {
+        use proto::{Hdata, Item, Obj};
+        let item = |&(ptr, name): &(&str, &str)| Item {
+            pointers: vec![ptr.into()],
+            values: [("full_name".to_string(), Obj::Str(Some(name.into())))].into(),
+        };
+        proto::Message {
+            id: id.into(),
+            objects: vec![Obj::Hda(Hdata {
+                path: vec!["buffer".into()],
+                items: rows.iter().map(item).collect(),
+            })],
+        }
+    }
+
+    #[test]
+    fn follows_the_changes_of_buffers() {
+        let mut s = State::default();
+        let mut apply = |m: &proto::Message| {
+            let e = s.apply(m, None, &[], &HashMap::new());
+            let names: Vec<String> = s.buffers.iter().map(|b| b.full_name.clone()).collect();
+            (e, names, std::mem::take(&mut s.renames))
+        };
+        let two = about("buffers", &[("0x1", "irc.x.#a"), ("0x2", "irc.x.kim")]);
+        let (e, ..) = apply(&two);
+        assert!(matches!(e, Effect::FetchLines(p) if p == ["0x1", "0x2"]));
+        let (e, ..) = apply(&two);
+        assert!(matches!(e, Effect::FetchLines(p) if p.is_empty()));
+        let (_, names, renames) = apply(&about("_buffer_renamed", &[("0x2", "irc.x.kim_")]));
+        assert_eq!(names, ["irc.x.#a", "irc.x.kim_"]);
+        assert_eq!(renames, [("irc.x.kim".into(), "irc.x.kim_".into())]);
+        let (e, ..) = apply(&about("_buffer_closing", &[("0x1", "irc.x.#a")]));
+        assert!(matches!(e, Effect::RefetchBuffers));
+        let (_, names, _) = apply(&about("_buffer_localvar_removed", &[("0x1", "irc.x.#a")]));
+        assert_eq!(names, ["irc.x.kim_"]);
+    }
+
+    #[test]
+    fn the_sync_replaces_the_lines_that_came_before_it() {
+        let mut s = State {
+            buffers: vec![buffer("0x1", "irc.x.#a", "channel")],
+            ..Default::default()
+        };
+        let marks = HashMap::from([(FIRST_START.to_string(), 0)]);
+        let new = lines("_buffer_line_added", &[("0x1", 2, 1, 0, &[])]);
+        s.apply(&new, None, &[], &marks);
+        let all = lines("lines", &[("0x1", 1, 1, 0, &[]), ("0x1", 2, 1, 0, &[])]);
+        s.apply(&all, None, &[], &marks);
+        assert_eq!((s.buffers[0].lines.len(), s.buffers[0].unread), (2, 2));
+        assert_eq!(s.synced.as_deref(), Some("irc.x.#a"));
+    }
+
+    #[test]
+    fn a_row_with_free_content_is_replaced() {
+        let mut b = Buffer::default();
+        for (num, text) in [(0, "a"), (2, "c"), (0, "A"), (1, "b"), (3, "d")] {
+            b.push(Line {
+                num,
+                message: text.into(),
+                ..Default::default()
+            });
+        }
+        let text: Vec<&str> = b.lines.iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(text, ["A", "b", "c", "d"]);
     }
 
     #[test]

@@ -2,6 +2,7 @@
   lib,
   rustPlatform,
   makeWrapper,
+  cacert,
   ffmpeg-headless,
   yt-dlp,
 }:
@@ -22,6 +23,11 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ./Cargo.lock;
 
   nativeBuildInputs = [ makeWrapper ];
+
+  # The tests start the HTTP client of the previews, which needs CA certificates.
+  preCheck = ''
+    export SSL_CERT_FILE=${cacert}/etc/ssl/certs/ca-bundle.crt
+  '';
 
   # Video cards and inline playback run ffmpeg, ffprobe and yt-dlp. mpv (sound, M-v then m)
   # comes from the PATH of the user. --suffix keeps the tools of the user first.

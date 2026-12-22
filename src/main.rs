@@ -20,7 +20,8 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::StreamExt;
 use ratatui::crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, Event as TermEvent, EventStream,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event as TermEvent, EventStream,
 };
 use ratatui::crossterm::execute;
 use ratatui_image::picker::Picker;
@@ -88,12 +89,16 @@ async fn main() -> Result<()> {
         ..Default::default()
     })
     .unwrap_or_else(|_| Picker::halfblocks());
-    execute!(std::io::stdout(), EnableMouseCapture)?;
+    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     // The hook of ratatui::init restores the screen, but not the mouse mode and the pointer.
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         app::set_pointer(false);
-        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+        let _ = execute!(
+            std::io::stdout(),
+            DisableMouseCapture,
+            DisableBracketedPaste
+        );
         hook(info);
     }));
     let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx, xfer_tx);
@@ -109,6 +114,7 @@ async fn main() -> Result<()> {
                     match ev {
                         TermEvent::Key(k) => app.on_key(k),
                         TermEvent::Mouse(m) => app.on_mouse(m),
+                        TermEvent::Paste(s) => app.on_paste(&s),
                         _ => {}
                     }
                 }
@@ -153,7 +159,11 @@ async fn main() -> Result<()> {
     }
     .await;
     app::set_pointer(false);
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = execute!(
+        std::io::stdout(),
+        DisableMouseCapture,
+        DisableBracketedPaste
+    );
     ratatui::restore();
     result
 }

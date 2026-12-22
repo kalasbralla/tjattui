@@ -13,17 +13,23 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::proto::{self, Message, Obj};
 
-// first_line(*) gives each line that WeeChat keeps in memory, oldest first. WeeChat keeps
-// weechat.history.max_buffer_lines_number lines per buffer, 4096 by default.
+// The lines come after the answer to BUFFERS, one message for each buffer. The lines of all
+// buffers in one message can be larger than MAX_FRAME.
 pub fn sync_commands() -> Vec<String> {
     vec![
         BUFFERS.to_string(),
-        "(lines) hdata buffer:gui_buffers(*)/own_lines/first_line(*)/data \
-         buffer,date,displayed,prefix,message,highlight,notify_level,tags_array"
-            .to_string(),
         "(nicklist) nicklist".to_string(),
         "sync".to_string(),
     ]
+}
+
+// first_line(*) gives each line that WeeChat keeps in memory, oldest first. WeeChat keeps
+// weechat.history.max_buffer_lines_number lines per buffer, 4096 by default.
+pub fn lines(ptr: &str) -> String {
+    format!(
+        "(lines) hdata buffer:{ptr}/own_lines/first_line(*)/data \
+         id,buffer,date,displayed,prefix,message,highlight,notify_level,tags_array"
+    )
 }
 
 const WAIT: Duration = Duration::from_secs(10);

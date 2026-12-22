@@ -430,6 +430,29 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, S
 }
 
 // The three newest file transfers in one row, with their buttons.
+// A short notice for 6 s in the last row, on each page and in each layout.
+pub(super) fn draw_toast(f: &mut Frame, app: &App) {
+    let Some((msg, at)) = &app.toast else { return };
+    let area = f.area();
+    if at.elapsed().as_secs() >= 6 || area.height == 0 {
+        return;
+    }
+    let label = chip(
+        fit_left(msg, (area.width as usize).saturating_sub(4)),
+        t().bg,
+        t().warning,
+    );
+    let w = (label.width() as u16).min(area.width);
+    let r = Rect {
+        x: area.right().saturating_sub(w + 1).max(area.x),
+        y: area.bottom() - 1,
+        width: w,
+        height: 1,
+    };
+    f.render_widget(Clear, r);
+    f.render_widget(label, r);
+}
+
 // The message that you reply to, above the input.
 pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(r) = &app.reply else { return };
@@ -788,14 +811,6 @@ pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     let mut right = Vec::new();
-    if let Some((msg, at)) = &app.toast
-        && at.elapsed().as_secs() < 6
-    {
-        right.push(Span::styled(
-            format!("{msg}   "),
-            Style::new().fg(t().warning).bold(),
-        ));
-    }
     right.push(Span::styled(
         format!("{} {}", t().glyph, t().name),
         Style::new().fg(t().accent2),

@@ -80,9 +80,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
         *per.entry(who.to_lowercase()).or_default() += 1;
         let mine = is(l, nick);
         for w in l.message.split_whitespace() {
-            let w = w
-                .trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase();
+            let w = crate::daily::nick_or_word(w, |n| names.contains_key(n));
             if let Some(name) = names.get(&w) {
                 if mine && w != me {
                     *talks_to.entry(name.clone()).or_default() += 1;

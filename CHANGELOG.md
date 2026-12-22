@@ -7,6 +7,49 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Added
+
+- Replies. `Alt-R` answers the newest message, `Alt-R` again an older one, and a double click
+  answers the message under the mouse. A reply shows the message that it answers, and a click on
+  it jumps there. On a network with IRCv3 message tags the reply names the exact message
+  (`+draft/reply`), so other modern clients show it too. On other networks it is `nick: text`.
+- A reply to one of your messages is a mention, also without your nick in it.
+
+### Changed
+
+- The README is shorter. `docs/relay.md` has the ways to reach a relay, and
+  `docs/troubleshooting.md` the errors.
+- Notices, such as "copied the message", show in minimal mode too.
+
+### Security
+
+- ffmpeg and ffprobe reach only public addresses, also after a redirect. Before, a link to a
+  video could make them open an address in your own network.
+
+### Fixed
+
+- When the other person in a private chat changes nick, the chat stays open. Before, tjattui went
+  to a channel with your unsent text still in the input. When the open buffer closes, the text
+  goes to the history, and `Up` brings it back.
+- A paste with line breaks goes into the input as one line. Before, each line was sent at once.
+- A WeeChat with much history (more than 64 MB) connects. The lines come buffer by buffer now, the
+  open buffer first.
+- The topic editor changes only the topic of its own channel, also when the text starts with
+  `#`. An empty topic deletes it, and without a connection the text stays.
+- The settings page does not crash when a buffer closes while the page is open.
+- A closed buffer does not come back in the channel list, and the numbers of the others are right.
+- The "new messages" line shows also in the first buffer after a start.
+- An open popup takes all clicks and keys, also on the gallery and the profile pages.
+- `Up` and then `Down` keeps the text that you did not send yet.
+- An image that left the cache loads again when you go back to it.
+- A video does not stop when ffmpeg writes many errors.
+- Buffers such as `/fset` draw their rows in place, and a line that a script changes is updated.
+- Mentions of nicks with signs, such as `ann_`, count for the right person.
+- The daily page and large joins are fast in channels with thousands of nicks.
+- A link in brackets loses the closing bracket.
+- Copied text with wide characters has no extra spaces.
+- A change on the `F1` page keeps the comment after the value, and `ui = { ... }` works.
+
 ## [0.2.1] - 2026-12-22
 
 ### Fixed

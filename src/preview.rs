@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
@@ -10,6 +10,7 @@ use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::UnboundedSender;
@@ -315,6 +316,8 @@ pub fn image_thumb(picker: &Picker, full: DynamicImage, size: ImageSize) -> Thum
 pub struct Cache {
     map: HashMap<String, Preview>,
     ready: VecDeque<String>,
+    // The links that the screen and the open buffer want now.
+    wanted: HashSet<String>,
 }
 
 impl Cache {
@@ -330,6 +333,12 @@ impl Cache {
         self.map.get_mut(url)
     }
 
+    // Keeps the images of these links, and gives the links that are not here yet.
+    pub fn want(&mut self, urls: Vec<String>) -> Vec<String> {
+        self.wanted = urls.iter().cloned().collect();
+        urls.into_iter().filter(|u| !self.contains(u)).collect()
+    }
+
     // The downloads stopped, so their links can load again later.
     pub fn drop_loading(&mut self) {
         self.map.retain(|_, p| !matches!(p, Preview::Loading));
@@ -342,14 +351,18 @@ impl Cache {
         })
     }
 
-    // Only MAX_READY previews keep an image. An image pushed out becomes Failed, so it is not
-    // downloaded again. A card pushed out keeps its text.
+    // Only MAX_READY previews keep an image. The oldest one that is not wanted now goes out, and
+    // it can load again later. When all are wanted, the oldest stays out, else it loads forever.
     pub fn insert(&mut self, url: String, p: Preview) {
         if p.thumb().is_some() {
+            let spare = self.ready.iter().position(|u| !self.wanted.contains(u));
             if self.ready.len() == MAX_READY
-                && let Some(old) = self.ready.pop_front()
+                && let Some(old) = self.ready.remove(spare.unwrap_or(0))
             {
                 match self.map.get_mut(&old) {
+                    _ if spare.is_some() => {
+                        self.map.remove(&old);
+                    }
                     Some(Preview::Card(c)) => c.thumb = None,
                     _ => {
                         self.map.insert(old, Preview::Failed);
@@ -391,7 +404,7 @@ fn newest_urls(b: &Buffer) -> impl Iterator<Item = &str> {
 }
 
 // The newest URLs of the buffer, then the URLs on the screen.
-pub fn wanted(b: &Buffer, visible: &[String], cache: &Cache) -> Vec<String> {
+pub fn wanted(b: &Buffer, visible: &[String]) -> Vec<String> {
     let mut urls: Vec<&str> = Vec::new();
     for u in newest_urls(b) {
         if urls.len() == PER_BUFFER {
@@ -406,10 +419,7 @@ pub fn wanted(b: &Buffer, visible: &[String], cache: &Cache) -> Vec<String> {
             urls.push(u);
         }
     }
-    urls.into_iter()
-        .filter(|u| !cache.contains(u))
-        .map(String::from)
-        .collect()
+    urls.into_iter().map(String::from).collect()
 }
 
 fn host(url: &str) -> String {
@@ -723,10 +733,13 @@ pub fn ytdlp_card(json: &[u8]) -> Result<Card> {
 }
 
 async fn tool(cmd: &str, args: &[&str]) -> Result<Vec<u8>> {
+    let proxy = media_proxy().await?;
     let out = timeout(
         TOOL_TIMEOUT,
         Command::new(cmd)
             .args(args)
+            .env("http_proxy", proxy)
+            .env_remove("no_proxy")
             .kill_on_drop(true)
             .stdin(std::process::Stdio::null())
             .output(),
@@ -741,6 +754,62 @@ async fn tool(cmd: &str, args: &[&str]) -> Result<Vec<u8>> {
         );
     }
     Ok(out.stdout)
+}
+
+// ffmpeg and ffprobe look up names and follow redirects themselves. They do it through this
+// proxy, so they reach only public addresses too. It gives the address of the proxy.
+pub async fn media_proxy() -> Result<String> {
+    static PORT: tokio::sync::OnceCell<u16> = tokio::sync::OnceCell::const_new();
+    let port = PORT
+        .get_or_try_init(|| async {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+            let port = listener.local_addr()?.port();
+            tokio::spawn(async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    tokio::spawn(proxy(client));
+                }
+            });
+            anyhow::Ok(port)
+        })
+        .await?;
+    Ok(format!("http://127.0.0.1:{port}"))
+}
+
+async fn proxy(mut client: tokio::net::TcpStream) -> Result<()> {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 16 * 1024 {
+            bail!("the request is too long");
+        }
+        head.push(client.read_u8().await?);
+    }
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let mut words = text.split(' ');
+    let connect = words.next() == Some("CONNECT");
+    let target = words.next().unwrap_or("");
+    let url = if connect {
+        reqwest::Url::parse(&format!("https://{target}"))?
+    } else {
+        reqwest::Url::parse(target)?
+    };
+    let host = url.host_str().context("no host")?;
+    let port = url.port_or_known_default().context("no port")?;
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))
+        .await?
+        .filter(|a| public(a.ip()))
+        .collect();
+    if addrs.is_empty() {
+        client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await?;
+        return Ok(());
+    }
+    let mut server = tokio::net::TcpStream::connect(&addrs[..]).await?;
+    if connect {
+        client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+    } else {
+        server.write_all(&head).await?;
+    }
+    tokio::io::copy_bidirectional(&mut client, &mut server).await?;
+    Ok(())
 }
 
 async fn site_card(client: &reqwest::Client, url: &str) -> Result<Card> {
@@ -771,7 +840,7 @@ async fn site_card(client: &reqwest::Client, url: &str) -> Result<Card> {
 }
 
 // ffmpeg opens the URL itself, so it may not follow a playlist to other hosts or protocols.
-pub const MEDIA_PROTOCOLS: &str = "http,https,tls,tcp";
+pub const MEDIA_PROTOCOLS: &str = "http,https,tls,tcp,httpproxy";
 pub const MEDIA_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,flv,ogg,gif";
 
 // A direct video file: the file name, the duration from ffprobe and a frame from ffmpeg.
@@ -1031,7 +1100,7 @@ pub mod tests {
         let mut cache = Cache::default();
         cache.insert("http://h/10.png".to_string(), Preview::Loading);
         let visible = vec!["http://h/1.png".to_string(), "http://h/a.png".to_string()];
-        let want = wanted(&b, &visible, &cache);
+        let want = cache.want(wanted(&b, &visible));
         let expect: Vec<String> = std::iter::once("a".to_string())
             .chain((3..=31).rev().filter(|&i| i != 10).map(|i| i.to_string()))
             .chain(std::iter::once("1".to_string()))
@@ -1046,8 +1115,14 @@ pub mod tests {
         for i in 0..=MAX_READY {
             cache.insert(format!("u{i}"), image());
         }
-        assert!(matches!(cache.get("u0"), Some(Preview::Failed)));
+        assert!(cache.get("u0").is_none());
         assert!(matches!(cache.get("u1"), Some(Preview::Image(..))));
+        cache.wanted = (2..=33).map(|i| format!("u{i}")).collect();
+        cache.insert("u33".into(), image());
+        assert!(cache.get("u1").is_none());
+        cache.wanted.insert("u34".into());
+        cache.insert("u34".into(), image());
+        assert!(matches!(cache.get("u2"), Some(Preview::Failed)));
         assert!(matches!(cache.get("u32"), Some(Preview::Image(..))));
         assert_eq!(cache.ready.len(), MAX_READY);
     }
@@ -1159,6 +1234,8 @@ pub mod tests {
             thumb: Some(*th),
             rows: IMAGE_ROWS,
         }));
+        cache.wanted = (0..MAX_READY).map(|i| format!("u{i}")).collect();
+        cache.wanted.insert("c".into());
         cache.insert("c".into(), card);
         for i in 0..MAX_READY {
             cache.insert(format!("u{i}"), image());
@@ -1171,6 +1248,26 @@ pub mod tests {
         assert_eq!(host("https://youtube.com:x@evil.example/"), "evil.example");
         assert!(!is_video_site("https://youtube.com:x@evil.example/"));
         assert_eq!(host("https://www.youtube.com/watch?v=1"), "youtube.com");
+    }
+
+    #[tokio::test]
+    async fn the_media_proxy_blocks_private_addresses() {
+        let addr = media_proxy().await.unwrap();
+        for line in [
+            "CONNECT 127.0.0.1:443",
+            "CONNECT [::1]:443",
+            "GET http://localhost:9/a",
+            "GET http://192.168.1.1/admin",
+        ] {
+            let mut s = tokio::net::TcpStream::connect(&addr["http://".len()..])
+                .await
+                .unwrap();
+            let req = format!("{line} HTTP/1.1\r\n\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            assert!(out.starts_with("HTTP/1.1 403"), "{line}: {out}");
+        }
     }
 
     #[test]

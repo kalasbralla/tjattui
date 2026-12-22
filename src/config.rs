@@ -188,6 +188,9 @@ pub struct Settings {
 
 // The time of the last read line of each buffer, kept between runs.
 pub fn marks_path() -> PathBuf {
+    if cfg!(test) {
+        return env::temp_dir().join(format!("tjattui-test-{}.json", std::process::id()));
+    }
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -325,12 +328,17 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     let t = doc
         .entry("ui")
         .or_insert(toml_edit::table())
-        .as_table_mut()
+        .as_table_like_mut()
         .context("ui is not a table")?;
     macro_rules! put {
         ($key:literal, $field:ident, $v:expr) => {
             if old.$field != ui.$field {
-                t[$key] = toml_edit::value($v);
+                // The spaces and the comment after the old value stay.
+                let mut v = toml_edit::Value::from($v);
+                if let Some(old) = t.get($key).and_then(toml_edit::Item::as_value) {
+                    *v.decor_mut() = old.decor().clone();
+                }
+                t.insert($key, v.into());
             }
         };
     }
@@ -371,10 +379,8 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("panel_sizes", panel_sizes, sizes);
     put!("app_name", app_name, ui.app_name.as_str());
     put!("app_icon", app_icon, ui.app_icon.as_str());
-    if old.theme != ui.theme
-        && let Some(name) = &ui.theme
-    {
-        t["theme"] = toml_edit::value(name);
+    if let Some(name) = &ui.theme {
+        put!("theme", theme, name.as_str());
     }
     put!(
         "hidden_buffers",
@@ -412,6 +418,29 @@ mod tests {
         };
         assert_eq!(ui, UiConfig::default());
         Theme::from_config(cfg.theme.unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saves_a_key_with_its_comment() {
+        let path = env::temp_dir().join(format!("tjattui-comment-{}.toml", std::process::id()));
+        let old = UiConfig::default();
+        let new = UiConfig {
+            stats: !old.stats,
+            ..old.clone()
+        };
+        let v = new.stats;
+        for (text, want) in [
+            (
+                "[ui]\nstats = 1 # mine\n",
+                format!("[ui]\nstats = {v} # mine\n"),
+            ),
+            ("ui = { stats = 1 }\n", format!("ui = {{ stats = {v} }}\n")),
+        ] {
+            fs::write(&path, text).unwrap();
+            save_ui(&path, &old, &new).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), want);
+        }
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

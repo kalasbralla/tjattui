@@ -1,6 +1,6 @@
 # IRCv3 in tjattui
 
-Status: proposed on 2026-12-22. No code yet.
+Status: part 1 (replies) is done. The parts 2 to 5 are not started.
 
 ## Goal
 
@@ -63,8 +63,7 @@ Each part is of use without the next one.
 ## Tests
 
 - Unit tests for the tags, the escape, the reactions and the reply rows.
-- The end to end test uses ngircd, which has no message tags. It gets a second server, Ergo, for
-  the parts 1 to 3.
+- The end to end test uses ngircd, which has no message tags, and Ergo, which has them.
 
 Specs: https://ircv3.net/specs/extensions/message-tags,
 https://ircv3.net/specs/client-tags/reply, https://ircv3.net/specs/client-tags/react,

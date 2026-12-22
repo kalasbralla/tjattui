@@ -172,7 +172,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `scripts/seed.py` | The made-up chat. It is a WeeChat Python script. |
 | `scripts/screens.sh` | Makes the README pictures and the demo in `docs/screens`. |
 | `scripts/release-notes.sh` | Prints the changelog section of a tag. `release.yml` uses it. |
-| `tests/e2e.sh` | The end to end test: ngircd, a headless WeeChat and the client in tmux. A new flow of the relay gets a `see` line here. |
+| `tests/e2e.sh` | The end to end test: ngircd, Ergo (IRCv3), a headless WeeChat and the client in tmux. A new flow of the relay gets a `see` line here. |
 | `nix/home-module.nix` | The home-manager module `programs.tjattui`. |
 | `docs/superpowers/specs`, `docs/superpowers/plans` | The designs and plans of the larger features. |
 | `config.example.toml` | All config keys with their defaults. The setup starts a new config from it, and a test reads it. |
@@ -191,8 +191,10 @@ must change one, change its line too.
   override it. The password comes from `password_command`, never from the config file; `tjattui setup`
   keeps it in a separate file.
 - Only plain password auth (`password_hash_algo=plain`). Use wss or a private network for the encryption.
-- The sync asks for `first_line(*)` of each buffer, so the client gets each line that WeeChat
-  keeps in memory (`weechat.history.max_buffer_lines_number`). Older lines are
+- The sync asks for `first_line(*)` of each buffer (`relay::lines`), so the client gets each line
+  that WeeChat keeps in memory (`weechat.history.max_buffer_lines_number`). One request for each
+  buffer, after the answer to `BUFFERS`, because all lines together can be larger than
+  `MAX_FRAME`. The answer replaces the lines that came before it. Older lines are
   only in the logs of WeeChat, which the relay cannot read. The relay messages use zlib.
 - The `[theme]` keys are 12 color tokens, so Nix can pass an attrset directly.
 - The F1 settings page writes `[ui]` with `toml_edit` and keeps the comments of the file. If the
@@ -222,7 +224,8 @@ must change one, change its line too.
 - Links come from other people. So previews do not go to private, loopback, link-local or
   CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
   8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the
-  same time (`FETCHES`). The relay decoder limits the size of a frame (`MAX_FRAME`).
+  same time (`FETCHES`). ffmpeg and ffprobe look up names themselves, so they go through a small
+  proxy on `127.0.0.1` with the same check (`media_proxy`). The relay decoder limits the size of a frame (`MAX_FRAME`).
 
 ### Build and release
 
@@ -309,6 +312,15 @@ must change one, change its line too.
 - A mention on screen breathes: a soft glow of 3 s up to 0.35 (`App::pulse`, `GLOW` for the
   classic and rail styles), drawn 10 times a second while `App::breathing` (about 2 % CPU). The
   6 s after a new mention pulse strongly with the shine.
+- Replies use the IRCv3 tags `msgid` and `+draft/reply`, which WeeChat gives as line tags
+  (`Line::id`, `Line::reply`). The client sends them with `/quote @+draft/reply=... PRIVMSG`
+  (`answer` in app.rs). The text always starts with `nick: `, for the clients that do not show
+  replies, and `chat_rows` hides it under the quote (`quote_row`). Without a `msgid`, or when the
+  own messages have none (no `echo-message`, so WeeChat would not show the text), it is a normal
+  message. The plan for reactions and typing is
+  `docs/superpowers/specs/2026-12-22-ircv3-design.md`.
+- The text of the input belongs to its buffer. When the open buffer goes away, the text goes to
+  the history, never to the next buffer. A paste never sends.
 - Reactions follow the fallback grammar of tjatt (`src/react.rs`): a line `<nick>: <1 to 3
   emoji>` reacts on the newest message of that nick in the 10 minutes and 500 lines before it.
   The reaction line is hidden, and the message gets a row of chips (emoji and count, accent

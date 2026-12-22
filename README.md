@@ -80,6 +80,10 @@ is on the same machine, press Enter at the address.
 - `Ctrl-O` puts a letter on each link and image on the screen. Type it to open one.
 - The mouse works everywhere: click, scroll, resize the columns, select text.
 
+**Talk like today**
+- `Alt-R` or a double click replies to a message. The reply shows what it answers.
+- Replies use the IRCv3 message tags, so other modern clients show them too.
+
 **Read in peace**
 - Joins and parts fold into one row, and an ignore list drops bots.
 - Reactions (`nick: 👍`) become chips under the message.
@@ -170,6 +174,7 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | --- | --- |
 | `Ctrl-K` | Jump to a buffer |
 | `Alt-A` | Open the newest private message, then mentions, then other activity |
+| `Alt-R` | Reply to the newest message, again for an older one |
 | `Ctrl-F` | Search, `Tab` for all buffers |
 | `Ctrl-O` | Open a link or an image with a letter |
 | `Tab` | Complete a nick, a command or an `:emoji` |
@@ -191,6 +196,7 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `Ctrl-N` / `Ctrl-P`, `Alt-Down` / `Alt-Up` | Next / previous buffer |
 | `Alt-1` .. `Alt-0` | Buffer 1 to 10 |
 | `Alt-A` | Next private message, then mention, then other activity |
+| `Alt-R`, double click | Reply to a message, `Alt-R` again for an older one, `Esc` stops |
 | `Alt-H` | Hide the current buffer |
 | `Alt-G` | Gallery of all images |
 | `Alt-U` | Show only the links of the nick typed before the cursor |

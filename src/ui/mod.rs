@@ -205,6 +205,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_picker(f, app);
     draw_switcher(f, app);
     draw_search(f, app);
+    draw_toast(f, app);
     draw_viewer(f, app);
     hover(f, app);
     round_caps(f);

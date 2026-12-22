@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# End to end: ngircd, WeeChat with a relay, and tjattui in tmux, all on 127.0.0.1. `nix flake
+# End to end: ngircd, Ergo (for IRCv3), WeeChat with a relay, and tjattui in tmux, on 127.0.0.1. `nix flake
 # check` runs it on the package. By hand: nix build .#checks.x86_64-linux.e2e -L
-# For a local build, set TJATTUI_BIN. The two ports can change too, for tests in parallel.
+# For a local build, set TJATTUI_BIN. The ports can change too, for tests in parallel.
 set -euo pipefail
 bin=${TJATTUI_BIN:-tjattui}
 irc=${E2E_IRC_PORT:-16667}
+v3=${E2E_V3_PORT:-16668}
 relay=${E2E_RELAY_PORT:-19000}
 dir=$(mktemp -d)
 export LC_ALL=C.UTF-8 HOME=$dir XDG_CONFIG_HOME=$dir/config XDG_STATE_HOME=$dir/state
@@ -71,15 +72,30 @@ weechat-headless --dir "$dir/weechat" -r "/set relay.network.bind_address 127.0.
 pids+=($!)
 wait_port "$relay"
 
-# An IRC user over a plain socket: irc_user <nick>, then from <nick> <target> <text>.
+# An IRC user over a plain socket: irc_user <nick> [port] [channel], then from <nick> <target>
+# <text>. The file <nick> has what the user got.
 declare -A sock
 irc_user() {
   local fd
-  exec {fd}<>"/dev/tcp/127.0.0.1/$irc"
+  exec {fd}<>"/dev/tcp/127.0.0.1/${2:-$irc}"
   sock[$1]=$fd
-  printf 'NICK %s\r\nUSER %s 0 * :%s\r\nJOIN #lab\r\n' "$1" "$1" "$1" >&"$fd"
-  (while IFS= read -r l <&"$fd"; do case $l in PING*) printf 'PONG%s\n' "${l#PING}" >&"$fd" ;; esac; done) &
+  printf 'CAP REQ :message-tags\r\nCAP END\r\nNICK %s\r\nUSER %s 0 * :%s\r\nJOIN %s\r\n' \
+    "$1" "$1" "$1" "${3:-#lab}" >&"$fd"
+  (while IFS= read -r l <&"$fd"; do case $l in PING*) printf 'PONG%s\n' "${l#PING}" >&"$fd" ;; esac; echo "$l"; done >"$dir/$1") &
   pids+=($!)
+}
+# Waits until the user $2 got a line that matches $3.
+got() {
+  for _ in $(seq 100); do
+    if grep -qE -- "$3" "$dir/$2"; then
+      echo "ok: $1"
+      return
+    fi
+    sleep 0.1
+  done
+  echo "FAIL: $1 ($2 got no line that matches: $3)" >&2
+  tail -5 "$dir/$2" >&2
+  exit 1
 }
 from() { printf 'PRIVMSG %s :%s\r\n' "$2" "$3" >&"${sock[$1]}"; }
 client() {
@@ -137,6 +153,69 @@ if grep -aq '777;notify;[^;]*;from a hidden buffer' "$dir/raw"; then
   exit 1
 fi
 echo "ok: a mention gives a notification, a hidden buffer does not"
+
+say "/query zed"
+see "goes back to a private buffer" "╭ @zed "
+t send-keys -l "only for zed"
+printf 'NICK zed_away\r\n' >&"${sock[zed]}"
+see "a private buffer stays open after a nick change" "╭ @zed_away "
+see "and keeps the text of the input" "zed_away › only for zed"
+t send-keys C-u
+
+cat >"$dir/ergo.yaml" <<CONF
+network: { name: Test }
+server:
+  name: v3.example.test
+  listeners: { "127.0.0.1:$v3": {} }
+  casemapping: ascii
+  enforce-utf8: true
+  max-sendq: 96k
+  ip-limits: { count: false, throttle: false }
+  ip-cloaking: { enabled: false }
+datastore: { path: $dir/ergo.db }
+languages: { enabled: false }
+accounts:
+  authentication-enabled: false
+  registration: { enabled: false }
+  multiclient: { enabled: false }
+channels: { default-modes: +n }
+limits:
+  nicklen: 32
+  identlen: 20
+  channellen: 64
+  awaylen: 390
+  kicklen: 390
+  topiclen: 390
+  monitor-entries: 100
+  whowas-entries: 100
+  chan-list-modes: 60
+  registration-messages: 1024
+  multiline: { max-bytes: 4096, max-lines: 100 }
+logging: [{ method: stderr, type: "*", level: info }]
+CONF
+ergo initdb --conf "$dir/ergo.yaml" --quiet
+ergo run --conf "$dir/ergo.yaml" >"$dir/ergo.log" 2>&1 &
+pids+=($!)
+wait_port "$v3"
+irc_user zoe "$v3" '#v3'
+say "/server add v3 127.0.0.1/$v3 -notls -nicks=robin -autojoin=#v3"
+say "/connect v3"
+got "connects to a server with IRCv3" zoe "robin!.* JOIN"
+sleep 0.5
+t send-keys C-k
+t send-keys -l "v3"
+t send-keys Down Enter
+see "opens its channel" "╭ #v3 2 members"
+from zoe '#v3' 'shall we ship it?'
+see "shows the question" "shall we ship it"
+t send-keys M-r
+see "Alt-R starts a reply" "↳ reply to zoe +shall we ship it"
+say "yes"
+got "the reply has the id of the message" zoe '@.*\+draft/reply=[^ ]+ .*PRIVMSG #v3 :zoe: yes'
+see "the reply shows what it answers" "╭ zoe shall we ship it"
+id=$(sed -nE 's/^@([^ ]*;)?msgid=([^; ]+).*PRIVMSG #v3 :zoe: yes.*/\2/p' "$dir/zoe")
+printf '@+draft/reply=%s PRIVMSG #v3 :great\r\n' "$id" >&"${sock[zoe]}"
+see "shows the reply of another user" "╭ robin zoe: yes"
 
 t send-keys C-c
 sleep 1
