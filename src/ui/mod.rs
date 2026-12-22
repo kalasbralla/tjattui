@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use chrono::{Local, TimeZone};
+use chrono::Local;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Offset, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -23,6 +23,7 @@ use crate::preview::{self, Cache, Card, Preview, VIDEO_COLS};
 
 mod chat;
 mod chrome;
+mod message;
 mod pages;
 mod popups;
 mod sidebar;
@@ -31,6 +32,7 @@ mod widgets;
 pub use chat::Anchor;
 use chat::*;
 use chrome::*;
+use message::*;
 use pages::*;
 use popups::*;
 use sidebar::*;
@@ -80,7 +82,7 @@ pub const KEYS: [(&str, &str); 41] = [
     ("panels", "F1: images, links, nicks, stats"),
 ];
 use crate::daily;
-use crate::settings::{self, Hit, Page, Row, SECTIONS, Value};
+use crate::settings::{self, Hit, Page, SECTIONS, Value};
 use crate::theme::{self, NickLook, Theme};
 use crate::video;
 
@@ -141,29 +143,7 @@ thread_local! {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     crate::icons::set_nerd(app.ui.nerd_icons);
-    let names: Vec<String> = app.buffer().map_or_else(Vec::new, |b| {
-        let mut v: Vec<String> = b.nicks.iter().map(|n| n.name.clone()).collect();
-        let mut seen: HashSet<&str> = HashSet::new();
-        for l in &b.lines {
-            if let Some(n) = l.nick.as_deref()
-                && seen.insert(n)
-            {
-                v.push(n.to_string());
-            }
-        }
-        v
-    });
-    let key = (theme::index(), names);
-    if NICKS_OF.with_borrow(|k| *k != key) {
-        // The nicks that are still here keep their colors, unless the theme changed.
-        let old = if NICKS_OF.with_borrow(|k| k.0 == key.0) {
-            NICKS.take()
-        } else {
-            Default::default()
-        };
-        NICKS.set(t().assign(&key.1, &old));
-        NICKS_OF.set(key);
-    }
+    color_nicks(app);
     DRAWN.with_borrow_mut(Vec::clear);
     app.hits.clear();
     app.spots.clear();
@@ -177,22 +157,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.menu_skip = 0;
 
     draw_main(f, app);
-    let mut urls: Vec<(u16, Target)> = app
-        .spots
-        .iter()
-        .filter(|(_, _, t)| *t != Target::Menu)
-        .map(|(_, y, t)| (*y, t.clone()))
-        .collect();
-    urls.sort_by_key(|(y, _)| std::cmp::Reverse(*y));
-    app.hint_targets.clear();
-    if app.spots.iter().any(|(_, _, t)| *t == Target::Menu) {
-        app.hint_targets.push(Target::Menu);
-    }
-    for (_, t) in urls {
-        if !app.hint_targets.contains(&t) {
-            app.hint_targets.push(t);
-        }
-    }
+    app.hint_targets = hint_targets(&app.spots);
     draw_selection(f, app);
     draw_hints(f, app);
     draw_menu(f, app);
@@ -207,6 +172,43 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     round_caps(f);
     effects(f, app);
     fix_emoji(f.buffer_mut());
+}
+
+// Gives each nick of the open buffer its color, when the nicks or the theme changed.
+fn color_nicks(app: &App) {
+    let mut names: Vec<String> = Vec::new();
+    if let Some(b) = app.buffer() {
+        let mut seen: HashSet<&str> = HashSet::new();
+        names.extend(b.nicks.iter().map(|n| n.name.clone()));
+        let talkers = b.lines.iter().filter_map(|l| l.nick.as_deref());
+        names.extend(talkers.filter(|n| seen.insert(n)).map(String::from));
+    }
+    let theme = theme::index();
+    let (same_theme, same) = NICKS_OF.with_borrow(|k| (k.0 == theme, k.1 == names));
+    if same_theme && same {
+        return;
+    }
+    // The nicks that are still here keep their colors, unless the theme changed.
+    let old = if same_theme {
+        NICKS.take()
+    } else {
+        HashMap::new()
+    };
+    NICKS.set(t().assign(&names, &old));
+    NICKS_OF.set((theme, names));
+}
+
+// What the hint labels open: the menu, then the links and the images from the bottom.
+fn hint_targets(spots: &[(u16, u16, Target)]) -> Vec<Target> {
+    let mut all: Vec<&(u16, u16, Target)> = spots.iter().collect();
+    all.sort_by_key(|(_, y, t)| (*t != Target::Menu, std::cmp::Reverse(*y)));
+    let mut out: Vec<Target> = Vec::new();
+    for (_, _, t) in all {
+        if !out.contains(t) {
+            out.push(t.clone());
+        }
+    }
+    out
 }
 
 // ratatui prints a blank after an emoji with U+FE0F and does not move the cursor before it, so

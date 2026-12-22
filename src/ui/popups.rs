@@ -280,7 +280,7 @@ fn query_row(
 }
 
 // The background of the selected row.
-fn row_style(on: bool) -> Style {
+pub(super) fn row_style(on: bool) -> Style {
     if on {
         Style::new().bg(t().overlay)
     } else {
@@ -844,7 +844,7 @@ fn settings_tabs(f: &mut Frame, app: &mut App, area: Rect, open: usize) {
 }
 
 // One option: its label, its value and its key in the config. A click on the value changes it.
-fn settings_row(f: &mut Frame, app: &mut App, r: Rect, row: &Row, i: usize, on: bool) {
+fn settings_row(f: &mut Frame, app: &mut App, r: Rect, row: &settings::Row, i: usize, on: bool) {
     let mut ui = app.ui.clone();
     let switch = |on: bool| {
         if on {
@@ -887,7 +887,7 @@ fn settings_row(f: &mut Frame, app: &mut App, r: Rect, row: &Row, i: usize, on: 
         spans.push(value);
     }
     hit(r.x, r.width, Hit::Row(i));
-    let used: usize = spans.iter().map(Span::width).sum();
+    let used = width_of(&spans);
     let gap = (label_w + 24).saturating_sub(used).max(2);
     spans.push(dim(format!("{}{}", " ".repeat(gap), row.key)));
     let bg = if on { t().overlay } else { t().surface };

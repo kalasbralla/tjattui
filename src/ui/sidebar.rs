@@ -584,7 +584,7 @@ fn link_card(app: &App, url: &str, who: &str, time: i64, w: usize) -> Vec<Line<'
         fg(format!("{icon} "), t().accent),
         bold(fit_left(site, w / 2), t().accent2),
     ];
-    let used: usize = head.iter().map(Span::width).sum();
+    let used = width_of(&head);
     let room = w.saturating_sub(used + 6);
     head.push(fg(fit_left(&format!("  {who}"), room), nick_color(who)));
     let old = age(Local::now().timestamp() - time);

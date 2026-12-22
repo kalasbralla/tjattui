@@ -6,55 +6,72 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.compact = app.ui.minimal || area.width < COMPACT_W || area.height < COMPACT_H;
     let compact = app.compact && app.settings.is_none();
-    let (head, stats, body, footer) = if compact {
-        f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
-        // A row of air under the header, with a hairline in the color of the header as its edge.
-        let head_h = u16::from(area.height >= 20);
-        // An empty row at the bottom, so the input does not touch the edge of the window.
-        let [head, air, body, _] = Layout::vertical([
-            Constraint::Length(head_h),
-            Constraint::Length(head_h),
-            Constraint::Fill(1),
-            Constraint::Length(u16::from(area.height >= 12)),
-        ])
-        .areas(area);
-        half(f, air, "▔", t().surface);
-        (head, Rect::default(), body, Rect::default())
+    let (head, body) = if compact {
+        compact_frame(f, app, area)
     } else {
-        f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
-        let area = Rect {
-            x: area.x + 1,
-            width: area.width.saturating_sub(2),
-            ..area
-        };
-        let stats_h = if app.ui.stats && app.settings.is_none() && area.height >= 30 {
-            3
-        } else {
-            0
-        };
-        let [head, _, stats, _, body, footer] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(stats_h),
-            Constraint::Length(u16::from(stats_h > 0)),
-            Constraint::Fill(1),
-            Constraint::Length(1),
-        ])
-        .areas(area);
-        (head, stats, body, footer)
+        full_frame(f, app, area)
     };
-    if head.height > 0 {
-        if compact {
-            f.render_widget(Block::new().style(Style::new().bg(t().surface)), head);
-        }
-        let bar = Rect {
-            x: head.x + 1,
-            width: head.width.saturating_sub(2),
-            ..head
-        };
-        draw_header(f, app, bar);
-        menu_button(f, app, bar.x, bar.y);
+    if app.settings.is_some() {
+        draw_settings(f, app, body);
+        return;
     }
+    app.buffer_hits.clear();
+    if app.daily.is_some() {
+        draw_daily(f, app, body);
+    } else if app.gallery {
+        draw_images(f, app, body, None, "gallery");
+        closer(f, app, body, "gallery");
+    } else {
+        // Without a header the menu button is in the last row, or in the input.
+        let mut y = body.bottom().saturating_sub(1);
+        if app.profile.is_some() {
+            draw_profile(f, app, body);
+        } else {
+            y = draw_columns(f, app, body, compact);
+        }
+        if head.height == 0 {
+            menu_button(f, app, body.right().saturating_sub(2), y);
+        }
+    }
+}
+
+// Minimal mode: the header with a hairline in its color as its edge, a row of air, and an empty
+// row at the bottom, so the input does not touch the edge of the window.
+fn compact_frame(f: &mut Frame, app: &mut App, area: Rect) -> (Rect, Rect) {
+    f.render_widget(Block::new().style(Style::new().bg(t().bg)), area);
+    let head_h = u16::from(area.height >= 20);
+    let [head, air, body, _] = Layout::vertical([
+        Constraint::Length(head_h),
+        Constraint::Length(head_h),
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(area.height >= 12)),
+    ])
+    .areas(area);
+    half(f, air, "▔", t().surface);
+    f.render_widget(Block::new().style(Style::new().bg(t().surface)), head);
+    draw_header(f, app, head);
+    (head, body)
+}
+
+// The full layout has a stat row and a footer too.
+fn full_frame(f: &mut Frame, app: &mut App, area: Rect) -> (Rect, Rect) {
+    f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
+    let area = Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
+    let with_stats = app.ui.stats && app.settings.is_none() && area.height >= 30;
+    let [head, _, stats, _, body, footer] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(if with_stats { 3 } else { 0 }),
+        Constraint::Length(u16::from(with_stats)),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    draw_header(f, app, head);
     if stats.height > 0
         && let Some(b) = app.buffer()
     {
@@ -64,34 +81,11 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     if footer.height > 0 {
         draw_footer(f, app, footer);
     }
-    if app.settings.is_some() {
-        draw_settings(f, app, body);
-        return;
-    }
-    if app.daily.is_some() {
-        app.buffer_hits.clear();
-        draw_daily(f, app, body);
-        return;
-    }
-    if app.gallery {
-        app.buffer_hits.clear();
-        draw_images(f, app, body, None, "gallery");
-        closer(f, app, body, "gallery");
-        return;
-    }
-    if app.profile.is_some() {
-        app.buffer_hits.clear();
-        draw_profile(f, app, body);
-        if head.height == 0 {
-            menu_button(
-                f,
-                app,
-                body.right().saturating_sub(2),
-                body.bottom().saturating_sub(1),
-            );
-        }
-        return;
-    }
+    (head, body)
+}
+
+// The channel list, the chat with its input, and the sidebar. Returns the first row of the input.
+fn draw_columns(f: &mut Frame, app: &mut App, body: Rect, compact: bool) -> u16 {
     app.body = body;
     let list_w = if app.ui.buffer_list && !compact {
         app.ui.list_width.max(16).min(body.width / 3)
@@ -105,8 +99,7 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     };
     let min_chat = if compact { 70 } else { 50 };
     // The sidebar gets narrower to fit, down to 28 columns, before it hides.
-    let room = body.width.saturating_sub(list_w + min_chat);
-    let side_w = side_w.min(room);
+    let side_w = side_w.min(body.width.saturating_sub(list_w + min_chat));
     let side = app.ui.side_panels && !app.ui.panels.is_empty() && side_w >= 28;
     SIDE.set(side);
     app.side_shown = side;
@@ -117,20 +110,16 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     ])
     .spacing(if compact { 2 } else { 1 })
     .areas(body);
-    let input_h = input_height(app, center.width);
-    let [chat, gap, strip, input] = Layout::vertical([
+    let [chat, _, reply, input] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
         Constraint::Length(u16::from(app.reply.is_some())),
-        Constraint::Length(input_h),
+        Constraint::Length(input_height(app, center.width)),
     ])
     .areas(center);
-    let _ = gap;
-    draw_reply(f, app, strip);
-    let _ = gap;
+    draw_reply(f, app, reply);
     if list_w > 0 {
-        let hits = draw_buffers(f, app, list);
-        app.buffer_hits = hits;
+        draw_buffers(f, app, list);
         closer(f, app, list, "list");
         let edge = Rect {
             x: list.right(),
@@ -138,8 +127,6 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
             ..list
         };
         grip(f, app, edge, Drag::List);
-    } else {
-        app.buffer_hits.clear();
     }
     if side {
         let edge = Rect {
@@ -154,9 +141,7 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
         draw_sidebar(f, app, right);
     }
     draw_input(f, app, input);
-    if head.height == 0 {
-        menu_button(f, app, input.right().saturating_sub(2), input.y);
-    }
+    input.y
 }
 
 // The cells of a drag selection, in reverse colors.
@@ -181,18 +166,21 @@ pub(super) fn draw_selection(f: &mut Frame, app: &App) {
 }
 
 pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
-    let (name, icon) = (&app.ui.app_name, &app.ui.app_icon);
+    if area.height == 0 {
+        return;
+    }
+    let area = Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
     let mut left = vec![Span::raw("   ")];
-    left.extend(gradient(name, t().accent, t().accent2));
-    left.push(fg(format!(" {icon} "), t().accent2));
-    let topic = app
-        .buffer()
-        .map(|b| b.title.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty());
-    let topic_x = area.x + Line::from(left.clone()).width() as u16 + 1;
+    left.extend(gradient(&app.ui.app_name, t().accent, t().accent2));
+    left.push(fg(format!(" {} ", app.ui.app_icon), t().accent2));
+    let topic_x = area.x + width_of(&left) as u16 + 1;
+    let topic = app.buffer().map(Buffer::topic).filter(|s| !s.is_empty());
     if let Some(s) = &topic {
-        let g = t().glyph;
-        left.push(fg(format!(" {g} "), t().accent));
+        left.push(fg(format!(" {} ", t().glyph), t().accent));
         left.extend(rainbow(s));
     }
     let (dot, label) = match &app.conn {
@@ -202,93 +190,48 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     };
     // Unread private messages: a chip with the newest sender, a click opens it.
     let dms = app.unread_private();
-    let dm = dms.first().map(|b| {
-        let more = if dms.len() > 1 {
-            format!(" +{}", dms.len() - 1)
-        } else {
-            String::new()
-        };
-        (
-            format!("{} {}{more}", crate::icons::mail(), b.name()),
-            b.full_name.clone(),
-        )
-    });
+    let dm = dms.first().map(|b| b.full_name.clone());
     let mut right = Vec::new();
-    if let Some((label, _)) = &dm {
-        right.push(chip(label.clone(), t().bg, t().warning));
-        right.push(Span::raw("  "));
+    if let Some(b) = dms.first() {
+        let more = match dms.len() {
+            1 => String::new(),
+            n => format!(" +{}", n - 1),
+        };
+        let label = format!("{} {}{more}", crate::icons::mail(), b.name());
+        right = vec![chip(label, t().bg, t().warning), Span::raw("  ")];
     }
-    // The tabs of the pages.
-    // From 110 columns a tab has its icon and its name, from 70 only its icon. The topic gives
-    // way first.
-    let named = area.width >= 110;
-    let tab_label = |icon: &str, name: &str| {
-        if named {
-            format!("{icon} {name}")
-        } else {
-            icon.to_string()
-        }
-    };
-    let mut tabs: Vec<(String, &'static str)> = vec![
-        (tab_label(crate::icons::channel(), "chat"), "chat"),
-        (tab_label(crate::icons::image(), "gallery"), "gallery"),
-        (tab_label(crate::icons::stats(), "daily"), "daily"),
-    ];
-    if let Some(p) = &app.profile {
-        tabs.push((tab_label(crate::icons::nick(&t().name), &p.nick), "profile"));
-    }
+    let dm_w = width_of(&right) as u16;
+    let tabs = page_tabs(app, area.width >= 110);
     let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
     let tabs_w = if area.width >= 70 { tabs_w } else { 0 };
-    let dm_w = Line::from(right.clone()).width() as u16;
     // A long error gives way to the tabs. The setup shows it whole.
     let room = area.width.saturating_sub(tabs_w + dm_w + 32) as usize;
     let label = fit_left(&label, room.max(16));
-    right.extend([fg("● ", dot), fg(format!("{label}  "), t().soft)]);
-    right.push(chip(
-        Local::now().format("%H:%M").to_string(),
-        t().bg,
-        t().accent,
-    ));
-    let right = Line::from(right).right_aligned();
-    let right_w = right.width() as u16;
-    let [l, tb, r] = Layout::horizontal([
+    let time = Local::now().format("%H:%M").to_string();
+    right.extend([
+        fg("● ", dot),
+        fg(format!("{label}  "), t().soft),
+        chip(time, t().bg, t().accent),
+    ]);
+    let right_w = width_of(&right) as u16;
+    let [l, middle, r] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(tabs_w),
         Constraint::Length(right_w.min(area.width / 2 + 20)),
     ])
     .spacing(2)
     .areas(area);
-    if tb.width > 0 {
-        let now = app.view();
-        let mut x = tb.x;
-        for (label, v) in tabs {
-            let w = label.width() as u16 + 2;
-            let r = Rect { x, width: w, ..tb }.intersection(tb);
-            if r.is_empty() {
-                break;
-            }
-            f.render_widget(Line::from(tab(&label, v == now)), r);
-            app.hits.push((r, Target::View(v)));
-            // In minimal mode the active tab runs into the page under it.
-            if v == now && app.compact && r.bottom() < f.area().bottom() {
-                let buf = f.buffer_mut();
-                for cx in r.left()..r.right().min(buf.area.right()) {
-                    let c = &mut buf[(cx, r.y + 1)];
-                    c.set_symbol(" ");
-                    c.set_bg(t().bg);
-                }
-            }
-            x += w + 1;
-        }
-    }
-    let end = l.x + Line::from(left.clone()).width() as u16;
+    draw_tabs(f, app, middle, tabs);
+    let end = l.x + width_of(&left) as u16;
     f.render_widget(Paragraph::new(Line::from(left)), l);
-    f.render_widget(Paragraph::new(right), r);
-    if let Some((_, name)) = dm {
-        let x = r.right().saturating_sub(right_w.min(r.width));
-        let w = dm_w.saturating_sub(2).min(r.width);
-        app.hits
-            .push((Rect { x, width: w, ..r }, Target::Buffer(name)));
+    f.render_widget(Paragraph::new(Line::from(right).right_aligned()), r);
+    if let Some(name) = dm {
+        let hit = Rect {
+            x: r.right().saturating_sub(right_w.min(r.width)),
+            width: dm_w.saturating_sub(2).min(r.width),
+            ..r
+        };
+        app.hits.push((hit, Target::Buffer(name)));
     }
     if topic.is_some() && topic_x < l.right() {
         let hit = Rect {
@@ -299,40 +242,75 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         };
         app.hits.push((hit, Target::Topic));
     }
+    menu_button(f, app, area.x, area.y);
 }
 
-// Sections as in Slack: channels, direct messages, then the server and core buffers. Returns
-// the area and the full name of each row, for clicks.
-pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rect, String)> {
-    let net = app
-        .state
-        .buffers
-        .iter()
-        .find(|b| b.kind == "server")
-        .map_or("weechat", |b| b.name());
+// The label and the page of each tab: its icon, and its name when there is room.
+fn page_tabs(app: &App, named: bool) -> Vec<(String, &'static str)> {
+    let label = |icon: &str, name: &str| {
+        if named {
+            format!("{icon} {name}")
+        } else {
+            icon.to_string()
+        }
+    };
+    let mut tabs = vec![
+        (label(crate::icons::channel(), "chat"), "chat"),
+        (label(crate::icons::image(), "gallery"), "gallery"),
+        (label(crate::icons::stats(), "daily"), "daily"),
+    ];
+    if let Some(p) = &app.profile {
+        tabs.push((label(crate::icons::nick(&t().name), &p.nick), "profile"));
+    }
+    tabs
+}
+
+fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect, tabs: Vec<(String, &'static str)>) {
+    let now = app.view();
+    let mut x = area.x;
+    for (label, page) in tabs {
+        let width = label.width() as u16 + 2;
+        let r = Rect { x, width, ..area }.intersection(area);
+        if r.is_empty() {
+            break;
+        }
+        f.render_widget(Line::from(tab(&label, page == now)), r);
+        app.hits.push((r, Target::View(page)));
+        // In minimal mode the active tab runs into the page under it.
+        if page == now && app.compact && r.bottom() < f.area().bottom() {
+            let buf = f.buffer_mut();
+            for x in r.left()..r.right().min(buf.area.right()) {
+                buf[(x, r.y + 1)].set_symbol(" ").set_bg(t().bg);
+            }
+        }
+        x += width + 1;
+    }
+}
+
+// Sections as in Slack: channels, direct messages, then the server and core buffers.
+pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) {
+    let server = app.state.buffers.iter().find(|b| b.kind == "server");
     let (dot, state) = match &app.conn {
         Conn::Up(_) => (t().success, "online"),
         Conn::Connecting => (t().warning, "connecting"),
         Conn::Down(_) => (t().error, "offline"),
     };
-    let block = panel(Line::from(vec![
-        title(net),
+    let name = Line::from(vec![
+        title(server.map_or("weechat", |b| b.name())),
         fg("● ", dot),
         dim(format!("{state} ")),
-    ]));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let width = inner.width as usize;
+    ]);
+    let inner = framed(f, area, name);
     let mut rows: Vec<(Line<'static>, Option<String>)> = Vec::new();
-    type Pick = fn(&Buffer) -> bool;
+    type Pick = fn(&&Buffer) -> bool;
     let sections: [(&str, Pick); 3] = [
         ("channels", |b| b.kind == "channel"),
         ("direct messages", |b| b.kind == "private"),
         ("servers", |b| b.kind != "channel" && b.kind != "private"),
     ];
     for (name, pick) in sections {
-        let list: Vec<&Buffer> = app.shown().filter(|b| pick(b)).collect();
-        if list.is_empty() {
+        let mut list = app.shown().filter(pick).peekable();
+        if list.peek().is_none() {
             continue;
         }
         if !rows.is_empty() {
@@ -341,57 +319,9 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
         let head = Line::from(vec![dim("▾ "), bold(name, t().soft)]);
         rows.push((head, None));
         for b in list {
-            let on = Some(b.full_name.as_str()) == app.current.as_deref();
-            let badge = if b.highlights > 0 {
-                chip(b.highlights.to_string(), t().bg, t().warning)
-            } else if b.unread > 0 {
-                chip(b.unread.to_string(), t().fg, t().overlay)
-            } else {
-                Span::raw("")
-            };
-            let style = if on {
-                Style::new().fg(t().bright).bold()
-            } else if b.highlights > 0 || b.unread > 0 {
-                Style::new().fg(t().fg).bold()
-            } else {
-                Style::new().fg(t().soft)
-            };
-            let (glyph, name) = match b.kind.as_str() {
-                "channel" => (
-                    dim(format!(" {} ", crate::icons::channel())),
-                    b.name().trim_start_matches(['#', '&']),
-                ),
-                "private" => (
-                    fg(
-                        format!(" {} ", crate::icons::nick(&t().name)),
-                        nick_color(b.name()),
-                    ),
-                    b.name(),
-                ),
-                _ => (dim(format!(" {} ", crate::icons::server())), b.name()),
-            };
-            let room = width.saturating_sub(5 + badge.width());
-            let shown = fit_left(name, room);
-            let pad = room.saturating_sub(shown.width());
-            let mark = if on {
-                fg("▌", t().accent)
-            } else {
-                Span::raw(" ")
-            };
-            let line = Line::from(vec![
-                mark,
-                glyph,
-                Span::raw(" "),
-                Span::styled(shown, style),
-                Span::raw(" ".repeat(pad)),
-                badge,
-            ]);
-            let line = if on {
-                line.style(Style::new().bg(t().overlay))
-            } else {
-                line
-            };
-            rows.push((line, Some(b.full_name.clone())));
+            let on = Some(&b.full_name) == app.current.as_ref();
+            let row = buffer_row(b, on, inner.width as usize);
+            rows.push((row, Some(b.full_name.clone())));
         }
     }
     // A new open buffer scrolls into view. The wheel scrolls to the others.
@@ -408,17 +338,43 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
     }
     skip = skip.min(rows.len().saturating_sub(height));
     app.panel_scroll.insert("list".into(), skip);
-    let mut hits = Vec::new();
     for (i, (line, name)) in rows.into_iter().skip(skip).take(height).enumerate() {
-        let r = Rect {
-            y: inner.y + i as u16,
-            height: 1,
-            ..inner
-        };
+        let r = row_of(inner, i);
         f.render_widget(line, r);
-        hits.extend(name.map(|n| (r, n)));
+        app.buffer_hits.extend(name.map(|n| (r, n)));
     }
-    hits
+}
+
+fn buffer_row(b: &Buffer, on: bool, width: usize) -> Line<'static> {
+    let (glyph, name) = match b.kind.as_str() {
+        "channel" => (
+            dim(format!(" {} ", crate::icons::channel())),
+            b.name().trim_start_matches(['#', '&']),
+        ),
+        "private" => {
+            let icon = crate::icons::nick(&t().name);
+            (fg(format!(" {icon} "), nick_color(b.name())), b.name())
+        }
+        _ => (dim(format!(" {} ", crate::icons::server())), b.name()),
+    };
+    let badge = badge(b);
+    let room = width.saturating_sub(5 + badge.width());
+    let name = fit_left(name, room);
+    let pad = room.saturating_sub(name.width());
+    let name = if on {
+        bold(name, t().bright)
+    } else if b.highlights > 0 || b.unread > 0 {
+        bold(name, t().fg)
+    } else {
+        fg(name, t().soft)
+    };
+    let mark = if on {
+        fg("▌", t().accent)
+    } else {
+        Span::raw(" ")
+    };
+    let pad = Span::raw(" ".repeat(pad));
+    Line::from(vec![mark, glyph, Span::raw(" "), name, pad, badge]).style(row_style(on))
 }
 
 // A short notice for 6 s in the last row, on each page and in each layout.
@@ -448,22 +404,20 @@ pub(super) fn draw_toast(f: &mut Frame, app: &App) {
 pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(r) = &app.reply else { return };
     let end = " Esc × ";
+    let end_w = end.width() as u16;
     let mut spans = vec![
         dim(" ↳ reply to "),
         bold(r.nick.clone(), nick_color(&r.nick)),
         Span::raw("  "),
     ];
-    let used: usize = spans.iter().map(|s| s.width()).sum::<usize>() + end.width();
-    let text = fit_left(&r.text, (area.width as usize).saturating_sub(used));
-    spans.push(fg(text, t().soft));
+    let room = (area.width as usize).saturating_sub(width_of(&spans) + end.width());
+    spans.push(fg(fit_left(&r.text, room), t().soft));
+    let row = Paragraph::new(Line::from(spans)).style(Style::new().bg(t().surface));
     f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::new().bg(t().surface)),
-        area,
-    );
+    f.render_widget(row, area);
     let x = Rect {
-        x: area.right().saturating_sub(end.width() as u16),
-        width: (end.width() as u16).min(area.width),
+        x: area.right().saturating_sub(end_w),
+        width: end_w.min(area.width),
         ..area
     };
     f.render_widget(dim(end), x);
@@ -519,11 +473,11 @@ pub(super) fn split_points(text: &str, chan: &str, me: &str) -> Vec<usize> {
     out
 }
 
-// The input in rows of w cells: each part of a split message starts on a new row. Returns the
-// rows as (part, chars), and the row and the column of the cursor.
 // A row of the input: the part that starts on it, and its text.
 pub(super) type InputRow = (Option<usize>, String);
 
+// The input in rows of w cells: each part of a split message starts on a new row. Returns the
+// rows, and the row and the column of the cursor.
 pub(super) fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize)) {
     let (chan, me) = app.buffer().map_or(("", ""), |b| (b.name(), b.me.as_str()));
     let splits = split_points(&app.input, chan, me);
@@ -573,54 +527,45 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
     let (prompt, sep) = prompt(app, area.width);
-    let name = app.buffer().map_or("tjattui", |b| b.name());
     let prompt_w = prompt.width() + sep.width();
     let avail = (area.width as usize).saturating_sub(prompt_w + 4);
-    let (rows, (cr, cc)) = input_rows(app, avail);
+    let (rows, (cursor_row, cursor_col)) = input_rows(app, avail);
     let parts = rows.iter().filter(|r| r.0.is_some()).count() + 1;
-    let h = area.height.max(1) as usize;
-    let top = (cr + 1).saturating_sub(h);
+    let height = area.height as usize;
+    let top = (cursor_row + 1).saturating_sub(height);
     let mut lines: Vec<Line> = Vec::new();
     let mut part = 0;
-    for (i, (start, text)) in rows.iter().enumerate() {
-        if let Some(p) = start {
-            part = *p;
-        }
-        if i < top || i >= top + h {
-            continue;
-        }
-        let lead = if i == 0 {
+    for (i, (start, text)) in rows.into_iter().enumerate().take(top + height) {
+        part = start.unwrap_or(part);
+        let mut spans = if i == 0 {
             vec![prompt.clone(), sep.clone()]
         } else if start.is_some() {
-            vec![
-                Span::raw(" ".repeat(prompt_w.saturating_sub(2))),
-                fg("✂ ", t().accent2),
-            ]
+            let pad = " ".repeat(prompt_w.saturating_sub(2));
+            vec![Span::raw(pad), fg("✂ ", t().accent2)]
         } else {
             vec![Span::raw(" ".repeat(prompt_w))]
         };
+        // The parts of a split message take turns in two tones.
         let color = if part % 2 == 0 {
             t().bright
         } else {
             theme::mix(t().accent2, t().bright, 0.55)
         };
-        let mut spans = lead;
-        spans.push(fg(text.clone(), color));
+        spans.push(fg(text, color));
         lines.push(Line::from(spans));
     }
+    lines.drain(..top);
     if app.input.is_empty() {
-        lines = vec![Line::from(vec![
-            prompt.clone(),
-            sep.clone(),
-            dim(format!("message {name} {}", t().glyph)).italic(),
-        ])];
+        let name = app.buffer().map_or("tjattui", |b| b.name());
+        let hint = dim(format!("message {name} {}", t().glyph)).italic();
+        lines = vec![Line::from(vec![prompt, sep, hint])];
     }
     if parts > 1
         && let Some(last) = lines.last_mut()
     {
-        let used = last.width();
         let label = format!("{parts} messages");
-        let pad = (area.width as usize).saturating_sub(used + label.width() + 6);
+        let used = last.width() + label.width() + 6;
+        let pad = (area.width as usize).saturating_sub(used);
         last.push_span(Span::raw(" ".repeat(pad)));
         last.push_span(chip(label, t().bg, t().accent2));
     }
@@ -631,15 +576,12 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         area,
     );
     // A click on the prompt opens the switcher.
-    app.hits.push((
-        Rect {
-            x: area.x,
-            width: (prompt_w as u16 + 2).min(area.width),
-            height: 1,
-            ..area
-        },
-        Target::Switcher,
-    ));
+    let hit = Rect {
+        width: (prompt_w as u16 + 2).min(area.width),
+        height: 1,
+        ..area
+    };
+    app.hits.push((hit, Target::Switcher));
     // Round ends on each row of the field.
     let (l, r) = caps();
     let buf = f.buffer_mut();
@@ -648,8 +590,8 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         buf[(area.right() - 1, y)].set_symbol(r).set_bg(t().overlay);
     }
     f.set_cursor_position((
-        area.x + 2 + prompt_w as u16 + cc as u16,
-        area.y + (cr - top) as u16,
+        area.x + 2 + (prompt_w + cursor_col) as u16,
+        area.y + (cursor_row - top) as u16,
     ));
 }
 

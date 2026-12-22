@@ -31,6 +31,10 @@ pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
         .style(Style::new().bg(t().bg).fg(t().fg))
 }
 
+pub(super) fn width_of(spans: &[Span]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
 // Draws a panel and returns the area inside it.
 pub(super) fn framed<'a>(f: &mut Frame, area: Rect, title: impl Into<Line<'a>>) -> Rect {
     let block = panel(title);
