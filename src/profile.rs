@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 
-use crate::model::{Buffer, Kind, Line};
+use crate::model::{Buffer, Line};
 
 // What the backlog tells of one nick, for its profile page.
 #[derive(Debug, Default)]
@@ -39,17 +39,13 @@ impl Facts {
     }
 }
 
-fn talk(l: &Line) -> bool {
-    matches!(l.kind, Kind::Msg | Kind::Action) && l.nick.is_some()
-}
-
 fn is(l: &Line, nick: &str) -> bool {
     l.nick
         .as_deref()
         .is_some_and(|n| n.eq_ignore_ascii_case(nick))
 }
 
-fn top(m: HashMap<String, usize>, n: usize) -> Vec<(String, usize)> {
+pub fn top(m: HashMap<String, usize>, n: usize) -> Vec<(String, usize)> {
     let mut v: Vec<(String, usize)> = m.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     v.truncate(n);
@@ -74,7 +70,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
     let mut named_by: HashMap<String, usize> = HashMap::new();
     let mut dates: Vec<NaiveDate> = Vec::new();
     let mut total = 0;
-    for l in b.lines.iter().filter(|l| talk(l)) {
+    for l in b.lines.iter().filter(|l| l.talk()) {
         total += 1;
         let who = l.nick.as_deref().unwrap_or_default();
         *per.entry(who.to_lowercase()).or_default() += 1;
@@ -87,7 +83,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
                 } else if !mine && w == me {
                     *named_by.entry(who.to_string()).or_default() += 1;
                 }
-            } else if mine && w.chars().count() >= 4 && w.chars().all(char::is_alphabetic) {
+            } else if mine && crate::daily::word_ok(&w) {
                 *words.entry(w).or_default() += 1;
             }
         }
@@ -137,7 +133,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
         .map(|x| {
             (
                 x.name().to_string(),
-                x.lines.iter().filter(|l| talk(l) && is(l, nick)).count(),
+                x.lines.iter().filter(|l| l.talk() && is(l, nick)).count(),
             )
         })
         .filter(|(_, n)| *n > 0)
@@ -151,6 +147,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Kind;
     use crate::model::Nick;
 
     fn line(time: i64, nick: &str, msg: &str) -> Line {

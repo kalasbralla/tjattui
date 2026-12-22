@@ -35,6 +35,13 @@ pub struct Line {
     pub reply: Option<String>,
 }
 
+impl Line {
+    // A message or a /me of a person.
+    pub fn talk(&self) -> bool {
+        matches!(self.kind, Kind::Msg | Kind::Action) && self.nick.is_some()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Nick {
     pub prefix: String,

@@ -39,7 +39,8 @@ pub fn lines(ptr: &str) -> String {
 }
 
 const WAIT: Duration = Duration::from_secs(10);
-const PING: Duration = Duration::from_secs(30);
+// A lost connection shows after three of these. What the user sends until then is lost.
+const PING: Duration = Duration::from_secs(10);
 
 pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
 

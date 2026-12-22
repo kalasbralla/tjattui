@@ -29,6 +29,13 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
   `F1` page.
 - A change of the ignored nicks applies at once, also to the lines that are already there.
 
+### Fixed
+
+- The search in all buffers lagged at each key with a long history.
+- A message that was sent right after a reconnect was lost. Now it stays in the input.
+- A lost connection, for example after the laptop slept, shows after 30 seconds, not 90.
+- A mistake in a config that you edit while tjattui runs gives a message.
+
 ### Security
 
 - The password goes to the relay as a salted hash (PBKDF2 with SHA-512, or the strongest one that

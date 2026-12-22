@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDate, TimeZone, Timelike};
 
-use crate::model::{Buffer, Kind, Line};
+use crate::model::{Buffer, Kind};
+use crate::profile::top;
 
 #[derive(Debug, Clone, Default)]
 pub struct Talker {
@@ -41,14 +42,10 @@ fn date(time: i64) -> Option<NaiveDate> {
         .map(|t| t.date_naive())
 }
 
-fn talk(l: &Line) -> bool {
-    matches!(l.kind, Kind::Msg | Kind::Action) && l.nick.is_some()
-}
-
 // The days that have messages, oldest first.
 pub fn days(b: &Buffer) -> Vec<NaiveDate> {
     let mut out: Vec<NaiveDate> = Vec::new();
-    for l in b.lines.iter().filter(|l| talk(l)) {
+    for l in b.lines.iter().filter(|l| l.talk()) {
         if let Some(d) = date(l.time)
             && out.last() != Some(&d)
             && !out.contains(&d)
@@ -61,7 +58,7 @@ pub fn days(b: &Buffer) -> Vec<NaiveDate> {
 }
 
 // Short words and the words of links say little.
-fn word_ok(w: &str) -> bool {
+pub fn word_ok(w: &str) -> bool {
     w.chars().count() >= 4 && w.chars().all(char::is_alphabetic)
 }
 
@@ -91,7 +88,7 @@ pub fn day(b: &Buffer, d: NaiveDate) -> Day {
             }
             continue;
         }
-        if !talk(l) {
+        if !l.talk() {
             continue;
         }
         let nick = l.nick.clone().unwrap_or_default();
@@ -125,15 +122,9 @@ pub fn day(b: &Buffer, d: NaiveDate) -> Day {
     out.board = talkers.into_values().collect();
     out.board
         .sort_by(|a, b| b.msgs.cmp(&a.msgs).then(a.nick.cmp(&b.nick)));
-    let top = |m: HashMap<String, usize>| {
-        let mut v: Vec<(String, usize)> = m.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        v.truncate(10);
-        v
-    };
-    out.words_top = top(words);
+    out.words_top = top(words, 10);
     // A mention takes the spelling of the nick list.
-    out.mentioned = top(mentioned)
+    out.mentioned = top(mentioned, 10)
         .into_iter()
         .map(|(n, c)| {
             let name = b
@@ -150,7 +141,7 @@ pub fn day(b: &Buffer, d: NaiveDate) -> Day {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Nick;
+    use crate::model::{Line, Nick};
 
     fn line(time: i64, nick: &str, msg: &str) -> Line {
         Line {

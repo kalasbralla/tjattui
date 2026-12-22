@@ -36,10 +36,6 @@ fn emojis(text: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-fn talk(l: &Line) -> bool {
-    matches!(l.kind, Kind::Msg | Kind::Action) && l.nick.is_some()
-}
-
 // The reactions of each line by its index, and the indexes of the reaction lines.
 pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usize>) {
     let mut out: HashMap<usize, Vec<Reaction>> = HashMap::new();
@@ -67,7 +63,7 @@ pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usiz
                 .rev()
                 .take_while(|&j| l.time.saturating_sub(lines[j].time) <= WINDOW)
                 .find(|&j| {
-                    talk(&lines[j])
+                    lines[j].talk()
                         && !hidden.contains(&j)
                         && lines[j]
                             .nick

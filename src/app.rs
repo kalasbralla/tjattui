@@ -287,7 +287,6 @@ pub struct App {
     // The mention bubbles glow until then.
     pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
-    // The text of the message on each row of the chat.
     // The number of the line on each row of the chat (Buffer::pushed counts them).
     pub chat_lines: Vec<Option<i64>>,
     pub reply: Option<Reply>,
@@ -786,8 +785,14 @@ impl App {
             return;
         }
         self.config_mtime = now;
-        let Ok(ui) = config::load_ui(&self.config_path) else {
-            return;
+        let ui = match config::load_ui(&self.config_path) {
+            Ok(ui) => ui,
+            // toml puts the line and the reason on several rows, a toast has one.
+            Err(e) => {
+                let e = format!("{:#}", e.root_cause()).replace('\n', " ");
+                self.toast(format!("config not applied: {e}"));
+                return;
+            }
         };
         if ui == self.saved {
             return;
@@ -1089,8 +1094,9 @@ impl App {
             }
             return;
         }
-        // The relay task drops the commands of a lost connection, so the text stays in the input.
-        if !matches!(self.conn, Conn::Up(_)) {
+        // The relay task drops the commands of a lost connection, and a new one has no buffers
+        // before the first answer. So the text stays in the input.
+        if !matches!(self.conn, Conn::Up(_)) || self.buffer().is_none() {
             self.cursor = text.chars().count();
             self.input = text;
             self.toast("not connected, the message is not sent");
@@ -1700,26 +1706,24 @@ impl App {
         if q.is_empty() {
             return Vec::new();
         }
-        let mut hits: Vec<SearchHit> = Vec::new();
-        for b in self.shown() {
-            if !s.all && Some(b.full_name.as_str()) != self.current.as_deref() {
-                continue;
-            }
-            for l in &b.lines {
-                if l.message.to_lowercase().contains(&q) {
-                    hits.push(SearchHit {
-                        full: b.full_name.clone(),
-                        name: b.name().to_string(),
-                        time: l.time,
-                        nick: l.nick.clone().unwrap_or_default(),
-                        message: l.message.clone(),
-                    });
-                }
-            }
-        }
-        hits.sort_by_key(|h| std::cmp::Reverse(h.time));
-        hits.truncate(40);
-        hits
+        let mut hits: Vec<(&Buffer, &Line)> = self
+            .shown()
+            .filter(|b| s.all || Some(b.full_name.as_str()) == self.current.as_deref())
+            .flat_map(|b| b.lines.iter().map(move |l| (b, l)))
+            .filter(|(_, l)| l.message.to_lowercase().contains(&q))
+            .collect();
+        hits.sort_by_key(|(_, l)| std::cmp::Reverse(l.time));
+        // Copies only the hits that show: a short text can match each line of each buffer.
+        hits.into_iter()
+            .take(40)
+            .map(|(b, l)| SearchHit {
+                full: b.full_name.clone(),
+                name: b.name().to_string(),
+                time: l.time,
+                nick: l.nick.clone().unwrap_or_default(),
+                message: l.message.clone(),
+            })
+            .collect()
     }
 
     pub fn go_view(&mut self, v: &str) {
@@ -2891,6 +2895,29 @@ mod tests {
         assert_eq!(a.input, "");
         press(&mut a, KeyCode::Up, KeyModifiers::NONE);
         assert_eq!(a.input, "only for kim");
+    }
+
+    #[test]
+    fn a_text_without_a_buffer_stays_in_the_input() {
+        let (mut a, mut rx) = app();
+        a.on_relay(Event::Connected("4".into()));
+        while rx.try_recv().is_ok() {}
+        a.input = "hello".into();
+        a.submit();
+        assert_eq!(a.input, "hello");
+        assert!(a.toast.is_some());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_broken_config_says_why() {
+        let (mut a, _rx) = app();
+        a.config_path = std::env::temp_dir().join(format!("tjattui-bad-{}", std::process::id()));
+        std::fs::write(&a.config_path, "[ui]\nstatz = false\n").unwrap();
+        a.check_config();
+        std::fs::remove_file(&a.config_path).unwrap();
+        let toast = a.toast.unwrap().0;
+        assert!(toast.contains("statz") && !toast.contains('\n'), "{toast}");
     }
 
     #[test]
