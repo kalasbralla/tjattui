@@ -377,11 +377,12 @@ fn buffer_row(b: &Buffer, on: bool, width: usize) -> Line<'static> {
 }
 
 // A short notice for 6 s in the last row, on each page and in each layout.
-pub(super) fn draw_toast(f: &mut Frame, app: &App) {
-    let Some((msg, at)) = &app.toast else { return };
+// Returns the area of the toast in the first frame that has it.
+pub(super) fn draw_toast(f: &mut Frame, app: &mut App) -> Option<Rect> {
+    let (msg, at) = app.toast.as_ref()?;
     let area = f.area();
     if at.elapsed().as_secs() >= 6 || area.height == 0 {
-        return;
+        return None;
     }
     let label = chip(
         fit_left(msg, (area.width as usize).saturating_sub(4)),
@@ -397,6 +398,8 @@ pub(super) fn draw_toast(f: &mut Frame, app: &App) {
     };
     f.render_widget(Clear, r);
     f.render_widget(label, r);
+    let at = Some(*at);
+    (std::mem::replace(&mut app.fx_toast, at) != at).then_some(r)
 }
 
 // The message that you reply to, above the input.

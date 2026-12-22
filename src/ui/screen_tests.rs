@@ -446,3 +446,29 @@ fn draws_many_links_fast() {
     render(&mut a, 160, 50);
     assert!(start.elapsed().as_secs() < 3);
 }
+
+#[test]
+fn effects_leave_the_images_alone() {
+    use ratatui::buffer::CellDiffOption;
+    let area = Rect::new(0, 0, 2, 1);
+    let mut buf = ratatui::buffer::Buffer::filled(area, ratatui::buffer::Cell::new("x"));
+    buf.set_style(area, Style::new().fg(Color::Rgb(9, 9, 9)));
+    buf[(0, 0)].set_diff_option(CellDiffOption::Skip);
+    let mut effect = on_text(fx::fade_from_fg(Color::Rgb(200, 200, 200), 1000), area);
+    effect.process(std::time::Duration::from_millis(1), &mut buf, area);
+    assert_eq!(buf[(0, 0)].fg, Color::Rgb(9, 9, 9));
+    assert_ne!(buf[(1, 0)].fg, Color::Rgb(9, 9, 9));
+}
+
+#[test]
+fn a_mention_rests_without_focus() {
+    let mut b = buf("#a", talk(3));
+    b.lines[2].highlight = true;
+    let mut a = app(vec![b]);
+    a.current = Some("irc.x.#a".into());
+    a.ui.effects = true;
+    render(&mut a, 120, 30);
+    assert!(a.breathing());
+    a.focused = false;
+    assert!(!a.breathing());
+}

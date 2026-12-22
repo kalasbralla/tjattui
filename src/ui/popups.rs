@@ -148,10 +148,8 @@ pub(super) fn hover(f: &mut Frame, app: &mut App) {
     };
     hover_card(f, app, &name, r.y, x);
     if app.hover_nick.as_deref() != Some(name.as_str()) && app.ui.effects {
-        app.fx.add_unique_effect(
-            "hover",
-            fx::fade_from(color, t().bg, (260, Interpolation::QuadOut)).with_area(lit),
-        );
+        let effect = fx::fade_from(color, t().bg, (260, Interpolation::QuadOut));
+        app.fx.add_unique_effect("hover", on_text(effect, lit));
     }
     app.hover_nick = Some(name);
 }

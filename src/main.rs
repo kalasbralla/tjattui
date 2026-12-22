@@ -22,10 +22,11 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::StreamExt;
 use ratatui::crossterm::event::{
-    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event as TermEvent, EventStream,
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, Event as TermEvent, EventStream,
 };
 use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui_image::picker::Picker;
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use tokio::sync::mpsc::unbounded_channel;
@@ -91,16 +92,16 @@ async fn main() -> Result<()> {
         ..Default::default()
     })
     .unwrap_or_else(|_| Picker::halfblocks());
-    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    execute!(
+        std::io::stdout(),
+        EnableMouseCapture,
+        EnableBracketedPaste,
+        EnableFocusChange
+    )?;
     // The hook of ratatui::init restores the screen, but not the mouse mode and the pointer.
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        term::set_pointer(false);
-        let _ = execute!(
-            std::io::stdout(),
-            DisableMouseCapture,
-            DisableBracketedPaste
-        );
+        leave();
         hook(info);
     }));
     let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx);
@@ -108,8 +109,11 @@ async fn main() -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let result: Result<()> = async {
         loop {
+            // The terminal shows the frame at once, so a large image does not flicker.
+            execute!(std::io::stdout(), BeginSynchronizedUpdate)?;
             let frame = terminal.draw(|f| ui::draw(f, &mut app))?;
             app.screen = frame.buffer.clone();
+            execute!(std::io::stdout(), EndSynchronizedUpdate)?;
             app.request_previews();
             tokio::select! {
                 Some(Ok(ev)) = events.next() => {
@@ -117,6 +121,8 @@ async fn main() -> Result<()> {
                         TermEvent::Key(k) => app.on_key(k),
                         TermEvent::Mouse(m) => app.on_mouse(m),
                         TermEvent::Paste(s) => app.on_paste(&s),
+                        TermEvent::FocusGained => app.focused = true,
+                        TermEvent::FocusLost => app.focused = false,
                         _ => {}
                     }
                 }
@@ -159,12 +165,19 @@ async fn main() -> Result<()> {
         }
     }
     .await;
+    leave();
+    ratatui::restore();
+    result
+}
+
+// Turns off what ratatui::restore does not know.
+fn leave() {
     term::set_pointer(false);
     let _ = execute!(
         std::io::stdout(),
+        EndSynchronizedUpdate,
         DisableMouseCapture,
-        DisableBracketedPaste
+        DisableBracketedPaste,
+        DisableFocusChange
     );
-    ratatui::restore();
-    result
 }

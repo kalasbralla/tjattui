@@ -477,8 +477,16 @@ must change one, change its line too.
   of the cell next to it behind. An active tab has the bg of the page; in minimal mode it runs
   into the row under it. The hover pill uses the same ends.
 - Animations use tachyonfx (`effects()` in ui/mod.rs, `[ui] effects`, on by default): the header
-  coalesces at start, a new line fades in, a popup sweeps in, F8 fades from the old theme. The
-  loop draws at about 30 fps only while `app.fx.is_running()`.
+  coalesces at start, a new line fades in, a popup and a toast sweep in, a new page or buffer
+  fades in, F8 fades from the old theme. The loop draws at about 30 fps only while
+  `app.fx.is_running()`.
+- Each effect goes through `on_text`, which leaves out the cells of images. One cell of a sixel
+  holds the whole image, and kitty has the image id in the text color.
+- A frame is one synchronized update (mode 2026, in main.rs), so the terminal does not show a half
+  image. The client asks for focus events (mode 1004) and rests the glow of mentions without focus.
+- The crates of awesome-ratatui were checked in December 2026 (text input, fuzzy search, toasts,
+  scrolling, throbbers). None does more than the code here, so there is no new one. The input
+  steps by grapheme (`edit_text` in app/input.rs).
 
 ### Mouse
 

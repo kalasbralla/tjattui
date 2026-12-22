@@ -28,6 +28,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The right corner of the footer shows the version of tjattui. The version of WeeChat is on the
   `F1` page.
 - A change of the ignored nicks applies at once, also to the lines that are already there.
+- The page and the chat fade in when you change them, and a notice sweeps in. `effects = false`
+  turns this off too.
+- A frame shows all at once in a terminal with synchronized updates, so images flicker less.
+- A mention does not glow while the window has no focus, so a hidden window uses less CPU.
+- `Ctrl-Left`, `Ctrl-Right`, `Alt-B` and `Alt-F` go over a word in the input, and `Alt-Backspace`
+  deletes one.
 
 ### Fixed
 
@@ -40,6 +46,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - `Ctrl-C` also exits while you edit a value on the `F1` page.
 - The topic field knows `Ctrl-A`, `Ctrl-E` and `Ctrl-W`, as the input line does.
 - The pointer no longer stays a hand where the tabs of a closed profile were.
+- An animation over an image sent a sixel image again at each step, and hid the image in kitty.
+- `Backspace`, `Delete` and the arrow keys take an emoji as one character in the input.
 
 ### Removed
 

@@ -12,7 +12,7 @@ use ratatui::widgets::{
 };
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
-use tachyonfx::{Interpolation, Motion, fx};
+use tachyonfx::{CellFilter, Effect, Interpolation, Motion, fx};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -168,11 +168,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_picker(f, app);
     draw_switcher(f, app);
     draw_search(f, app);
-    draw_toast(f, app);
+    let toast = draw_toast(f, app);
     draw_viewer(f, app);
     hover(f, app);
     round_caps(f);
-    effects(f, app);
+    effects(f, app, toast);
     fix_emoji(f.buffer_mut());
 }
 
@@ -225,12 +225,27 @@ fn fix_emoji(buf: &mut ratatui::buffer::Buffer) {
     }
 }
 
+// An image is out of each effect. One cell of a sixel holds the whole image, and kitty has the id
+// of the image in the text color, so a change of the color sends the image again or hides it.
+fn on_text(effect: Effect, area: Rect) -> Effect {
+    use ratatui::buffer::CellDiffOption;
+    let text = CellFilter::eval_cell(|c| c.diff_option == CellDiffOption::None);
+    effect.with_filter(text).with_area(area)
+}
+
 // The animations of tachyonfx run over the drawn buffer, at the end of each frame.
-fn effects(f: &mut Frame, app: &mut App) {
+fn effects(f: &mut Frame, app: &mut App, toast: Option<Rect>) {
     let now = std::time::Instant::now();
     let dt = (now - app.fx_last).min(std::time::Duration::from_millis(50));
     app.fx_last = now;
     let popup = POPUP.take();
+    let page = if app.settings.is_some() {
+        "settings"
+    } else {
+        app.view()
+    };
+    let now_at = Some((page, app.current.clone()));
+    let from = std::mem::replace(&mut app.fx_at, now_at);
     if !app.ui.effects {
         app.fx_theme = None;
         return;
@@ -239,29 +254,48 @@ fn effects(f: &mut Frame, app: &mut App) {
     if !app.fx_started {
         app.fx_started = true;
         let header = Rect { height: 1, ..area };
-        app.fx
-            .add_effect(fx::coalesce((900, Interpolation::QuadOut)).with_area(header));
+        let effect = fx::coalesce((900, Interpolation::QuadOut));
+        app.fx.add_effect(on_text(effect, header));
+    }
+    if let Some(from) = from.filter(|p| Some(p) != app.fx_at.as_ref()) {
+        // Another buffer changes the chat, another page all under the header.
+        let r = if from.0 == page && page == "chat" {
+            app.chat_rect
+        } else {
+            Rect {
+                y: area.y + area.height.min(2),
+                height: area.height.saturating_sub(2),
+                ..area
+            }
+        };
+        let effect = fx::fade_from_fg(t().bg, (180, Interpolation::QuadOut));
+        app.fx.add_unique_effect("page", on_text(effect, r));
+    }
+    if let Some(r) = toast {
+        let effect = fx::sweep_in(
+            Motion::RightToLeft,
+            8,
+            0,
+            t().bg,
+            (240, Interpolation::QuadOut),
+        );
+        app.fx.add_unique_effect("toast", on_text(effect, r));
     }
     if let Some((fg, bg)) = app.fx_theme.take() {
-        app.fx.add_unique_effect(
-            "theme",
-            fx::fade_from(fg, bg, (450, Interpolation::QuadOut)).with_area(area),
-        );
+        let effect = fx::fade_from(fg, bg, (450, Interpolation::QuadOut));
+        app.fx.add_unique_effect("theme", on_text(effect, area));
     }
     if let Some(r) = popup
         && !app.fx_popup
     {
-        app.fx.add_unique_effect(
-            "popup",
-            fx::sweep_in(
-                Motion::UpToDown,
-                6,
-                0,
-                t().surface,
-                (220, Interpolation::QuadOut),
-            )
-            .with_area(r),
+        let effect = fx::sweep_in(
+            Motion::UpToDown,
+            6,
+            0,
+            t().surface,
+            (220, Interpolation::QuadOut),
         );
+        app.fx.add_unique_effect("popup", on_text(effect, r));
     }
     app.fx_popup = popup.is_some();
     app.fx.process_effects(dt, f.buffer_mut(), area);

@@ -58,8 +58,8 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             height: n,
             ..inner
         };
-        app.fx
-            .add_effect(fx::fade_from_fg(t().bg, (600, Interpolation::QuadOut)).with_area(r));
+        let effect = fx::fade_from_fg(t().bg, (600, Interpolation::QuadOut));
+        app.fx.add_effect(on_text(effect, r));
     }
     f.render_widget(Paragraph::new(chat.rows), inner);
     if chat.scroll > 0 {

@@ -284,6 +284,11 @@ pub struct App {
     pub fx_theme: Option<(ratatui::style::Color, ratatui::style::Color)>,
     pub fx_popup: bool,
     pub fx_started: bool,
+    // The page and the buffer of the last frame, and the time of the last toast.
+    pub fx_at: Option<(&'static str, Option<String>)>,
+    pub fx_toast: Option<std::time::Instant>,
+    // False while the terminal says that its window has no focus.
+    pub focused: bool,
     // The mention bubbles glow until then.
     pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
@@ -407,6 +412,9 @@ impl App {
             fx_theme: None,
             fx_popup: false,
             fx_started: false,
+            fx_at: None,
+            fx_toast: None,
+            focused: true,
             pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
             chat_lines: Vec::new(),
@@ -606,14 +614,17 @@ impl App {
         let wave = |p: f32| (1.0 - (s * std::f32::consts::TAU / p).cos()) / 2.0;
         if self.pulsing() {
             wave(1.4)
+        } else if !self.focused {
+            0.0
         } else {
             0.35 * wave(3.0)
         }
     }
 
-    // A mention is on screen and breathes, so the loop draws 10 times a second.
+    // A mention is on screen and breathes, so the loop draws 10 times a second. A window
+    // with no focus is often hidden, so it rests.
     pub fn breathing(&self) -> bool {
-        self.ui.effects && self.ui.mention_glow && self.mention_shown
+        self.ui.effects && self.ui.mention_glow && self.mention_shown && self.focused
     }
 
     // The read mark of a buffer, when lines came after it.
