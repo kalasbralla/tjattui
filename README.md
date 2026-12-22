@@ -414,6 +414,7 @@ the rules, which are the same for humans and agents.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.2.1](CHANGELOG.md#021---2026-12-22) | 2026-12-22 | Fixes: private messages from the time without a client, a steady view while you scroll back, and `Alt-A` in the order of the header. |
 | [0.2.0](CHANGELOG.md#020---2026-12-21) | 2026-12-21 | Private messages with notifications, `/query` and `/join` that open the buffer, a switch that stops all previews, a home-manager module, and updates of crates with known vulnerabilities. |
 | [0.1.0](CHANGELOG.md#010---2026-12-21) | 2026-12-21 | The first public release: the relay client with the setup and clear connection errors, link previews with images and video, the Slack-like shell, 17 themes, daily stats and profiles, the Nix flake, CI, and the demo sandbox for tests and agents. |
 

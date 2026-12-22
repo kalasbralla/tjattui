@@ -7,6 +7,19 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+### Fixed
+
+- A private message or a mention that comes while tjattui is closed counts as unread, also in a
+  buffer that you never opened. Before, a message of a new nick was easy to miss.
+- The scrolled back chat stays in place also when joins fold, a reaction comes or a link card
+  loads.
+- `Alt-A` opens the same private message that the header shows, the newest one.
+- A buffer that is hidden in WeeChat gives no desktop notification.
+- When you turn previews off, the downloads that run stop too.
+- A right click on an open popup no longer copies the message behind it.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
@@ -37,13 +50,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - After a failed try, `tjattui setup` offers the address of that try, so you do not type it
   again.
 - The keys panel of `F1` is as wide as its longest row, so no description is cut.
-- The `F1` label of minimal mode says what it hides: the channel list, the stat row and the
-  footer.
+- The `F1` label of minimal mode says what it shows: the chat and the sidebar.
 - A row with an emoji such as ❤️ no longer moves one cell to the right when it is drawn again.
 - The labels of `F1` fit their column, so the key after a label is in line with the others.
-- A hidden buffer gives no desktop notification.
-- A click on the private message chip opens the correct buffer when two servers have a nick of
-  the same name.
 - The install commands use `--locked`. Without it, cargo took a newer rustls that gives a
   deprecation warning.
 
@@ -185,6 +194,7 @@ The first public release. tjattui is a terminal client for the WeeChat relay pro
 - No TLS over `tcp://` and no TOTP.
 - The file transfer between clients is in the code but turned off.
 
-[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kalasbralla/tjattui/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kalasbralla/tjattui/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kalasbralla/tjattui/releases/tag/v0.1.0
