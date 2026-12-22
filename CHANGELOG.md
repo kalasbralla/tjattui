@@ -35,6 +35,12 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - A message that was sent right after a reconnect was lost. Now it stays in the input.
 - A lost connection, for example after the laptop slept, shows after 30 seconds, not 90.
 - A mistake in a config that you edit while tjattui runs gives a message.
+- A new topic that was sent right after a reconnect was lost. Now it stays in its field.
+- An address without a port gives a clear error.
+
+### Removed
+
+- The code of the file transfer between clients. It was never turned on in a release.
 
 ### Security
 

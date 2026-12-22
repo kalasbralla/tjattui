@@ -121,12 +121,11 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     let [chat, gap, strip, input] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
-        Constraint::Length(u16::from(app.reply.is_some() || !app.transfers.is_empty())),
+        Constraint::Length(u16::from(app.reply.is_some())),
         Constraint::Length(input_h),
     ])
     .areas(center);
     let _ = gap;
-    draw_transfers(f, app, strip);
     draw_reply(f, app, strip);
     let _ = gap;
     if list_w > 0 {
@@ -440,7 +439,6 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rec
     hits
 }
 
-// The three newest file transfers in one row, with their buttons.
 // A short notice for 6 s in the last row, on each page and in each layout.
 pub(super) fn draw_toast(f: &mut Frame, app: &App) {
     let Some((msg, at)) = &app.toast else { return };
@@ -488,106 +486,6 @@ pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
     };
     f.render_widget(Span::styled(end, Style::new().fg(t().dim)), x);
     app.closers.push((x, "reply".into()));
-}
-
-pub(super) fn draw_transfers(f: &mut Frame, app: &mut App, area: Rect) {
-    app.xfer_hits.clear();
-    if area.height == 0 {
-        return;
-    }
-    f.render_widget(Block::new().style(Style::new().bg(t().surface)), area);
-    let mut x = area.x + 1;
-    let start = app.transfers.len().saturating_sub(3);
-    let items = app.transfers[start..].to_vec();
-    for tr in items {
-        let mut spans: Vec<(Span<'static>, Option<XAct>)> = Vec::new();
-        let who = Style::new().fg(nick_color(&tr.nick)).bold();
-        let name = fit_left(&tr.name, 24);
-        let size = transfer::human(tr.size);
-        match (&tr.state, tr.incoming) {
-            (transfer::State::Offered, _) => {
-                spans.push((
-                    Span::styled(format!("{} ", t().glyph), Style::new().fg(t().accent)),
-                    None,
-                ));
-                spans.push((Span::styled(tr.nick.clone(), who), None));
-                spans.push((
-                    Span::styled(format!(" sends {name} {size} "), Style::new().fg(t().fg)),
-                    None,
-                ));
-                spans.push((chip("accept", t().bg, t().success), Some(XAct::Accept)));
-                spans.push((Span::raw(" "), None));
-                spans.push((chip("no", t().bg, t().error), Some(XAct::Decline)));
-            }
-            (transfer::State::Running, true) => {
-                spans.push((
-                    Span::styled(format!("⇣ {name} from "), Style::new().fg(t().fg)),
-                    None,
-                ));
-                spans.push((Span::styled(tr.nick.clone(), who), None));
-                spans.push((Span::styled(" …", Style::new().fg(t().dim)), None));
-            }
-            (transfer::State::Running, false) => {
-                spans.push((
-                    Span::styled(format!("⇡ {name} {size} → "), Style::new().fg(t().fg)),
-                    None,
-                ));
-                spans.push((Span::styled(tr.nick.clone(), who), None));
-                spans.push((Span::styled(": waiting", Style::new().fg(t().dim)), None));
-            }
-            (transfer::State::Done(_), true) => {
-                spans.push((
-                    Span::styled(format!("✓ {name} "), Style::new().fg(t().success)),
-                    None,
-                ));
-                spans.push((chip("open", t().bg, t().accent), Some(XAct::Open)));
-            }
-            (transfer::State::Done(_), false) => {
-                spans.push((Span::styled("✓ ", Style::new().fg(t().success)), None));
-                spans.push((Span::styled(tr.nick.clone(), who), None));
-                spans.push((
-                    Span::styled(format!(" has {name}"), Style::new().fg(t().fg)),
-                    None,
-                ));
-            }
-            (transfer::State::Failed(e), _) => {
-                spans.push((
-                    Span::styled(
-                        fit_left(&format!("✗ {name}: {e}"), 48),
-                        Style::new().fg(t().error),
-                    ),
-                    None,
-                ));
-            }
-            (transfer::State::Declined, _) => {
-                spans.push((
-                    Span::styled(format!("— {name} declined"), Style::new().fg(t().dim)),
-                    None,
-                ));
-            }
-        }
-        spans.push((
-            Span::styled(" ×", Style::new().fg(t().dim)),
-            Some(XAct::Dismiss),
-        ));
-        for (span, act) in spans {
-            let w = span.width() as u16;
-            if x + w > area.right() {
-                return;
-            }
-            let r = Rect {
-                x,
-                width: w,
-                ..area
-            };
-            f.render_widget(Line::from(span), r);
-            if let Some(act) = act {
-                app.xfer_hits.push((r, (tr.id, act)));
-            }
-            x += w;
-        }
-        x += 3;
-    }
 }
 
 // The prompt before the input: the channel name, a chip or an icon, then " › ".

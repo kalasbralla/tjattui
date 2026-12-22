@@ -18,7 +18,6 @@ use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS,
 use crate::relay::{self, Event};
 use crate::settings::{self, Flag, Hit, Page, Value};
 use crate::theme;
-use crate::transfer::{self, Transfer};
 use crate::ui::Anchor;
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
@@ -117,15 +116,6 @@ pub struct Profile {
 }
 
 pub const PROFILE_TABS: [&str; 3] = ["messages", "links", "images"];
-
-// What a click on the transfer strip does.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum XAct {
-    Accept,
-    Decline,
-    Open,
-    Dismiss,
-}
 
 // C-f: a text in the lines of this buffer, or of all buffers.
 #[derive(Default)]
@@ -302,12 +292,6 @@ pub struct App {
     // The line that the next draw puts in the middle, and the one that it lights up.
     pub jump: Option<(i64, String)>,
     pub flash: Option<(i64, String, std::time::Instant)>,
-    // File transfers between tjattis users, oldest first, and the clicks of the strip.
-    pub transfers: Vec<Transfer>,
-    pub xfer_hits: Vec<(Rect, (u64, XAct))>,
-    xfers: UnboundedSender<transfer::Finished>,
-    seen_codes: std::collections::HashSet<String>,
-    next_xfer: u64,
     // The text of the settings row that is in edit.
     pub editing: Option<String>,
     // The [ui] that the file has, and the time the file changed, to see edits by hand.
@@ -334,7 +318,6 @@ pub struct App {
 }
 
 impl App {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         cmd: UnboundedSender<String>,
         ui: UiConfig,
@@ -343,7 +326,6 @@ impl App {
         http: reqwest::Client,
         images: UnboundedSender<Fetched>,
         videos: UnboundedSender<VideoMsg>,
-        xfers: UnboundedSender<transfer::Finished>,
     ) -> Self {
         let saved = ui.clone();
         let mut read_marks = config::load_marks(&config::marks_path());
@@ -427,11 +409,6 @@ impl App {
             search: None,
             jump: None,
             flash: None,
-            transfers: Vec::new(),
-            xfer_hits: Vec::new(),
-            xfers,
-            seen_codes: Default::default(),
-            next_xfer: 0,
             editing: None,
             saved,
             config_mtime: mtime(&config_path),
@@ -503,7 +480,6 @@ impl App {
                             .for_each(|c| self.send(c));
                     }
                 }
-                self.scan_offers();
                 // A nick change renames a private buffer.
                 for (old, new) in std::mem::take(&mut self.state.renames) {
                     if self.current.as_ref() == Some(&old) {
@@ -787,10 +763,16 @@ impl App {
         self.config_mtime = now;
         let ui = match config::load_ui(&self.config_path) {
             Ok(ui) => ui,
-            // toml puts the line and the reason on several rows, a toast has one.
+            // The first row of a toml error has the place, the last one the reason.
             Err(e) => {
-                let e = format!("{:#}", e.root_cause()).replace('\n', " ");
-                self.toast(format!("config not applied: {e}"));
+                let e = e.root_cause().to_string();
+                let mut rows = e.lines();
+                let at = rows.next().unwrap_or_default();
+                let at = at.trim_start_matches("TOML parse error at ");
+                self.toast(match rows.last() {
+                    Some(why) => format!("config not applied: {at}: {why}"),
+                    None => format!("config not applied: {at}"),
+                });
                 return;
             }
         };
@@ -1068,6 +1050,12 @@ impl App {
             .map_or(self.input.len(), |(i, _)| i)
     }
 
+    // The relay task drops the commands of a lost connection, and a new one has no buffers before
+    // the first answer. Until then a text stays in its field.
+    fn ready(&self) -> bool {
+        matches!(self.conn, Conn::Up(_)) && self.buffer().is_some()
+    }
+
     fn submit(&mut self) {
         let text = std::mem::take(&mut self.input);
         self.cursor = 0;
@@ -1079,24 +1067,7 @@ impl App {
             self.quit = true;
             return;
         }
-        // /send <nick> <path> offers a file to a tjattis user. It does not go to WeeChat.
-        if let Some(rest) = text.trim().strip_prefix("/send ") {
-            if !transfer::ENABLED {
-                self.toast("file transfer is paused");
-                return;
-            }
-            if self.history.last() != Some(&text) {
-                self.history.push(text.clone());
-            }
-            match rest.trim().split_once(' ') {
-                Some((nick, path)) => self.send_file(nick, path.trim()),
-                None => self.toast("use: /send <nick> <path>"),
-            }
-            return;
-        }
-        // The relay task drops the commands of a lost connection, and a new one has no buffers
-        // before the first answer. So the text stays in the input.
-        if !matches!(self.conn, Conn::Up(_)) || self.buffer().is_none() {
+        if !self.ready() {
             self.cursor = text.chars().count();
             self.input = text;
             self.toast("not connected, the message is not sent");
@@ -1142,156 +1113,6 @@ impl App {
             .map(|b| b.full_name.clone());
         if let Some(full) = full {
             self.select(full);
-        }
-    }
-
-    // The new offers of the last lines of each buffer, also the hidden server buffers, where
-    // WeeChat shows an unknown CTCP.
-    fn scan_offers(&mut self) {
-        if !transfer::ENABLED {
-            return;
-        }
-        let now = chrono::Local::now().timestamp();
-        let mut new = Vec::new();
-        for b in &self.state.buffers {
-            for l in b.lines.iter().rev().take(5) {
-                if now - l.time < transfer::FRESH
-                    && let Some(o) = transfer::parse_offer(l)
-                    && !self.seen_codes.contains(&o.code)
-                {
-                    new.push(o);
-                }
-            }
-        }
-        for o in new {
-            self.seen_codes.insert(o.code.clone());
-            self.next_xfer += 1;
-            self.toast(format!(
-                "{} sends you {} ({}): M-y accept, M-n no",
-                o.nick,
-                o.name,
-                transfer::human(o.size)
-            ));
-            self.transfers.push(Transfer {
-                id: self.next_xfer,
-                incoming: true,
-                nick: o.nick,
-                name: o.name,
-                size: o.size,
-                code: o.code,
-                state: transfer::State::Offered,
-            });
-        }
-    }
-
-    fn send_file(&mut self, nick: &str, path: &str) {
-        let path = match path.strip_prefix("~/") {
-            Some(rest) => {
-                std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest)
-            }
-            None => std::path::PathBuf::from(path),
-        };
-        let size = match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => m.len(),
-            _ => {
-                self.toast(format!("no file {}", path.display()));
-                return;
-            }
-        };
-        let Some(ptr) = self.buffer().map(|b| b.ptr.clone()) else {
-            return;
-        };
-        let name = transfer::safe_name(
-            &path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
-        );
-        let code = transfer::new_code();
-        self.next_xfer += 1;
-        let id = self.next_xfer;
-        transfer::send(id, &path, &code, &name, self.xfers.clone());
-        self.send(format!(
-            "input {ptr} /ctcp {nick} {} {code} {size} {name}",
-            transfer::CTCP
-        ));
-        self.seen_codes.insert(code.clone());
-        self.transfers.push(Transfer {
-            id,
-            incoming: false,
-            nick: nick.to_string(),
-            name,
-            size,
-            code,
-            state: transfer::State::Running,
-        });
-        self.toast(format!("offered to {nick}, waiting"));
-    }
-
-    pub fn on_transfer(&mut self, id: u64, res: Result<std::path::PathBuf, String>) {
-        let Some(t) = self.transfers.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        let msg = match &res {
-            Ok(p) if t.incoming => format!("saved {}", p.display()),
-            Ok(_) => format!("{} has {}", t.nick, t.name),
-            Err(e) => format!("{}: {e}", t.name),
-        };
-        t.state = match res {
-            Ok(p) => transfer::State::Done(p),
-            Err(e) => transfer::State::Failed(e),
-        };
-        self.toast(msg);
-    }
-
-    // The newest offer that waits, for M-y and M-n.
-    fn pending(&self) -> Option<u64> {
-        self.transfers
-            .iter()
-            .rev()
-            .find(|t| t.state == transfer::State::Offered)
-            .map(|t| t.id)
-    }
-
-    pub fn xfer_act(&mut self, id: u64, act: XAct) {
-        let Some(i) = self.transfers.iter().position(|t| t.id == id) else {
-            return;
-        };
-        match act {
-            XAct::Accept if self.transfers[i].state == transfer::State::Offered => {
-                let t = &mut self.transfers[i];
-                t.state = transfer::State::Running;
-                transfer::receive(id, &t.code, &t.name, self.xfers.clone());
-            }
-            XAct::Decline if self.transfers[i].state == transfer::State::Offered => {
-                self.transfers[i].state = transfer::State::Declined;
-            }
-            XAct::Open => {
-                if let transfer::State::Done(p) = self.transfers[i].state.clone() {
-                    self.open_file(&p);
-                }
-            }
-            XAct::Dismiss => {
-                self.transfers.remove(i);
-            }
-            _ => {}
-        }
-    }
-
-    // An image opens in the big view, each other file with xdg-open.
-    fn open_file(&mut self, path: &std::path::Path) {
-        let key = format!("file://{}", path.display());
-        if !self.previews.contains(&key)
-            && let Some(img) = preview::load_local(path)
-        {
-            let th = preview::image_thumb(&self.picker, img, self.ui.image_size);
-            self.previews
-                .insert(key.clone(), Preview::Image(Box::new(th)));
-        }
-        if matches!(self.previews.get(&key), Some(Preview::Image(_))) {
-            self.show_image(vec![key], 0);
-        } else {
-            xdg_open(&path.to_string_lossy());
         }
     }
 
@@ -2050,10 +1871,6 @@ impl App {
                     .iter()
                     .find(|(r, _)| r.contains(pos))
                     .map(|(_, n)| n.clone());
-                if let Some((id, act)) = find(&self.xfer_hits, pos) {
-                    self.xfer_act(id, act);
-                    return;
-                }
                 let buffer = self
                     .buffer_hits
                     .iter()
@@ -2426,12 +2243,13 @@ impl App {
                 self.quit = true;
                 return;
             }
+            let ready = self.ready();
             if let Some((text, cur)) = self.topic_edit.as_mut() {
                 let at = |s: &str, c: usize| s.char_indices().nth(c).map_or(s.len(), |(i, _)| i);
                 let n = text.chars().count();
                 match k.code {
                     KeyCode::Enter => {
-                        if !matches!(self.conn, Conn::Up(_)) {
+                        if !ready {
                             self.toast("not connected, the topic is not sent");
                             return;
                         }
@@ -2557,16 +2375,6 @@ impl App {
             KeyCode::Char('v') if alt => {
                 if let Some(url) = self.player.as_ref().map(|p| p.url.clone()) {
                     self.play(&url);
-                }
-            }
-            KeyCode::Char('y') if alt => {
-                if let Some(id) = self.pending() {
-                    self.xfer_act(id, XAct::Accept);
-                }
-            }
-            KeyCode::Char('n') if alt => {
-                if let Some(id) = self.pending() {
-                    self.xfer_act(id, XAct::Decline);
                 }
             }
             KeyCode::Char('p') if alt => {
@@ -2847,7 +2655,6 @@ mod tests {
             preview::client().unwrap(),
             tokio::sync::mpsc::unbounded_channel().0,
             tokio::sync::mpsc::unbounded_channel().0,
-            tokio::sync::mpsc::unbounded_channel().0,
         );
         a.conn = Conn::Up("4".into());
         for (ptr, name, kind) in [("0x1", "#a", "channel"), ("0x2", "kim", "private")] {
@@ -2917,7 +2724,8 @@ mod tests {
         a.check_config();
         std::fs::remove_file(&a.config_path).unwrap();
         let toast = a.toast.unwrap().0;
-        assert!(toast.contains("statz") && !toast.contains('\n'), "{toast}");
+        let want = "config not applied: line 2, column 1: unknown field `statz`";
+        assert!(toast.starts_with(want), "{toast}");
     }
 
     #[test]
@@ -2960,6 +2768,10 @@ mod tests {
         a.conn = Conn::Down("gone".into());
         a.topic_view = true;
         a.topic_edit = Some(("new".into(), 0));
+        press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(a.topic_edit.is_some());
+        // Connected again, but the buffers are not here yet.
+        a.on_relay(Event::Connected("4".into()));
         press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
         assert!(sent.try_recv().is_err());
         assert!(a.topic_edit.is_some());

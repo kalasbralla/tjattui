@@ -169,7 +169,6 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/react.rs` | Reads reactions from lines of the form `<nick>: <emoji>`. |
 | `src/daily.rs` | The numbers of the daily stats page. |
 | `src/profile.rs` | The numbers of the profile page of a nick. |
-| `src/transfer.rs` | Sends files between tjattis users: the offer is the CTCP `TJATTIS-FILE <code> <size> <name>`, and wormhole-rs (magic-wormhole) moves the file, end to end encrypted. Paused, see [Paused features](#paused-features). |
 | `scripts/demo.sh` | A WeeChat with a made-up chat and a relay on `127.0.0.1`, for tests and for the pictures. |
 | `scripts/seed.py` | The made-up chat. It is a WeeChat Python script. |
 | `scripts/screens.sh` | Makes the README pictures and the demo in `docs/screens`. |
@@ -198,7 +197,10 @@ must change one, change its line too.
 - `tls://` and `wss://` use the same check (`Tls` in tls.rs): a known authority (webpki-roots) and
   the correct name, or the fingerprint of `tls_fingerprint`. With a fingerprint nothing else is
   good. Only the setup can accept a certificate, after a yes, and the password goes out only
-  after the check. There is no option to turn the check off.
+  after the check. There is no option to turn the check off. The setup warns when more is wrong
+  than an unknown signer (`Untrusted::problem`), as a wrong name or an old date.
+- The fingerprint is only for the `url` of the file, not for `TJATTUI_URL`. The client reads both at
+  its start, so it must start again after a new setup.
 - WeeChat with TLS closes a plain connection and gives no reason, and one without TLS lets a TLS
   client wait. So both errors name the other scheme, and the setup offers `tls://` after the first.
 - The sync asks for `first_line(*)` of each buffer (`relay::lines`), so the client gets each line
@@ -487,17 +489,6 @@ must change one, change its line too.
   Over any target the pointer is a hand (OSC 22, `app::set_pointer`), reset at exit.
   A hovered nick also shows a small card under it (`hover_card`): mode, numbers, rank
   and its last message.
-
-### Paused features
-
-- File transfer is paused: `transfer::ENABLED` is true only with the Cargo feature `transfer`,
-  and package.nix has no wormhole-rs.
-  When on: `/send <nick> <path>` offers a file. The client looks for offers in the last lines of each
-  buffer (WeeChat shows an unknown CTCP in the server buffer, often hidden), only from the last 10
-  minutes. A strip above the input has accept, no, open and dismiss, also M-y and M-n. Files go
-  to `~/Downloads/tjattis`. The code is a random nameplate and 80 random bits; the IRC server sees
-  it, so a quick third party could take the file. Without wormhole-rs on the PATH the client runs
-  it with `nix run nixpkgs#magic-wormhole-rs`.
 
 ### Check the look
 

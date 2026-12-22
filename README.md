@@ -236,7 +236,7 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default `~/.config/tjattui/c
 
 | Key | Meaning |
 | --- | --- |
-| `url` | Relay address. `TJATTUI_URL` overrides it. |
+| `url` | Relay address. `TJATTUI_URL` overrides it, and then `tls_fingerprint` is not used. |
 | `tls_fingerprint` | The SHA-256 fingerprint of a self-signed certificate of the relay. `tjattui setup` sets it after your yes. |
 | `password_command` | Shell command that prints the relay password. `tjattui setup` sets it to read the file `password` next to the config (mode 600). `TJATTUI_PASSWORD` overrides it. |
 | `[theme]` | Your own colors as 6 hex digits. It shows as the theme `nixos` in the picker. |

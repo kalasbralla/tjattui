@@ -276,7 +276,11 @@ pub fn load() -> Result<Settings> {
         .map(Theme::from_config)
         .transpose()
         .with_context(|| format!("[theme] in {}", path.display()))?;
-    let url = env::var("TJATTUI_URL").ok().or(cfg.url);
+    // The fingerprint belongs to the relay of the file, not to the one of TJATTUI_URL.
+    let (url, pin) = match env::var("TJATTUI_URL") {
+        Ok(url) => (Some(url), None),
+        Err(_) => (cfg.url, cfg.tls_fingerprint),
+    };
     let Some(url) = url else {
         bail!(
             "no relay url: run `tjattui setup`, or set `url` in {} or TJATTUI_URL",
@@ -286,11 +290,7 @@ pub fn load() -> Result<Settings> {
     if !SCHEMES.iter().any(|p| url.starts_with(p)) {
         bail!("relay url must start with tcp://, tls://, ws:// or wss://");
     }
-    let pin = cfg
-        .tls_fingerprint
-        .as_deref()
-        .map(parse_fingerprint)
-        .transpose()?;
+    let pin = pin.as_deref().map(parse_fingerprint).transpose()?;
     let password = match (env::var("TJATTUI_PASSWORD").ok(), cfg.password_command) {
         (Some(p), _) => p,
         (None, Some(cmd)) => {

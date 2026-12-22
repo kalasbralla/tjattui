@@ -155,11 +155,15 @@ async fn connect(url: &str, password: &str) -> Result<(String, Option<String>)> 
         return Err(e);
     };
     println!("the certificate needs your yes.");
-    println!("No known authority signed it for this address. This is normal for a certificate");
-    println!(
-        "that you made yourself. Its SHA-256 fingerprint is\n\n  {}\n",
-        cert.fingerprint
-    );
+    match &cert.problem {
+        None => println!(
+            "No known authority signed it. This is normal for a certificate that you made yourself."
+        ),
+        Some(p) => println!(
+            "Warning: {p}.\nThe relay can be a different server. Accept it only if you know the reason."
+        ),
+    }
+    println!("Its SHA-256 fingerprint is\n\n  {}\n", cert.fingerprint);
     println!("To compare, give this command on the machine of WeeChat:\n");
     println!("  openssl x509 -noout -fingerprint -sha256 -in ~/.config/weechat/tls/relay.pem\n");
     let answer = ask("Is it the same, and do you trust it? [y/N]: ")?;

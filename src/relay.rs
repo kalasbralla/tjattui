@@ -105,6 +105,13 @@ impl Tx {
 }
 
 async fn tcp(addr: &str) -> Result<TcpStream> {
+    let port = addr.rsplit_once(':').map(|(_, p)| p.parse::<u16>());
+    if !matches!(port, Some(Ok(_))) {
+        bail!(
+            "the address must end with a port, for example {}:9000",
+            host(addr)
+        );
+    }
     let s = timeout(WAIT, TcpStream::connect(addr))
         .await
         .context("connect timed out")??;
@@ -369,6 +376,14 @@ mod tests {
         );
         assert!(password_hash("", &bytes, "", "test").is_err());
         assert!(password_hash("pbkdf2+sha256", &bytes, "0", "test").is_err());
+    }
+
+    #[tokio::test]
+    async fn an_address_without_a_port_says_so() {
+        for addr in ["box", "box:9001/", "box:"] {
+            let e = tcp(addr).await.unwrap_err().to_string();
+            assert!(e.contains("port, for example box:9000"), "{e}");
+        }
     }
 
     #[test]

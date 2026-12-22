@@ -78,11 +78,9 @@ pub const KEYS: [(&str, &str); 41] = [
     ("style", "F1: slack, rail or classic"),
     ("panels", "F1: images, links, nicks, stats"),
 ];
-use crate::app::XAct;
 use crate::daily;
 use crate::settings::{self, Hit, Page, SECTIONS, Value};
 use crate::theme::{self, NickLook, Theme};
-use crate::transfer;
 use crate::video;
 
 const RAIL: &str = "▎";

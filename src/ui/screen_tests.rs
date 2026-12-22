@@ -61,7 +61,6 @@ fn app(buffers: Vec<Buffer>) -> App {
         crate::preview::client().unwrap(),
         unbounded_channel().0,
         unbounded_channel().0,
-        unbounded_channel().0,
     );
     a.ui.effects = false;
     a.current = buffers.first().map(|b| b.full_name.clone());

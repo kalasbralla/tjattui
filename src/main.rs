@@ -13,7 +13,6 @@ mod settings;
 mod setup;
 mod theme;
 mod tls;
-mod transfer;
 mod ui;
 mod video;
 
@@ -71,6 +70,7 @@ async fn main() -> Result<()> {
     if asked || (config::needs_setup() && std::io::IsTerminal::is_terminal(&std::io::stdin())) {
         setup::run(&config::path()).await?;
         if asked {
+            println!("If tjattui runs now, start it again to use them.");
             return Ok(());
         }
     }
@@ -81,7 +81,6 @@ async fn main() -> Result<()> {
     let http = preview::client()?;
     let (img_tx, mut img_rx) = unbounded_channel();
     let (vid_tx, mut vid_rx) = unbounded_channel();
-    let (xfer_tx, mut xfer_rx) = unbounded_channel();
 
     let mut terminal = ratatui::init();
     // ratatui-image docs: query after the alternate screen and before the event stream starts.
@@ -103,7 +102,7 @@ async fn main() -> Result<()> {
         );
         hook(info);
     }));
-    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx, xfer_tx);
+    let mut app = App::new(cmd, cfg.ui, cfg.path, picker, http, img_tx, vid_tx);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let result: Result<()> = async {
@@ -127,7 +126,6 @@ async fn main() -> Result<()> {
                     }
                 }
                 Some((url, res)) = img_rx.recv() => app.on_preview(url, res),
-                Some((id, res)) = xfer_rx.recv() => app.on_transfer(id, res),
                 // Only the newest frame is drawn when the draws fall behind.
                 Some((id, ev)) = vid_rx.recv() => {
                     let mut last = Some((id, ev));

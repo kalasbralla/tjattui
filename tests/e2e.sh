@@ -276,5 +276,8 @@ t kill-server
 sed -i "s/^tls_fingerprint = .*/tls_fingerprint = \"${fp//[0-9A-F]/0}\"/" "$conf"
 t new-session -d -x 160 -y 40 "'$bin'"
 see "refuses a different certificate" "down: new certificate: if you made it"
+t kill-server
+t new-session -d -x 160 -y 40 "TJATTUI_URL=tls://127.0.0.1:$tls '$bin'"
+see "TJATTUI_URL does not use the fingerprint of the config" "down: unknown certificate"
 
 echo "all passed"

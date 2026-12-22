@@ -14,6 +14,8 @@ use rustls::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Untrusted {
     pub fingerprint: String,
+    // What is wrong beside an unknown signer, as a wrong name or an old date.
+    pub problem: Option<String>,
     pinned: bool,
 }
 
@@ -56,6 +58,14 @@ pub fn parse_fingerprint(s: &str) -> Result<String> {
     Ok(parts.join(":"))
 }
 
+// A certificate made with `openssl req -x509` is its own authority, so webpki sees a CA there.
+fn unknown_signer(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::InvalidCertificate(CertificateError::UnknownIssuer)
+    ) || e.to_string().contains("CaUsedAsEndEntity")
+}
+
 // With a pin, only the certificate with that fingerprint is good, also when it is self-signed or
 // expired. Without one, the certificate needs a known authority and the correct name.
 #[derive(Debug)]
@@ -82,9 +92,10 @@ impl ServerCertVerifier for Verifier {
                 .web
                 .verify_server_cert(cert, intermediates, name, ocsp, now),
         };
-        if res.is_err() {
+        if let Err(e) = &res {
             let _ = self.refused.set(Untrusted {
                 fingerprint,
+                problem: (!unknown_signer(e)).then(|| e.to_string()),
                 pinned: self.pin.is_some(),
             });
         }
@@ -189,7 +200,12 @@ mod tests {
     fn an_unknown_certificate_gives_its_fingerprint() {
         let (ok, refused) = verify(b"mine", None);
         assert!(!ok);
-        assert_eq!(refused.unwrap().fingerprint, fingerprint(b"mine"));
+        let refused = refused.unwrap();
+        assert_eq!(refused.fingerprint, fingerprint(b"mine"));
+        // These bytes are no certificate at all, which is more than an unknown signer.
+        assert!(refused.problem.is_some());
+        assert!(unknown_signer(&CertificateError::UnknownIssuer.into()));
+        assert!(!unknown_signer(&CertificateError::Expired.into()));
     }
 
     #[test]
