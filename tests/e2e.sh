@@ -7,6 +7,7 @@ bin=${TJATTUI_BIN:-tjattui}
 irc=${E2E_IRC_PORT:-16667}
 v3=${E2E_V3_PORT:-16668}
 relay=${E2E_RELAY_PORT:-19000}
+tls=${E2E_TLS_PORT:-19001}
 dir=$(mktemp -d)
 export LC_ALL=C.UTF-8 HOME=$dir XDG_CONFIG_HOME=$dir/config XDG_STATE_HOME=$dir/state
 export TMUX_TMPDIR=$dir
@@ -66,11 +67,19 @@ ngircd -n -f "$dir/ngircd.conf" >"$dir/ngircd.log" 2>&1 &
 pids+=($!)
 wait_port "$irc"
 
+# The command of the WeeChat user guide, 11.3.
+certificate() {
+  openssl req -nodes -newkey rsa:2048 -keyout "$1" -x509 -days 365 -out "$1" -subj /CN=relay 2>/dev/null
+}
+mkdir -p "$dir/weechat/tls"
+certificate "$dir/weechat/tls/relay.pem"
 weechat-headless --dir "$dir/weechat" -r "/set relay.network.bind_address 127.0.0.1;\
 /set relay.network.password e2e;/relay add ipv4.weechat $relay;\
+/relay add ipv4.tls.weechat $tls;\
 /server add test 127.0.0.1/$irc -notls -nicks=robin -autojoin=#lab;/connect test" >/dev/null 2>&1 &
 pids+=($!)
 wait_port "$relay"
+wait_port "$tls"
 
 # An IRC user over a plain socket: irc_user <nick> [port] [channel], then from <nick> <target>
 # <text>. The file <nick> has what the user got.
@@ -228,5 +237,44 @@ see "shows a new sender from the time without a client" "mia.*connected"
 t send-keys M-a
 see "Alt-A opens it" "╭ @mia "
 see "shows its message" "while you were away"
+t send-keys C-c
+sleep 1
+t kill-server
+
+# The setup with a self-signed certificate, then the client with the config that it wrote.
+conf=$XDG_CONFIG_HOME/tjattui/config.toml
+setup() { printf '%s\n' "$@" | "$bin" setup >"$dir/setup" 2>&1 || true; }
+said() {
+  if ! grep -qF -- "$2" "$dir/setup"; then
+    echo "FAIL: $1 (the setup does not say: $2)" >&2
+    cat "$dir/setup" >&2
+    exit 1
+  fi
+  echo "ok: $1"
+}
+rm -rf "$XDG_CONFIG_HOME/tjattui"
+fp=$(openssl x509 -noout -fingerprint -sha256 -in "$dir/weechat/tls/relay.pem" | cut -d= -f2)
+setup "tcp://127.0.0.1:$tls" e2e
+said "a tcp address of a TLS relay names tls://" "Relay address [tls://127.0.0.1:$tls]"
+setup "tls://127.0.0.1:$tls" e2e n
+said "the setup shows the fingerprint" "$fp"
+if [ -e "$conf" ]; then
+  echo "FAIL: a certificate without a yes is saved" >&2
+  exit 1
+fi
+setup "tls://127.0.0.1:$tls" wrong y
+said "a wrong password over TLS" "wrong password?"
+setup "tls://127.0.0.1:$tls" e2e y
+said "the setup connects over TLS" "connected to WeeChat"
+grep -qF "tls_fingerprint = \"$fp\"" "$conf"
+echo "ok: the setup saves the fingerprint"
+t new-session -d -x 160 -y 40 "'$bin'"
+see "connects over TLS" "connected"
+say "/query mia over TLS"
+got "sends over TLS" mia "PRIVMSG mia :over TLS"
+t kill-server
+sed -i "s/^tls_fingerprint = .*/tls_fingerprint = \"${fp//[0-9A-F]/0}\"/" "$conf"
+t new-session -d -x 160 -y 40 "'$bin'"
+see "refuses a different certificate" "down: new certificate: if you made it"
 
 echo "all passed"

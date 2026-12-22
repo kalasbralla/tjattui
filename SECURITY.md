@@ -38,13 +38,13 @@ The client has these limits:
 
 A link that goes around one of these limits is a security problem. Report it.
 
-### The relay password is sent as plain text
+### A `tcp://` connection is not encrypted
 
-tjattui supports only plain password auth of the WeeChat relay, and it has no TLS over
-`tcp://`.
-
+- The password goes out as a salted hash, if the relay allows one. All messages are plain text.
 - Use `tcp://` only on the same machine, on a private network or over a VPN.
-- Over the internet, put the relay behind a TLS proxy and use its `wss://` address.
+- Over the internet, use `tls://` (a relay with TLS) or `wss://` (behind a TLS proxy).
+- The certificate must come from a known authority, or have the `tls_fingerprint` of the config.
+  tjattui sends the password only after this check.
 - TOTP is not supported.
 
 ### Where the password is kept

@@ -152,7 +152,8 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | File | Content |
 | --- | --- |
 | `src/main.rs` | The event loop: terminal keys, relay events and a 1 s tick. |
-| `src/relay.rs` | Connects over `tcp://`, `ws://` or `wss://`, does the handshake and the sync. It connects again 5 s after a disconnect. |
+| `src/relay.rs` | Connects over `tcp://`, `tls://`, `ws://` or `wss://`, does the handshake and the sync. It connects again 5 s after a disconnect. |
+| `src/tls.rs` | The check of the certificate of the relay, and its fingerprint. |
 | `src/proto.rs` | Decodes the WeeChat binary messages and their color codes (`parse_colors`). |
 | `src/model.rs` | The buffers, lines and nicks. |
 | `src/app.rs` | The state and the keys. |
@@ -191,7 +192,15 @@ must change one, change its line too.
 - The config is `$XDG_CONFIG_HOME/tjattui/config.toml`. `TJATTUI_URL` and `TJATTUI_PASSWORD`
   override it. The password comes from `password_command`, never from the config file; `tjattui setup`
   keeps it in a separate file.
-- Only plain password auth (`password_hash_algo=plain`). Use wss or a private network for the encryption.
+- The handshake offers all password hash algorithms of WeeChat, and the relay takes the strongest
+  (`password_hash` in relay.rs). `plain` stays in the offer for a relay that allows only that. The
+  salt goes into the hash as bytes, not as hex digits.
+- `tls://` and `wss://` use the same check (`Tls` in tls.rs): a known authority (webpki-roots) and
+  the correct name, or the fingerprint of `tls_fingerprint`. With a fingerprint nothing else is
+  good. Only the setup can accept a certificate, after a yes, and the password goes out only
+  after the check. There is no option to turn the check off.
+- WeeChat with TLS closes a plain connection and gives no reason, and one without TLS lets a TLS
+  client wait. So both errors name the other scheme, and the setup offers `tls://` after the first.
 - The sync asks for `first_line(*)` of each buffer (`relay::lines`), so the client gets each line
   that WeeChat keeps in memory (`weechat.history.max_buffer_lines_number`). One request for each
   buffer, after the answer to `BUFFERS`, because all lines together can be larger than
@@ -218,9 +227,10 @@ must change one, change its line too.
   argument gives the usage line and exit code 2, so a typo never starts the TUI.
 - After a failed try, the setup offers the address of that try as the next default.
 - The setup (`src/setup.rs`) looks for a WeeChat on the same machine: `local_relay` reads
-  `$XDG_CONFIG_HOME/weechat/relay.conf`, then `~/.weechat/relay.conf`, and `relay_port` takes
-  the first plain `weechat` relay of the `[port]` section. A `tls` or `unix` relay and the
-  `api` protocol are left out. The address `tcp://127.0.0.1:<port>` is then the default.
+  `$XDG_CONFIG_HOME/weechat/relay.conf`, then `~/.weechat/relay.conf`, and takes
+  the first `weechat` relay of the `[port]` section, one without TLS if there is one
+  (`relay_address`). A `unix` relay and the `api` protocol are left out. Its address on `127.0.0.1`
+  is then the default.
 - A connection error names its cause. `proto::next_frame` sees an HTTP answer (the bytes
   `HTTP`, which gave "bad message length 1213486160" before) and a TLS record (RFC 8446 5.1),
   and `relay::login` has a timeout of 10 s for the connect, the handshake and the init. The

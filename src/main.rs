@@ -12,6 +12,7 @@ mod relay;
 mod settings;
 mod setup;
 mod theme;
+mod tls;
 mod transfer;
 mod ui;
 mod video;
@@ -76,7 +77,7 @@ async fn main() -> Result<()> {
     let cfg = config::load()?;
     theme::init(cfg.theme, cfg.ui.theme.as_deref());
     let (tx, mut rx) = unbounded_channel();
-    let cmd = relay::spawn(cfg.url, cfg.password, tx);
+    let cmd = relay::spawn(cfg.url, cfg.password, cfg.pin, tx);
     let http = preview::client()?;
     let (img_tx, mut img_rx) = unbounded_channel();
     let (vid_tx, mut vid_rx) = unbounded_channel();

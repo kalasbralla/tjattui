@@ -1,10 +1,12 @@
 # Copy to ~/.config/tjattui/config.toml.
 # TJATTUI_URL and TJATTUI_PASSWORD override these values.
 
-# The WeeChat relay: tcp://, ws:// or wss://. Behind a TLS proxy:
+# The WeeChat relay: tcp://, tls://, ws:// or wss://. Behind a TLS proxy:
 url = "wss://weechat.example.org/weechat"
-# Direct to the relay port:
+# Direct to the relay port, tls:// if the relay was made with `tls.`:
 # url = "tcp://127.0.0.1:9000"
+# The SHA-256 fingerprint of a certificate that you made yourself. `tjattui setup` sets it.
+# tls_fingerprint = "88:ED:..."
 
 # A command that prints the relay password on stdout. The password is never read from this file.
 password_command = "pass show weechat-relay"

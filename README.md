@@ -57,8 +57,8 @@ nix run github:kalasbralla/tjattui
 is on the same machine, press Enter at the address.
 
 - No Nix? [Compile it from source](#from-source).
-- WeeChat on a server? [Connect to a relay](docs/relay.md) shows the safe ways, such as an SSH
-  tunnel.
+- WeeChat on a server? [Connect to a relay](docs/relay.md) shows the safe ways, such as TLS
+  or an SSH tunnel.
 - An error? [Troubleshooting](docs/troubleshooting.md) has each message and its fix.
 
 ## Features
@@ -237,6 +237,7 @@ The file is `$XDG_CONFIG_HOME/tjattui/config.toml` (default `~/.config/tjattui/c
 | Key | Meaning |
 | --- | --- |
 | `url` | Relay address. `TJATTUI_URL` overrides it. |
+| `tls_fingerprint` | The SHA-256 fingerprint of a self-signed certificate of the relay. `tjattui setup` sets it after your yes. |
 | `password_command` | Shell command that prints the relay password. `tjattui setup` sets it to read the file `password` next to the config (mode 600). `TJATTUI_PASSWORD` overrides it. |
 | `[theme]` | Your own colors as 6 hex digits. It shows as the theme `nixos` in the picker. |
 | `[ui]` | Layout, style and filters. The `F1` settings page has nearly all of them and writes this table. |

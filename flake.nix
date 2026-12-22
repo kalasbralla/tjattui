@@ -77,6 +77,7 @@
                   ngircd
                   ergochat
                   weechat
+                  openssl
                   tmux
                 ];
               }

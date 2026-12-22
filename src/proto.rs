@@ -295,10 +295,7 @@ pub fn next_frame(acc: &mut Vec<u8>) -> Result<Option<Vec<u8>>> {
         }
         // A TLS record starts with its type (20 to 23) and the major version 3, RFC 8446 5.1.
         if (0x14..=0x17).contains(&acc[0]) && acc[1] == 0x03 {
-            bail!(
-                "the relay uses TLS: tjattui has no TLS over tcp://, so put the relay behind a \
-                 TLS proxy and use wss://, or use a relay without tls."
-            );
+            bail!("the relay uses TLS: use tls:// in place of tcp://");
         }
         bail!("bad message length {len}");
     }

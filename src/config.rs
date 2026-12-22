@@ -6,13 +6,17 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use crate::relay::SCHEMES;
 use crate::theme::{Theme, ThemeConfig};
+use crate::tls::parse_fingerprint;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub url: Option<String>,
     pub password_command: Option<String>,
+    // The SHA-256 fingerprint of the only certificate that the relay can have.
+    pub tls_fingerprint: Option<String>,
     pub theme: Option<ThemeConfig>,
     #[serde(default)]
     pub ui: UiConfig,
@@ -193,6 +197,7 @@ impl Default for UiConfig {
 pub struct Settings {
     pub url: String,
     pub password: String,
+    pub pin: Option<String>,
     pub theme: Option<Theme>,
     pub ui: UiConfig,
     pub path: PathBuf,
@@ -278,12 +283,14 @@ pub fn load() -> Result<Settings> {
             path.display()
         );
     };
-    if !["tcp://", "ws://", "wss://"]
-        .iter()
-        .any(|p| url.starts_with(p))
-    {
-        bail!("relay url must start with tcp://, ws:// or wss://");
+    if !SCHEMES.iter().any(|p| url.starts_with(p)) {
+        bail!("relay url must start with tcp://, tls://, ws:// or wss://");
     }
+    let pin = cfg
+        .tls_fingerprint
+        .as_deref()
+        .map(parse_fingerprint)
+        .transpose()?;
     let password = match (env::var("TJATTUI_PASSWORD").ok(), cfg.password_command) {
         (Some(p), _) => p,
         (None, Some(cmd)) => {
@@ -313,6 +320,7 @@ pub fn load() -> Result<Settings> {
     Ok(Settings {
         url,
         password,
+        pin,
         theme,
         ui: cfg.ui,
         path,

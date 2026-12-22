@@ -9,6 +9,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ### Added
 
+- `tls://` addresses, for a relay that WeeChat encrypts itself (`/relay add tls.weechat 9001`). No
+  proxy is necessary.
+- A self-signed certificate works, with `tls://` and `wss://`. The setup shows its fingerprint and
+  asks. After a yes, `tls_fingerprint` in the config holds it, and no other certificate is good.
+- The setup finds a relay with TLS of a WeeChat on the same machine.
 - The `F1` page has sections: layout, sidebar, messages, previews, alerts, look, buffers and
   ignored nicks. New on the page are the theme, the widths, the space between speakers, the
   images in a row, the order of the panels and the ignored nicks. `Left` and `Right` change a
@@ -18,9 +23,16 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ### Changed
 
+- An error for a `tcp://` address of a relay with TLS names the fix, and the setup then offers the
+  `tls://` address.
 - The right corner of the footer shows the version of tjattui. The version of WeeChat is on the
   `F1` page.
 - A change of the ignored nicks applies at once, also to the lines that are already there.
+
+### Security
+
+- The password goes to the relay as a salted hash (PBKDF2 with SHA-512, or the strongest one that
+  the relay allows). Before, it was plain text.
 
 ## [0.3.0] - 2026-12-22
 

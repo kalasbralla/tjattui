@@ -3241,16 +3241,19 @@ dependencies = [
  "ratatui",
  "ratatui-image",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
  "tachyonfx",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "toml",
  "toml_edit",
  "unicode-segmentation",
  "unicode-width",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

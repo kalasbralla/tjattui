@@ -7,7 +7,8 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 
-use crate::relay;
+use crate::relay::{self, SCHEMES};
+use crate::tls::Untrusted;
 
 const DEFAULT: &str = "tcp://127.0.0.1:9000";
 
@@ -17,8 +18,10 @@ const WEECHAT_HELP: &str = r#"In WeeChat, make a relay with a password:
   /set relay.network.password "${sec.data.relay}"
   /relay add weechat 9000
 
-Then give tcp://<host>:9000 here. Over the internet, put the relay behind a TLS proxy
-and give its wss:// address. tjattui sends the password as plain text.
+Then give tcp://<host>:9000 here. That connection is not encrypted. Over the internet, use a
+relay with TLS (/relay add tls.weechat 9001) and give tls://<host>:9001, or a web proxy with
+its wss:// address. How to make the certificate:
+https://github.com/kalasbralla/tjattui/blob/main/docs/relay.md
 "#;
 
 // "host", "host:port", http(s) and ws(s) addresses all give a relay url.
@@ -30,10 +33,7 @@ pub fn relay_url(input: &str) -> String {
     if let Some(rest) = s.strip_prefix("http://") {
         return format!("ws://{rest}");
     }
-    if ["tcp://", "ws://", "wss://"]
-        .iter()
-        .any(|p| s.starts_with(p))
-    {
+    if SCHEMES.iter().any(|p| s.starts_with(p)) {
         return s.to_string();
     }
     if s.contains(':') {
@@ -43,10 +43,11 @@ pub fn relay_url(input: &str) -> String {
     }
 }
 
-// The port of the first plain weechat relay in the [port] section of a relay.conf.
-// A tls relay needs a TLS proxy, and api is another protocol, so both are left out.
-pub fn relay_port(conf: &str) -> Option<u16> {
+// The address of the first weechat relay in the [port] section of a relay.conf, one without TLS
+// if there is one. WeeChat before 4.0 has ssl for tls. The api relay is another protocol.
+pub fn relay_address(conf: &str) -> Option<String> {
     let mut section = "";
+    let mut tls = None;
     for line in conf.lines().map(str::trim) {
         if line.starts_with('[') {
             section = line;
@@ -58,12 +59,16 @@ pub fn relay_port(conf: &str) -> Option<u16> {
         let parts: Vec<&str> = name.trim().split('.').collect();
         if section == "[port]"
             && parts.last() == Some(&"weechat")
-            && !parts.iter().any(|p| *p == "tls" || *p == "unix")
+            && !parts.contains(&"unix")
+            && let Ok(port) = port.trim().parse::<u16>()
         {
-            return port.trim().parse().ok();
+            if !parts.iter().any(|p| *p == "tls" || *p == "ssl") {
+                return Some(format!("tcp://127.0.0.1:{port}"));
+            }
+            tls.get_or_insert(port);
         }
     }
-    None
+    tls.map(|port| format!("tls://127.0.0.1:{port}"))
 }
 
 // The relay of a WeeChat on this machine, and the relay.conf where it was found.
@@ -78,13 +83,14 @@ fn local_relay() -> Option<(String, PathBuf)> {
     ]
     .into_iter()
     .find_map(|p| {
-        let port = relay_port(&fs::read_to_string(&p).ok()?)?;
-        Some((format!("tcp://127.0.0.1:{port}"), p))
+        let url = relay_address(&fs::read_to_string(&p).ok()?)?;
+        Some((url, p))
     })
 }
 
-// Set url and password_command and keep the rest. A new file starts from the example.
-pub fn write_config(path: &Path, url: &str, password_file: &Path) -> Result<()> {
+// Set url, password_command and tls_fingerprint, and keep the rest. A new file starts from the
+// example.
+pub fn write_config(path: &Path, url: &str, password_file: &Path, pin: Option<&str>) -> Result<()> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -96,6 +102,12 @@ pub fn write_config(path: &Path, url: &str, password_file: &Path) -> Result<()> 
     let file = password_file.display().to_string().replace('\'', r"'\''");
     doc["url"] = toml_edit::value(url);
     doc["password_command"] = toml_edit::value(format!("cat '{file}'"));
+    match pin {
+        Some(p) => doc["tls_fingerprint"] = toml_edit::value(p),
+        None => {
+            doc.remove("tls_fingerprint");
+        }
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -132,6 +144,34 @@ fn ask_hidden(prompt: &str) -> Result<String> {
     answer
 }
 
+// Connects, and asks about a certificate that no known authority signed. Gives the version of
+// WeeChat and the fingerprint that the user accepted. The password goes out only after the yes.
+async fn connect(url: &str, password: &str) -> Result<(String, Option<String>)> {
+    let e = match relay::check(url, password, None).await {
+        Ok(version) => return Ok((version, None)),
+        Err(e) => e,
+    };
+    let Some(cert) = e.downcast_ref::<Untrusted>() else {
+        return Err(e);
+    };
+    println!("the certificate needs your yes.");
+    println!("No known authority signed it for this address. This is normal for a certificate");
+    println!(
+        "that you made yourself. Its SHA-256 fingerprint is\n\n  {}\n",
+        cert.fingerprint
+    );
+    println!("To compare, give this command on the machine of WeeChat:\n");
+    println!("  openssl x509 -noout -fingerprint -sha256 -in ~/.config/weechat/tls/relay.pem\n");
+    let answer = ask("Is it the same, and do you trust it? [y/N]: ")?;
+    if !["y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+        bail!("the certificate is not accepted");
+    }
+    print!("Connecting to {url} ... ");
+    io::stdout().flush()?;
+    let version = relay::check(url, password, Some(&cert.fingerprint)).await?;
+    Ok((version, Some(cert.fingerprint.clone())))
+}
+
 pub async fn run(path: &Path) -> Result<()> {
     println!("tjattui setup: connect to a WeeChat relay.\n");
     print!("{WEECHAT_HELP}");
@@ -152,12 +192,12 @@ pub async fn run(path: &Path) -> Result<()> {
         let password = ask_hidden("Relay password: ")?;
         print!("Connecting to {url} ... ");
         io::stdout().flush()?;
-        match relay::check(&url, &password).await {
-            Ok(version) => {
+        match connect(&url, &password).await {
+            Ok((version, pin)) => {
                 println!("connected to WeeChat {version}.");
                 let file = path.with_file_name("password");
                 save_password(&file, &password)?;
-                write_config(path, &url, &file)?;
+                write_config(path, &url, &file, pin.as_deref())?;
                 println!("Saved {} and {}.", path.display(), file.display());
                 return Ok(());
             }
@@ -170,7 +210,10 @@ pub async fn run(path: &Path) -> Result<()> {
                     );
                 }
                 println!("Try again, or press Ctrl-C to stop.");
-                default = url;
+                default = match url.strip_prefix("tcp://") {
+                    Some(addr) if e.contains("use tls://") => format!("tls://{addr}"),
+                    _ => url,
+                };
             }
         }
     }
@@ -183,11 +226,17 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn relay_port_of_weechat() {
+    fn relay_address_of_weechat() {
         let conf = "[network]\nbind_address = \"\"\n\n[port]\napi = 9003\ntls.weechat = 9001\nipv4.weechat = 9002\nweechat = 9000\n\n[path]\n";
-        assert_eq!(relay_port(conf), Some(9002));
-        assert_eq!(relay_port("[port]\napi = 9003\ntls.weechat = 9001\n"), None);
-        assert_eq!(relay_port("[look]\nweechat = 9000\n"), None);
+        assert_eq!(relay_address(conf).as_deref(), Some("tcp://127.0.0.1:9002"));
+        for name in ["tls", "ipv4.tls", "ssl"] {
+            assert_eq!(
+                relay_address(&format!("[port]\napi = 9003\n{name}.weechat = 9001\n")).as_deref(),
+                Some("tls://127.0.0.1:9001")
+            );
+        }
+        assert_eq!(relay_address("[port]\napi = 9003\n"), None);
+        assert_eq!(relay_address("[look]\nweechat = 9000\n"), None);
     }
 
     #[test]
@@ -195,6 +244,7 @@ mod tests {
         assert_eq!(relay_url("box"), "tcp://box:9000");
         assert_eq!(relay_url(" box:9001 "), "tcp://box:9001");
         assert_eq!(relay_url("tcp://box:9000"), "tcp://box:9000");
+        assert_eq!(relay_url("tls://box:9001"), "tls://box:9001");
         assert_eq!(relay_url("ws://box/weechat"), "ws://box/weechat");
         assert_eq!(relay_url("wss://box/weechat"), "wss://box/weechat");
         assert_eq!(relay_url("http://box/weechat"), "ws://box/weechat");
@@ -206,7 +256,7 @@ mod tests {
         let dir = env::temp_dir().join(format!("tjattui-setup-new-{}", std::process::id()));
         let path = dir.join("tjattui").join("config.toml");
         let pw = dir.join("tjattui").join("password");
-        write_config(&path, "tcp://box:9000", &pw).unwrap();
+        write_config(&path, "tcp://box:9000", &pw, None).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let doc: toml_edit::DocumentMut = text.parse().unwrap();
         assert_eq!(doc["url"].as_str(), Some("tcp://box:9000"));
@@ -228,8 +278,15 @@ mod tests {
             "# mine\nurl = \"tcp://old:1\"\n\n[ui]\nstyle = \"rail\"\n",
         )
         .unwrap();
-        write_config(&path, "wss://new/weechat", &dir.join("password")).unwrap();
+        let pw = dir.join("password");
+        write_config(&path, "tls://new:9001", &pw, Some("AA:BB")).unwrap();
         let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("tls_fingerprint = \"AA:BB\""), "{text}");
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(doc["tls_fingerprint"].as_str(), Some("AA:BB"));
+        write_config(&path, "wss://new/weechat", &pw, None).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("tls_fingerprint"));
         assert!(text.starts_with("# mine\n"));
         assert!(text.contains("url = \"wss://new/weechat\""));
         assert!(text.contains("style = \"rail\""));

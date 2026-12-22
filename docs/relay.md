@@ -23,8 +23,8 @@ Then start `tjattui` and press Enter at the address. The setup reads the port fr
 
 ## WeeChat on a server
 
-tjattui sends the password as plain text, and it has no TLS over `tcp://`. So do not open the
-relay port to the internet. Use one of these ways.
+A `tcp://` connection is not encrypted, so do not open such a port to the internet. Use one of
+these ways.
 
 ### SSH tunnel
 
@@ -41,6 +41,37 @@ The relay address is now `tcp://127.0.0.1:9000`. SSH encrypts the connection.
 
 A `tcp://` address is fine over a VPN such as WireGuard or Tailscale:
 `tcp://<address in the VPN>:9000`.
+
+### TLS in WeeChat
+
+WeeChat can encrypt the relay itself. On the server, make a certificate:
+
+```sh
+mkdir -p ~/.config/weechat/tls
+cd ~/.config/weechat/tls
+openssl req -nodes -newkey rsa:2048 -keyout relay.pem -x509 -days 365 -out relay.pem
+```
+
+Then load it and make the relay in WeeChat:
+
+```
+/relay tlscertkey
+/relay add tls.weechat 9001
+```
+
+The relay address is `tls://chat.example.org:9001`. No known authority signed this certificate, so
+`tjattui setup` shows its SHA-256 fingerprint and asks for your yes. Compare it with the output of
+this command on the server:
+
+```sh
+openssl x509 -noout -fingerprint -sha256 -in ~/.config/weechat/tls/relay.pem
+```
+
+The setup saves the fingerprint as `tls_fingerprint` in `config.toml`. From then on tjattui accepts
+only this certificate, also after its last day. If you make a new one, run `tjattui setup` again.
+
+A certificate of a known authority, such as Let's Encrypt, needs no fingerprint. Then do not set
+`tls_fingerprint`, because the certificate changes at each renewal.
 
 ### TLS proxy
 
@@ -61,16 +92,17 @@ The relay address is `wss://weechat.example.org/weechat`.
 | --- | --- |
 | `chat.example.org` | `tcp://chat.example.org:9000` |
 | `chat.example.org:9001` | `tcp://chat.example.org:9001` |
-| `tcp://...`, `ws://...`, `wss://...` | the same address |
+| `tcp://...`, `tls://...`, `ws://...`, `wss://...` | the same address |
 | `http://...` | `ws://...` |
 | `https://...` | `wss://...` |
 
-Use `tcp://` for a relay port that you reach directly. Use `ws://` or `wss://` when a web
-server or a proxy is in front of the relay.
+Use `tcp://` for a relay port that you reach directly, and `tls://` if the relay was made with
+`tls.`. Use `ws://` or `wss://` when a web server or a proxy is in front of the relay.
 
 ## Password options
 
-- `relay.network.password_hash_algo` must allow `plain`. The default `*` does.
+- The password goes out as a salted hash (PBKDF2 or SHA-2), if `relay.network.password_hash_algo`
+  allows one. The default `*` does. With `plain` only, it goes out as plain text.
 - TOTP (`relay.network.totp_secret`) is not supported.
 
 If the connection fails, see [Troubleshooting](troubleshooting.md).
