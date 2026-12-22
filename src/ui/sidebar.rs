@@ -482,8 +482,8 @@ pub(super) fn card_of<'a>(app: &'a App, url: &str) -> (Option<&'a Card>, Option<
     }
 }
 
-// Each link as a small card, newest first: the small copy of its image at the left, the site,
-// the nick and the age, the title, the facts and some text. A click opens it.
+// Each link as a small card, newest first, with the small copy of its image at the right. A click
+// opens its details.
 pub(super) fn draw_links(f: &mut Frame, app: &mut App, area: Rect) {
     let filter = app.nick_filter.clone();
     draw_link_cards(f, app, area, filter.as_deref(), true, "links");
@@ -523,9 +523,9 @@ pub(super) fn draw_link_cards(
     skip_mark(f, area, skip);
     let mut y = inner.y;
     for (url, who, time) in links.into_iter().skip(skip) {
-        // A narrow panel keeps its columns for the text, but a video site its thumbnail.
+        // A narrow panel keeps its columns for the text.
         let (_, small) = card_of(app, &url);
-        let small = small.filter(|_| inner.width >= 40 || preview::is_video_site(&url));
+        let small = small.filter(|(c, _)| inner.width >= c + 1 + 18);
         let gap = small.map_or(0, |(c, _)| c + 1);
         let rows = link_card(
             app,
@@ -540,7 +540,6 @@ pub(super) fn draw_link_cards(
         }
         let r = Rect { y, height, ..inner };
         let text_area = Rect {
-            x: r.x + gap,
             width: r.width.saturating_sub(gap),
             ..r
         };
@@ -549,6 +548,7 @@ pub(super) fn draw_link_cards(
             && let Some(m) = app.previews.get_mut(&url).and_then(Preview::mini_mut)
         {
             let slot = Rect {
+                x: r.right() - cols,
                 width: cols,
                 height: rows as u16,
                 ..r
@@ -570,33 +570,61 @@ pub(super) fn draw_link_cards(
     }
 }
 
-// The rows of one card: the site, who and when, then the title and the facts, or the path.
+// The rows of one card, at most 3: the title, then the site, who and when, then the facts if the
+// title takes one row. The text starts in the same column in each card.
 fn link_card(app: &App, url: &str, who: &str, time: i64, w: usize) -> Vec<Line<'static>> {
     let (card, _) = card_of(app, url);
     let (host, path) = split_url(url);
-    let icon = crate::icons::site(url, card.is_some_and(|c| c.video));
+    let icon = format!(
+        "{} ",
+        crate::icons::site(url, card.is_some_and(|c| c.video))
+    );
+    let indent = " ".repeat(icon.width());
+    let w = w.saturating_sub(icon.width()).max(1);
+    let (name, style) = match card {
+        Some(c) => (c.title.as_str(), Style::new().fg(t().fg).bold()),
+        None => (
+            if path.len() > 1 { path } else { host },
+            Style::new().fg(t().accent).underlined(),
+        ),
+    };
+    let mut rows = Vec::new();
+    for (i, r) in wrap(name, w).into_iter().take(2).enumerate() {
+        let text = match i {
+            0 => name[r].to_string(),
+            _ => fit_left(&name[r.start..], w),
+        };
+        let first = if i == 0 { &icon } else { &indent };
+        rows.push(Line::from(vec![
+            fg(first.clone(), t().accent),
+            Span::styled(text, style),
+        ]));
+    }
+    // The age always shows. A long site is cut, and a nick with no room for it stays out.
     let site = card.map_or(host, |c| c.site.as_str());
-    let mut head = vec![
-        fg(format!("{icon} "), t().accent),
-        bold(fit_left(site, w / 2), t().accent2),
-    ];
-    let used = width_of(&head);
-    let room = w.saturating_sub(used + 6);
-    head.push(fg(fit_left(&format!("  {who}"), room), nick_color(who)));
     let old = age(Local::now().timestamp() - time);
-    head.push(dim(format!(" · {old}")));
-    let mut rows = vec![Line::from(head)];
-    if let Some(c) = card {
-        rows.push(Line::from(bold(fit_left(&c.title, w), t().fg)));
-        let facts = card_meta(c);
-        if !facts.is_empty() {
-            rows.push(Line::from(dim(fit_left(&facts.join(" · "), w))));
-        } else if !c.text.is_empty() {
-            rows.push(Line::from(fg(fit_left(&c.text, w), t().soft)));
-        }
+    let room = w.saturating_sub(old.width() + 3);
+    let nick = if who.width() + 3 + site.width().min(6) <= room {
+        who
     } else {
-        let text = if path.is_empty() { host } else { path };
-        rows.push(Line::from(fg(fit_left(text, w), t().accent).underlined()));
+        ""
+    };
+    let used = if nick.is_empty() { 0 } else { nick.width() + 3 };
+    let mut meta = vec![
+        Span::raw(indent.clone()),
+        fg(fit_left(site, room.saturating_sub(used)), t().accent2),
+    ];
+    if !nick.is_empty() {
+        meta.extend([dim(" · "), fg(nick.to_string(), nick_color(who))]);
+    }
+    meta.push(dim(format!(" · {old}")));
+    rows.push(Line::from(meta));
+    if let Some(c) = card.filter(|_| rows.len() < 3) {
+        let facts = card_meta(c).join(" · ");
+        let facts = if facts.is_empty() { &c.text } else { &facts };
+        if !facts.is_empty() {
+            rows.push(Line::from(dim(format!("{indent}{}", fit_left(facts, w)))));
+        }
     }
     rows
 }
