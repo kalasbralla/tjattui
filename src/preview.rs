@@ -265,6 +265,15 @@ impl Preview {
         }
     }
 
+    // The small copy of the thumbnail.
+    pub fn mini(&self) -> Option<&Mini> {
+        self.thumb()?.mini.as_ref()
+    }
+
+    pub fn mini_mut(&mut self) -> Option<&mut Mini> {
+        self.thumb_mut()?.mini.as_mut()
+    }
+
     pub fn thumb_mut(&mut self) -> Option<&mut Thumb> {
         match self {
             Preview::Image(t) => Some(t),
@@ -402,10 +411,7 @@ pub fn mime(content_type: &str) -> String {
 }
 
 fn newest_urls(b: &Buffer) -> impl Iterator<Item = &str> {
-    b.lines
-        .iter()
-        .rev()
-        .flat_map(|l| l.urls.iter().rev().map(move |r| &l.message[r.clone()]))
+    b.lines.iter().rev().flat_map(|l| l.links().rev())
 }
 
 // The newest URLs of the buffer, then the URLs on the screen.

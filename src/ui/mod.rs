@@ -3,13 +3,14 @@ use std::ops::Range;
 
 use chrono::{Local, TimeZone};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Offset, Rect};
+use ratatui::layout::{Constraint, Layout, Offset, Position, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
     ScrollbarState, Shadow, Sparkline, Wrap,
 };
+use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
 use tachyonfx::{Interpolation, Motion, fx};
 use unicode_segmentation::UnicodeSegmentation;
@@ -79,7 +80,7 @@ pub const KEYS: [(&str, &str); 41] = [
     ("panels", "F1: images, links, nicks, stats"),
 ];
 use crate::daily;
-use crate::settings::{self, Hit, Page, SECTIONS, Value};
+use crate::settings::{self, Hit, Page, Row, SECTIONS, Value};
 use crate::theme::{self, NickLook, Theme};
 use crate::video;
 

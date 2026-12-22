@@ -31,6 +31,70 @@ pub(super) fn panel<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
         .style(Style::new().bg(t().bg).fg(t().fg))
 }
 
+// Draws a panel and returns the area inside it.
+pub(super) fn framed<'a>(f: &mut Frame, area: Rect, title: impl Into<Line<'a>>) -> Rect {
+    let block = panel(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    inner
+}
+
+// The box of a popup.
+pub(super) fn popup<'a>(title: impl Into<Line<'a>>) -> Block<'a> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t().accent2))
+        .title(title)
+        .style(Style::new().bg(t().surface).fg(t().fg))
+}
+
+// The keys of a page or a popup and what they do, for its bottom edge.
+pub(super) fn key_row(keys: &[(&'static str, &str)]) -> Line<'static> {
+    let mut row = vec![Span::raw(" ")];
+    for (i, (key, what)) in keys.iter().enumerate() {
+        let gap = if i + 1 < keys.len() { "  " } else { " " };
+        row.push(chip(*key, t().accent, t().overlay));
+        row.push(dim(format!(" {what}{gap}")));
+    }
+    Line::from(row)
+}
+
+// The row of an area with this index.
+pub(super) fn row_of(area: Rect, i: usize) -> Rect {
+    Rect {
+        y: area.y + i as u16,
+        height: 1,
+        ..area
+    }
+}
+
+// Draws an image and keeps its place, as a popup has to blank it (lift).
+pub(super) fn image(f: &mut Frame, slot: Rect, proto: &mut StatefulProtocol) {
+    f.render_stateful_widget(StatefulImage::default(), slot, proto);
+    DRAWN.with_borrow_mut(|d| d.push(slot));
+}
+
+// The count of the mentions of a buffer, else of its unread messages.
+pub(super) fn badge(b: &Buffer) -> Span<'static> {
+    if b.highlights > 0 {
+        chip(b.highlights.to_string(), t().bg, t().warning)
+    } else if b.unread > 0 {
+        chip(b.unread.to_string(), t().fg, t().overlay)
+    } else {
+        Span::raw("")
+    }
+}
+
+// What the mode of a nick makes it, and its color. None when the nick is not in the buffer.
+pub(super) fn mode(b: &Buffer, nick: &str, plain: &'static str) -> Option<(&'static str, Color)> {
+    b.nick(nick).map(|n| match n.prefix.chars().next() {
+        Some('~' | '&' | '@') => ("operator", t().success),
+        Some('%') => ("half-op", t().accent),
+        Some('+') => ("voiced", t().warning),
+        _ => (plain, t().soft),
+    })
+}
+
 pub(super) fn title(s: &str) -> Span<'static> {
     bold(format!(" {s} "), t().accent)
 }

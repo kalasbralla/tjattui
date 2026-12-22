@@ -1,9 +1,15 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use chrono::{DateTime, Local, TimeZone};
+
 use crate::proto::{self, Item, Message};
 
 const MAX_LINES: usize = 10_000;
+
+pub fn local(time: i64) -> Option<DateTime<Local>> {
+    Local.timestamp_opt(time, 0).single()
+}
 
 #[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -39,6 +45,16 @@ impl Line {
     // A message or a /me of a person.
     pub fn talk(&self) -> bool {
         matches!(self.kind, Kind::Msg | Kind::Action) && self.nick.is_some()
+    }
+
+    pub fn by(&self, nick: &str) -> bool {
+        self.nick
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(nick))
+    }
+
+    pub fn links(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.urls.iter().map(|r| &self.message[r.clone()])
     }
 }
 
@@ -114,6 +130,17 @@ impl Buffer {
                 .as_deref()
                 .and_then(|id| self.by_id(id))
                 .is_some_and(|p| p.own)
+    }
+
+    pub fn nick(&self, name: &str) -> Option<&Nick> {
+        self.nicks
+            .iter()
+            .find(|n| n.name.eq_ignore_ascii_case(name))
+    }
+
+    // The topic in one line.
+    pub fn topic(&self) -> String {
+        self.title.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     pub fn name(&self) -> &str {

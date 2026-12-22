@@ -150,7 +150,7 @@ pub(super) fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
         ("active 1h", s.active, t().warning),
         ("links", s.links, t().accent2),
     ];
-    let areas = Layout::horizontal([
+    let [a, b, c, d, rate] = Layout::horizontal([
         Constraint::Length(16),
         Constraint::Length(16),
         Constraint::Length(16),
@@ -158,84 +158,68 @@ pub(super) fn draw_stats(f: &mut Frame, b: &Buffer, area: Rect) {
         Constraint::Fill(1),
     ])
     .spacing(1)
-    .split(area);
-    for (i, (name, value, color)) in tiles.into_iter().enumerate() {
+    .areas(area);
+    for ((name, value, color), area) in tiles.into_iter().zip([a, b, c, d]) {
         let p = Paragraph::new(bold(value.to_string(), color)).block(panel(title(name)));
-        f.render_widget(p, areas[i]);
+        f.render_widget(p, area);
     }
-    let block = panel(title("messages / 5m, last 3h"));
-    let inner = block.inner(areas[4]);
-    f.render_widget(block, areas[4]);
-    let width = inner.width as usize;
-    let data: Vec<u64> = s.rate[s.rate.len().saturating_sub(width)..].to_vec();
-    f.render_widget(
-        Sparkline::default()
-            .data(data)
-            .style(Style::new().fg(t().success)),
-        inner,
-    );
+    let inner = framed(f, rate, title("messages / 5m, last 3h"));
+    draw_rate(f, inner, &s.rate);
+}
+
+// The messages of each 5 minutes, the newest at the right.
+fn draw_rate(f: &mut Frame, area: Rect, rate: &[u64]) {
+    let skip = rate.len().saturating_sub(area.width as usize);
+    let line = Sparkline::default()
+        .data(&rate[skip..])
+        .style(Style::new().fg(t().success));
+    f.render_widget(line, area);
 }
 
 pub(super) fn draw_side_stats(f: &mut Frame, b: &Buffer, area: Rect) {
     let s = stats(b, Local::now().timestamp());
-    let block = panel(ititle(crate::icons::stats(), "stats"));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    let inner = framed(f, area, ititle(crate::icons::stats(), "stats"));
     let cell = |value: usize, name: &str, color: Color| {
         let v = value.to_string();
         let pad = 12usize.saturating_sub(v.len() + 1 + name.len());
-        vec![
+        [
             bold(v, color),
             dim(format!(" {name}")),
             Span::raw(" ".repeat(pad)),
         ]
     };
-    let rows = vec![
-        Line::from(
-            [
-                cell(b.nicks.len(), "nicks", t().accent),
-                cell(s.msgs, "msgs 1h", t().success),
-            ]
-            .concat(),
-        ),
-        Line::from(
-            [
-                cell(s.active, "active 1h", t().warning),
-                cell(s.links, "links", t().accent2),
-            ]
-            .concat(),
-        ),
+    let rows = [
+        [
+            cell(b.nicks.len(), "nicks", t().accent),
+            cell(s.msgs, "msgs 1h", t().success),
+        ],
+        [
+            cell(s.active, "active 1h", t().warning),
+            cell(s.links, "links", t().accent2),
+        ],
     ];
+    let rows: Vec<Line> = rows.into_iter().map(|r| Line::from(r.concat())).collect();
     let [numbers, spark] =
         Layout::vertical([Constraint::Length(2), Constraint::Fill(1)]).areas(inner);
     f.render_widget(Paragraph::new(rows), numbers);
-    let width = spark.width as usize;
-    f.render_widget(
-        Sparkline::default()
-            .data(s.rate[s.rate.len().saturating_sub(width)..].to_vec())
-            .style(Style::new().fg(t().success)),
-        spark,
-    );
+    draw_rate(f, spark, &s.rate);
 }
 
-// The images of the buffer, newest first, and only those of nick when it is set: the URL, the
-// nick and the time.
-pub(super) fn image_items(app: &App, nick: Option<&str>) -> Vec<(String, String, i64)> {
-    let mut items: Vec<(String, String, i64)> = Vec::new();
+// The images of the buffer, newest first, and only those of nick when it is set.
+pub(super) fn image_items(app: &App, nick: Option<&str>) -> Vec<String> {
+    let mut items: Vec<String> = Vec::new();
     let Some(b) = app.buffer() else {
         return items;
     };
-    for l in b.lines.iter().rev() {
-        if nick.is_some_and(|n| !l.nick.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n))) {
-            continue;
-        }
-        for r in l.urls.iter().rev() {
-            let url = &l.message[r.clone()];
-            if matches!(app.previews.get(url), Some(Preview::Image(_)))
-                && !items.iter().any(|(u, _, _)| u == url)
-            {
-                items.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
-            }
+    let mine = b.lines.iter().rev();
+    for url in mine
+        .filter(|l| nick.is_none_or(|n| l.by(n)))
+        .flat_map(|l| l.links().rev())
+    {
+        if matches!(app.previews.get(url), Some(Preview::Image(_)))
+            && !items.iter().any(|u| u == url)
+        {
+            items.push(url.to_string());
         }
     }
     items
@@ -245,17 +229,31 @@ pub(super) fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
     draw_images(f, app, area, None, "images");
 }
 
-// The wheel over a panel scrolls it. Returns how many items it skips, at most len - 1.
+// The wheel over a panel scrolls it. Returns how many items it skips.
 pub(super) fn scroll_of(app: &mut App, key: &str, area: Rect, len: usize) -> usize {
     app.scroll_rects.push((area, key.to_string()));
-    let skip = app
-        .panel_scroll
-        .get(key)
-        .copied()
-        .unwrap_or(0)
-        .min(len.saturating_sub(1));
+    let skip = skip_of(app, key, len);
     app.panel_scroll.insert(key.to_string(), skip);
     skip
+}
+
+// At most len - 1, so the last item stays on the screen.
+fn skip_of(app: &App, key: &str, len: usize) -> usize {
+    let skip = app.panel_scroll.get(key).copied().unwrap_or(0);
+    skip.min(len.saturating_sub(1))
+}
+
+// Says in the title row of a panel how many items the wheel skips.
+fn skip_mark(f: &mut Frame, area: Rect, skip: usize) {
+    if skip > 0 {
+        let r = Rect {
+            x: area.right().saturating_sub(10),
+            width: 5,
+            height: 1,
+            ..area
+        };
+        f.render_widget(skipped(skip), r);
+    }
 }
 
 pub(super) fn skipped(skip: usize) -> Span<'static> {
@@ -271,23 +269,15 @@ pub(super) fn skipped(skip: usize) -> Span<'static> {
 pub(super) fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option<&str>, key: &str) {
     let items = image_items(app, nick);
     let skip = scroll_of(app, key, area, items.len());
-    let block = panel(Line::from(vec![
-        ititle(
-            crate::icons::image(),
-            if key == "gallery" {
-                "gallery"
-            } else {
-                "images"
-            },
-        ),
+    let name = if key == "gallery" { key } else { "images" };
+    let name = Line::from(vec![
+        ititle(crate::icons::image(), name),
         dim(format!("{} ", items.len())),
         skipped(skip),
-    ]));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    ]);
+    let inner = framed(f, area, name);
     if items.is_empty() {
-        let p = Paragraph::new(dim("no images yet").italic());
-        f.render_widget(p, inner);
+        f.render_widget(Line::from(dim("no images yet").italic()), inner);
         return;
     }
     // Square tiles that touch; each tile has a thin gap in its own pixels. The images panel
@@ -301,27 +291,16 @@ pub(super) fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option
     };
     let per_row = (inner.width / w).max(1);
     let left = inner.x + inner.width.saturating_sub(per_row * w) / 2;
-    let urls: Vec<String> = items.into_iter().skip(skip).map(|(u, _, _)| u).collect();
+    let mut urls: Vec<String> = items.into_iter().skip(skip).collect();
+    // The first tile tells the height of a row, and so how many tiles fit.
     app.tiles(&urls[..urls.len().min(1)], w);
-    let fit = {
-        let h = app
-            .previews
-            .get(urls.first().map_or("", String::as_str))
-            .and_then(Preview::thumb)
-            .and_then(|t| t.mini.as_ref())
-            .map_or(w as usize / 2, |m| m.rows) as u16;
-        (inner.height / h.max(1) + 1) as usize * per_row as usize
-    };
-    let urls: Vec<String> = urls.into_iter().take(fit).collect();
+    let first = urls.first().and_then(|u| app.previews.get(u)?.mini());
+    let h = first.map_or(w as usize / 2, |m| m.rows).max(1);
+    urls.truncate((inner.height as usize / h + 1) * per_row as usize);
     app.tiles(&urls, w);
     let (mut i, mut y) = (0u16, inner.y);
     for url in urls {
-        let Some(m) = app
-            .previews
-            .get_mut(&url)
-            .and_then(Preview::thumb_mut)
-            .and_then(|t| t.mini.as_mut())
-        else {
+        let Some(m) = app.previews.get_mut(&url).and_then(Preview::mini_mut) else {
             continue;
         };
         let h = m.rows as u16;
@@ -338,8 +317,7 @@ pub(super) fn draw_images(f: &mut Frame, app: &mut App, area: Rect, nick: Option
             width: w,
             height: h,
         };
-        f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
-        DRAWN.with_borrow_mut(|d| d.push(slot));
+        image(f, slot, &mut m.proto);
         app.hits.push((slot, Target::Url(url.clone())));
         app.spots.push((slot.x, slot.y, Target::Url(url)));
         i += 1;
@@ -354,73 +332,51 @@ pub(super) fn draw_nicks(
     area: Rect,
     skip: usize,
 ) -> Vec<(Rect, String)> {
-    let block = panel(Line::from(vec![
+    let name = Line::from(vec![
         ititle(crate::icons::users(), "nicks"),
         dim(format!("{} ", b.nicks.len())),
-    ]));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    ]);
+    let inner = framed(f, area, name);
     let group = |p: &str| match p.chars().next() {
         Some('~' | '&' | '@') => ("operators", t().success),
         Some('%') => ("half-ops", t().accent),
         Some('+') => ("voiced", t().warning),
         _ => ("users", t().dim),
     };
-    let width = inner.width as usize;
     let mut hits = Vec::new();
-    let mut y = inner.y;
+    let mut y = 0;
     let mut last = "";
     for n in b.nicks.iter().skip(skip) {
         let (name, color) = group(&n.prefix);
         if name != last {
-            if y >= inner.bottom() {
+            if y >= inner.height as usize {
                 break;
             }
-            let count = b
-                .nicks
-                .iter()
-                .filter(|m| group(&m.prefix).0 == name)
-                .count();
+            let same = b.nicks.iter().filter(|m| group(&m.prefix).0 == name);
             let header = Line::from(vec![
                 bold(format!("{name} "), color),
-                dim(count.to_string()),
+                dim(same.count().to_string()),
             ]);
-            let gap = u16::from(!last.is_empty() && y + 1 < inner.bottom());
-            f.render_widget(
-                header,
-                Rect {
-                    y: y + gap,
-                    height: 1,
-                    ..inner
-                },
-            );
-            y += 1 + gap;
+            y += usize::from(!last.is_empty() && y + 1 < inner.height as usize);
+            f.render_widget(header, row_of(inner, y));
+            y += 1;
             last = name;
         }
-        if y >= inner.bottom() {
+        if y >= inner.height as usize {
             break;
         }
-        let r = Rect {
-            y,
-            height: 1,
-            ..inner
-        };
-        let on = filter.is_some_and(|f| f.eq_ignore_ascii_case(&n.name));
-        let line = Line::from(vec![
-            bold(
-                format!("{:>1} ", n.prefix.chars().next().unwrap_or(' ')),
-                color,
-            ),
+        let r = row_of(inner, y);
+        let sign = n.prefix.chars().next().unwrap_or(' ');
+        let mut line = Line::from(vec![
+            bold(format!("{sign} "), color),
             fg(
-                fit_left(&n.name, width.saturating_sub(2)),
+                fit_left(&n.name, (inner.width as usize).saturating_sub(2)),
                 nick_color(&n.name),
             ),
         ]);
-        let line = if on {
-            line.style(Style::new().bg(t().overlay).bold())
-        } else {
-            line
-        };
+        if filter.is_some_and(|f| f.eq_ignore_ascii_case(&n.name)) {
+            line = line.style(Style::new().bg(t().overlay).bold());
+        }
         f.render_widget(line, r);
         hits.push((r, n.name.clone()));
         y += 1;
@@ -431,74 +387,54 @@ pub(super) fn draw_nicks(
 // Each line that mentions you, from each buffer, newest first, as the mentions view of tjatt.
 // A click opens its buffer.
 pub(super) fn draw_mentions(f: &mut Frame, app: &mut App, area: Rect) {
-    let mut all: Vec<(i64, String, String, String, String)> = Vec::new();
-    let here = app.ui.mentions_here.then(|| app.current.clone()).flatten();
-    for b in app
+    let here = |b: &&Buffer| {
+        !app.ui.mentions_here || app.current.as_ref().is_none_or(|c| *c == b.full_name)
+    };
+    let mut all: Vec<(&Buffer, &model::Line)> = app
         .shown()
-        .filter(|b| here.as_ref().is_none_or(|h| *h == b.full_name))
-    {
-        for l in b.lines.iter().filter(|l| l.highlight) {
-            all.push((
-                l.time,
-                b.full_name.clone(),
-                b.name().to_string(),
-                l.nick.clone().unwrap_or_default(),
-                model::strip_me(&l.message, &b.me).to_string(),
-            ));
-        }
-    }
-    all.sort_by_key(|m| std::cmp::Reverse(m.0));
-    let current = app.current.clone();
-    let block = panel(Line::from(vec![
+        .filter(here)
+        .flat_map(|b| b.lines.iter().map(move |l| (b, l)))
+        .filter(|(_, l)| l.highlight)
+        .collect();
+    all.sort_by_key(|(_, l)| std::cmp::Reverse(l.time));
+    let count = all.len();
+    let name = Line::from(vec![
         ititle(crate::icons::at(), "mentions"),
-        dim(format!("{} ", all.len())),
-    ]));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+        dim(format!("{count} ")),
+    ]);
+    let inner = framed(f, area, name);
     if all.is_empty() {
-        let p = Paragraph::new(dim("no one mentioned you").italic());
-        f.render_widget(p, inner);
+        f.render_widget(Line::from(dim("no one mentioned you").italic()), inner);
         return;
     }
-    let width = inner.width as usize;
     let now = Local::now().timestamp();
-    let mut y = inner.y;
-    let skip = scroll_of(app, "mentions", area, all.len());
-    if skip > 0 {
-        f.render_widget(
-            skipped(skip),
-            Rect {
-                x: area.right().saturating_sub(10),
-                width: 5,
-                height: 1,
-                ..area
-            },
-        );
-    }
-    for (time, full, name, nick, msg) in all.into_iter().skip(skip) {
-        if y + 2 > inner.bottom() {
-            break;
-        }
+    let skip = skip_of(app, "mentions", count);
+    let mut hits = Vec::new();
+    // Two rows each, and an empty one between them.
+    let fit = (inner.height as usize + 1) / 3;
+    for (i, (b, l)) in all.into_iter().skip(skip).take(fit).enumerate() {
         // The buffer shows only when it is not the open one, and your nick at the start goes.
         let mut head = Vec::new();
-        if Some(full.as_str()) != current.as_deref() {
-            head.push(bold(format!("{name} "), t().accent2));
+        if Some(&b.full_name) != app.current.as_ref() {
+            head.push(bold(format!("{} ", b.name()), t().accent2));
         }
+        let nick = l.nick.as_deref().unwrap_or_default();
         head.extend([
-            fg(nick.clone(), nick_color(&nick)),
-            dim(format!(" · {}", age(now - time))),
+            fg(nick, nick_color(nick)),
+            dim(format!(" · {}", age(now - l.time))),
         ]);
-        let head = Line::from(head);
-        let text = Line::from(fg(fit_left(&msg, width), t().fg));
+        let text = fit_left(model::strip_me(&l.message, &b.me), inner.width as usize);
+        let rows = vec![Line::from(head), Line::from(fg(text, t().fg))];
         let r = Rect {
-            y,
             height: 2,
-            ..inner
+            ..row_of(inner, i * 3)
         };
-        f.render_widget(Paragraph::new(vec![head, text]), r);
-        app.buffer_hits.push((r, full));
-        y += 3;
+        f.render_widget(Paragraph::new(rows), r);
+        hits.push((r, b.full_name.clone()));
     }
+    app.buffer_hits.extend(hits);
+    scroll_of(app, "mentions", area, count);
+    skip_mark(f, area, skip);
 }
 
 pub(super) fn compact_count(n: u64) -> String {
@@ -535,6 +471,21 @@ pub(super) fn card_meta(c: &Card) -> Vec<String> {
     v
 }
 
+// The host and the path of a link, without its scheme and www.
+pub(super) fn split_url(url: &str) -> (&str, &str) {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.split_at(rest.find('/').unwrap_or(rest.len()))
+}
+
+// The card of a link, and the columns and rows of its small image.
+pub(super) fn card_of<'a>(app: &'a App, url: &str) -> (Option<&'a Card>, Option<(u16, usize)>) {
+    match app.previews.get(url) {
+        Some(p @ Preview::Card(c)) => (Some(&c.card), p.mini().map(|m| (m.cols, m.rows))),
+        _ => (None, None),
+    }
+}
+
 // Each link as a small card, newest first: the small copy of its image at the left, the site,
 // the nick and the age, the title, the facts and some text. A click opens it.
 pub(super) fn draw_links(f: &mut Frame, app: &mut App, area: Rect) {
@@ -551,155 +502,107 @@ pub(super) fn draw_link_cards(
     key: &str,
 ) {
     let Some(b) = app.buffer() else { return };
-    let block = panel(match filter {
+    let name = match filter {
         Some(n) if clear_hint => Line::from(vec![
             title("links of"),
             bold(format!("{n} "), nick_color(n)),
             dim("Esc all "),
         ]),
         _ => Line::from(ititle(crate::icons::link(), "links")),
-    });
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let width = inner.width as usize;
-    let now = Local::now().timestamp();
-    let mut cards: Vec<(String, String, i64)> = Vec::new();
+    };
+    let inner = framed(f, area, name);
+    let mut links: Vec<(String, String, i64)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
-    for l in b.lines.iter().rev().filter(|l| {
-        filter.is_none_or(|f| l.nick.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(f)))
-    }) {
-        for r in l.urls.iter().rev() {
-            let url = &l.message[r.clone()];
+    let mine = b.lines.iter().rev();
+    for l in mine.filter(|l| filter.is_none_or(|n| l.by(n))) {
+        for url in l.links().rev() {
             // An image is in the images panel.
-            if matches!(app.previews.get(url), Some(Preview::Image(_))) {
-                continue;
-            }
-            if seen.insert(url) {
-                cards.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
+            let image = matches!(app.previews.get(url), Some(Preview::Image(_)));
+            if !image && seen.insert(url) {
+                links.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
             }
         }
     }
+    let skip = scroll_of(app, key, area, links.len());
+    skip_mark(f, area, skip);
     let mut y = inner.y;
-    let mut hits = Vec::new();
-    let skip = scroll_of(app, key, area, cards.len());
-    if skip > 0 {
-        f.render_widget(
-            skipped(skip),
-            Rect {
-                x: area.right().saturating_sub(10),
-                width: 5,
-                height: 1,
-                ..area
-            },
+    for (url, who, time) in links.into_iter().skip(skip) {
+        // A narrow panel keeps its columns for the text, but a video site its thumbnail.
+        let (_, small) = card_of(app, &url);
+        let small = small.filter(|_| inner.width >= 40 || preview::is_video_site(&url));
+        let gap = small.map_or(0, |(c, _)| c + 1);
+        let rows = link_card(
+            app,
+            &url,
+            &who,
+            time,
+            inner.width.saturating_sub(gap).into(),
         );
-    }
-    for (url, who, time) in cards.into_iter().skip(skip) {
-        let shown = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-        let shown = shown.strip_prefix("www.").unwrap_or(shown);
-        let (host, path) = shown.split_at(shown.find('/').unwrap_or(shown.len()));
-        let (card, small) = match app.previews.get(&url) {
-            Some(Preview::Card(c)) => (
-                Some(&c.card),
-                c.thumb
-                    .as_ref()
-                    .and_then(|t| t.mini.as_ref())
-                    .map(|m| (m.cols, m.rows)),
-            ),
-            _ => (None, None),
-        };
-        let image = matches!(app.previews.get(&url), Some(Preview::Image(_)));
-        // A narrow panel keeps its columns for the text.
-        // A video site keeps its thumbnail also in a narrow panel.
-        let small = small.filter(|_| width >= 40 || preview::is_video_site(&url));
-        let gap = small.map_or(0, |(c, _)| c as usize + 1);
-        let tw = width.saturating_sub(gap);
-        let mut rows: Vec<Line> = Vec::new();
-        let site = card.map_or(host.to_string(), |c| c.site.clone());
-        let icon = if image {
-            crate::icons::image()
-        } else {
-            crate::icons::site(&url, card.is_some_and(|c| c.video))
-        };
-        let mut head = vec![
-            fg(format!("{icon} "), t().accent),
-            bold(fit_left(&site, tw / 2), t().accent2),
-        ];
-        let used: usize = head.iter().map(|s| s.width()).sum();
-        head.push(fg(
-            fit_left(&format!("  {who}"), tw.saturating_sub(used + 6)),
-            nick_color(&who),
-        ));
-        head.push(dim(format!(" · {}", age(now - time))));
-        rows.push(Line::from(head));
-        match card {
-            Some(c) => {
-                rows.push(Line::from(bold(fit_left(&c.title, tw), t().fg)));
-                let meta = card_meta(c);
-                let more = if meta.is_empty() {
-                    fg(fit_left(&c.text, tw), t().soft)
-                } else {
-                    dim(fit_left(&meta.join(" · "), tw))
-                };
-                rows.push(Line::from(more));
-            }
-            None => rows.push(Line::from(
-                fg(
-                    fit_left(if path.is_empty() { host } else { path }, tw),
-                    t().accent,
-                )
-                .underlined(),
-            )),
-        }
-        let h = (rows.len() as u16).max(small.map_or(0, |(_, r)| r as u16));
-        if y + h > inner.bottom() {
+        let height = (rows.len() as u16).max(small.map_or(0, |(_, r)| r as u16));
+        if y + height > inner.bottom() {
             break;
         }
-        let r = Rect {
-            y,
-            height: h,
-            ..inner
-        };
+        let r = Rect { y, height, ..inner };
         let text_area = Rect {
-            x: r.x + gap as u16,
-            width: r.width.saturating_sub(gap as u16),
+            x: r.x + gap,
+            width: r.width.saturating_sub(gap),
             ..r
         };
         f.render_widget(Paragraph::new(rows), text_area);
-        if let Some((c, rr)) = small
-            && let Some(m) = app
-                .previews
-                .get_mut(&url)
-                .and_then(Preview::thumb_mut)
-                .and_then(|t| t.mini.as_mut())
+        if let Some((cols, rows)) = small
+            && let Some(m) = app.previews.get_mut(&url).and_then(Preview::mini_mut)
         {
             let slot = Rect {
-                x: r.x,
-                y,
-                width: c,
-                height: rr as u16,
+                width: cols,
+                height: rows as u16,
+                ..r
             };
-            f.render_stateful_widget(StatefulImage::default(), slot, &mut m.proto);
-            DRAWN.with_borrow_mut(|d| d.push(slot));
+            image(f, slot, &mut m.proto);
         }
-        hits.push((r, url));
-        y += h + 1;
-    }
-    if hits.is_empty() {
-        let p = Paragraph::new(
-            dim(if filter.is_some() {
-                "no links"
-            } else {
-                "no links yet"
-            })
-            .italic(),
-        );
-        f.render_widget(p, inner);
-    }
-    // A click opens the popup of the link, a hint label opens the link.
-    for (r, url) in hits {
+        // A click opens the popup of the link, a hint label opens the link.
         app.spots.push((r.x, r.y, Target::Url(url.clone())));
         app.hits.push((r, Target::Info(url)));
+        y += height + 1;
     }
+    if y == inner.y {
+        let what = if filter.is_some() {
+            "no links"
+        } else {
+            "no links yet"
+        };
+        f.render_widget(Line::from(dim(what).italic()), inner);
+    }
+}
+
+// The rows of one card: the site, who and when, then the title and the facts, or the path.
+fn link_card(app: &App, url: &str, who: &str, time: i64, w: usize) -> Vec<Line<'static>> {
+    let (card, _) = card_of(app, url);
+    let (host, path) = split_url(url);
+    let icon = crate::icons::site(url, card.is_some_and(|c| c.video));
+    let site = card.map_or(host, |c| c.site.as_str());
+    let mut head = vec![
+        fg(format!("{icon} "), t().accent),
+        bold(fit_left(site, w / 2), t().accent2),
+    ];
+    let used: usize = head.iter().map(Span::width).sum();
+    let room = w.saturating_sub(used + 6);
+    head.push(fg(fit_left(&format!("  {who}"), room), nick_color(who)));
+    let old = age(Local::now().timestamp() - time);
+    head.push(dim(format!(" · {old}")));
+    let mut rows = vec![Line::from(head)];
+    if let Some(c) = card {
+        rows.push(Line::from(bold(fit_left(&c.title, w), t().fg)));
+        let facts = card_meta(c);
+        rows.push(Line::from(if facts.is_empty() {
+            fg(fit_left(&c.text, w), t().soft)
+        } else {
+            dim(fit_left(&facts.join(" · "), w))
+        }));
+    } else {
+        let text = if path.is_empty() { host } else { path };
+        rows.push(Line::from(fg(fit_left(text, w), t().accent).underlined()));
+    }
+    rows
 }
 
 pub fn age(secs: i64) -> String {

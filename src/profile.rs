@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{Datelike, NaiveDate, Timelike};
 
-use crate::model::{Buffer, Line};
+use crate::model::{Buffer, local};
 
 // What the backlog tells of one nick, for its profile page.
 #[derive(Debug, Default)]
@@ -39,21 +39,11 @@ impl Facts {
     }
 }
 
-fn is(l: &Line, nick: &str) -> bool {
-    l.nick
-        .as_deref()
-        .is_some_and(|n| n.eq_ignore_ascii_case(nick))
-}
-
 pub fn top(m: HashMap<String, usize>, n: usize) -> Vec<(String, usize)> {
     let mut v: Vec<(String, usize)> = m.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     v.truncate(n);
     v
-}
-
-fn local(time: i64) -> Option<chrono::DateTime<Local>> {
-    Local.timestamp_opt(time, 0).single()
 }
 
 pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
@@ -74,7 +64,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
         total += 1;
         let who = l.nick.as_deref().unwrap_or_default();
         *per.entry(who.to_lowercase()).or_default() += 1;
-        let mine = is(l, nick);
+        let mine = l.by(nick);
         for w in l.message.split_whitespace() {
             let w = crate::daily::nick_or_word(w, |n| names.contains_key(n));
             if let Some(name) = names.get(&w) {
@@ -133,7 +123,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
         .map(|x| {
             (
                 x.name().to_string(),
-                x.lines.iter().filter(|l| l.talk() && is(l, nick)).count(),
+                x.lines.iter().filter(|l| l.talk() && l.by(nick)).count(),
             )
         })
         .filter(|(_, n)| *n > 0)
@@ -148,6 +138,7 @@ pub fn facts(b: &Buffer, all: &[&Buffer], nick: &str) -> Facts {
 mod tests {
     use super::*;
     use crate::model::Kind;
+    use crate::model::Line;
     use crate::model::Nick;
 
     fn line(time: i64, nick: &str, msg: &str) -> Line {

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDate, TimeZone, Timelike};
 
-use crate::model::{Buffer, Kind};
+use crate::model::{Buffer, Kind, local};
 use crate::profile::top;
 
 #[derive(Debug, Clone, Default)]
@@ -36,10 +36,7 @@ impl Day {
 }
 
 fn date(time: i64) -> Option<NaiveDate> {
-    Local
-        .timestamp_opt(time, 0)
-        .single()
-        .map(|t| t.date_naive())
+    local(time).map(|t| t.date_naive())
 }
 
 // The days that have messages, oldest first.
