@@ -92,6 +92,8 @@ is on the same machine, press Enter at the address.
 - See who is typing, on networks with IRCv3. Your own typing stays private until you turn it on.
 - `Alt-Enter` makes a line break, and pasted code keeps its lines, on networks that take it.
 - See who is away and which account a nick is logged in to, on its card and its profile.
+- `/list` shows the channels of the network, and a click joins one. The answer of a command such as
+  `/whois` shows where you are.
 - `Tab` completes nicks, commands and `:emoji`. A long text shows where it will split.
 - Videos play in the chat, or in mpv with sound.
 

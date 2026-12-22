@@ -56,8 +56,10 @@ pub const EMOJI: &[(&str, &str)] = &[
 
 // The common commands of WeeChat and IRC, for Tab at the start of the input.
 pub const COMMANDS: &[&str] = &[
-    "/away", "/buffer", "/close", "/ctcp", "/invite", "/join", "/kick", "/me", "/mode", "/msg",
-    "/names", "/nick", "/notice", "/part", "/query", "/quit", "/save", "/set", "/topic", "/whois",
+    "/away", "/ban", "/buffer", "/close", "/ctcp", "/deop", "/devoice", "/ignore", "/invite",
+    "/join", "/kick", "/kickban", "/knock", "/list", "/me", "/mode", "/msg", "/names", "/nick",
+    "/notice", "/notify", "/op", "/part", "/query", "/quiet", "/quit", "/save", "/set", "/setname",
+    "/topic", "/unban", "/unquiet", "/voice", "/whois", "/whowas",
 ];
 
 pub fn get(name: &str) -> Option<&'static str> {

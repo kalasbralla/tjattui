@@ -56,7 +56,9 @@ impl App {
                 sent: std::time::Instant::now(),
             });
             self.follow_opened();
-            if !is_command(&text) {
+            if is_command(&text) {
+                self.state.asked = Some(std::time::Instant::now());
+            } else {
                 self.reply = None;
             }
         }
@@ -108,12 +110,32 @@ impl App {
             .state
             .buffers
             .iter()
-            .filter(|b| b.kind == "private" || b.kind == "channel")
-            .find(|b| b.server == *server && b.name().eq_ignore_ascii_case(name))
+            .filter(|b| b.server == *server)
+            .find(|b| match b.kind.as_str() {
+                "private" | "channel" => b.name().eq_ignore_ascii_case(name),
+                kind => kind == "list" && name == "/list",
+            })
             .map(|b| b.full_name.clone());
         if let Some(full) = full {
             self.select(full);
         }
+    }
+
+    // A click on a channel of the /list buffer.
+    pub(super) fn join_from_list(&mut self, line: usize) {
+        let Some(b) = self.buffer() else { return };
+        let row = b.lines[line].message.split_whitespace().next();
+        let Some(name) = row.filter(|n| n.starts_with(['#', '&', '+', '!'])) else {
+            return;
+        };
+        let follow = Follow {
+            server: b.server.clone(),
+            name: name.to_string(),
+            sent: std::time::Instant::now(),
+        };
+        self.send(format!("input {} /join -server {} {name}", b.ptr, b.server));
+        self.follow = Some(follow);
+        self.follow_opened();
     }
 
     // Tab: a command at the start, :name for an emoji, else a nick. Tab again gives the next
@@ -505,7 +527,8 @@ pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
     match &r.id {
         // WeeChat puts the tag on each line, where the server drops it.
         Some(id) if echoes(b) && !text.contains('\n') => format!(
-            "/quote @+draft/reply={} PRIVMSG {} :{}",
+            // Both names of the tag, as some networks let only one through.
+            "/quote @+draft/reply={0};+reply={0} PRIVMSG {1} :{2}",
             escape_tag(id),
             b.channel,
             if named {
@@ -523,10 +546,18 @@ pub(super) fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
 pub(super) fn opens(text: &str) -> Option<(Option<String>, String)> {
     let mut words = text.split_whitespace();
     let cmd = words.next()?.to_lowercase();
-    if !["/query", "/q", "/join", "/j"].contains(&cmd.as_str()) {
+    if !["/query", "/q", "/join", "/j", "/list"].contains(&cmd.as_str()) {
         return None;
     }
     let mut server = None;
+    if cmd == "/list" {
+        let args: Vec<&str> = words.collect();
+        return match args[..] {
+            ["-server", server, ..] => Some((Some(server.into()), cmd)),
+            [a, ..] if a.starts_with('-') => None,
+            _ => Some((None, cmd)),
+        };
+    }
     while let Some(w) = words.next() {
         match w {
             "-server" => server = Some(words.next()?.to_string()),

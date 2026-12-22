@@ -144,6 +144,10 @@ impl App {
             self.select(name);
         } else if self.jump_rect.is_some_and(|r| r.contains(pos)) {
             self.scroll = 0;
+        } else if self.chat_rect.contains(pos) && self.buffer().is_some_and(|b| b.kind == "list") {
+            if let Some(i) = self.line_at(pos.y) {
+                self.join_from_list(i);
+            }
         } else if self.chat_rect.contains(pos) {
             self.selection = Some((pos, pos));
             let now = std::time::Instant::now();

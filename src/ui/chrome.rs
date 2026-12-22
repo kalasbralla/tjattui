@@ -614,8 +614,17 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     }
     lines.drain(..top);
     if app.input.is_empty() {
-        let name = app.buffer().map_or("tjattui", |b| b.name());
-        let hint = dim(format!("message {name} {}", t().glyph)).italic();
+        let hint = match app.buffer() {
+            Some(b) if b.kind == "list" => {
+                "click a channel to join, type a filter, or s:users to sort".into()
+            }
+            b => format!(
+                "message {} {}",
+                b.map_or("tjattui", |b| b.name()),
+                t().glyph
+            ),
+        };
+        let hint = dim(hint).italic();
         lines = vec![Line::from(vec![prompt, sep, hint])];
     }
     // With line breaks it goes out as one message.

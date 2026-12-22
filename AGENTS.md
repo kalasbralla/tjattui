@@ -351,6 +351,14 @@ must change one, change its line too.
   own messages have none (no `echo-message`, so WeeChat would not show the text), it is a normal
   message. The plan for the rest is
   `docs/superpowers/specs/2026-12-22-ircv3-design.md`.
+- A reply has both `+draft/reply` and `+reply`, as hackint lets only `+reply` through.
+- WeeChat puts nearly each answer of the server in the buffer of the server, which minimal mode never
+  shows. So `State::apply` also puts a copy in the open buffer (`is_answer` in model.rs): always for an
+  error, an invite of you, a notice of a person or service, and for 10 s after a command each line of
+  that server and of `core.weechat`. A copy has no number, is not unread, and is gone at the next sync.
+- `/list` opens the buffer of WeeChat (kind `list`), and a click on a row joins (`App::join_from_list`).
+  It keeps all rows, also over `MAX_LINES`. WeeChat 4.10.6 needs about 38 s of CPU for 40000 channels and the
+  client 2 s, so the docs say `/list >100`.
 - The text of the input belongs to its buffer. When the open buffer goes away, the text goes to
   the history, never to the next buffer. A paste never sends.
 - Reactions follow the fallback grammar of tjatt (`src/react.rs`): a line `<nick>: <1 to 3

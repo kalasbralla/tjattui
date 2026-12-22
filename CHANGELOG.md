@@ -7,6 +7,25 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Added
+
+- What the server says shows in the open buffer: the answer of a command such as `/whois`, errors,
+  invites, and notices of NickServ and other services. Before, it was only in the buffer of the server.
+- `/list` opens the channels of the network. A click joins one, a typed word filters them, and
+  `s:users` sorts them.
+- A bot has the word `bot` after its nick, on a network with the IRCv3 bot mode.
+- `Tab` completes more commands, such as `/list`, `/ban`, `/quiet`, `/op` and `/notify`.
+- A table of what tjattui can do on each network, in `docs/features.md`.
+
+### Changed
+
+- A folded row of modes names the modes, such as `+o ann`.
+- A reply also has the tag `+reply`, as some networks (hackint) let only that one through.
+
+### Fixed
+
+- A message with line breaks kept them only until its image preview loaded.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

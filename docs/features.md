@@ -90,6 +90,9 @@ edits the topic and `Enter` sends it.
   text with the nick, and a reaction to one is a text too.
 - When the connection is lost, the text stays in the input.
 - A line that starts with `/` is a command for WeeChat. `/quit` closes tjattui, not WeeChat.
+- The answer of a command, such as `/whois ann`, shows in the open buffer. So do errors, invites and
+  notices of services such as NickServ. They are gone after a new connection, and stay in the buffer
+  of the server.
 
 ## Replies and reactions
 
@@ -111,6 +114,22 @@ edits the topic and `Enter` sends it.
 - WeeChat does not pass on the IRCv3 reactions and typing notices of others. tjattui needs two
   triggers in WeeChat for them: say yes in `tjattui setup`, or turn on `reactions and typing of others`
   in F1 (messages). See [Reactions and typing of others](relay.md#reactions-and-typing-of-others).
+
+### What each network supports
+
+tjattui uses what the network has, and falls back to text for the rest. This is what the networks said
+in December 2026:
+
+| Network | Replies | Reactions | Typing | Account and away | Line breaks |
+| --- | --- | --- | --- | --- | --- |
+| Libera.Chat | text | text | yes | yes | no |
+| hackint | yes | text | yes | yes | no |
+| Rizon | text | text | no | away only | no |
+| OFTC, DALnet, EFnet, IRCnet, QuakeNet, Undernet | text | text | no | no | no |
+| A server with Ergo | yes | yes | yes | yes | yes |
+
+Text means `ann: yes` or `ann: 👍`, which each IRC client can read. tjattui still shows such a reaction as
+a chip.
 
 ## Private messages and alerts
 
@@ -134,6 +153,15 @@ edits the topic and `Enter` sends it.
 | `Alt-H` | Hide the open buffer. The `F1` page shows it again. |
 
 ![The search of the links](screens/search.png)
+
+### Channels of a network
+
+`/list` opens the channels of the network. A click joins one. Type a word to filter them, `s:users`
+to put the largest at the bottom, or `*` to show all again.
+
+On a large network, ask for less: `/list >100` gives only the channels with more than 100 users
+(Libera.Chat and most others take this). WeeChat can stop for many seconds while it reads a list of
+tens of thousands of channels.
 
 ## Links, images and video
 

@@ -333,6 +333,23 @@ t send-keys M-r
 say "ok"
 got "a reply after it has its tag" zoe '@.*\+draft/reply=[^ ]+ .*PRIVMSG #v3 :zoe: ok'
 
+# What the server says shows in the open buffer, and /list is a list to click on.
+say "/whois zoe"
+see "the answer of a command shows in the open buffer" "• \[zoe\] .*"
+say "/msg nobody hi"
+see "an error too" "• nobody: No such nick"
+multi 'JOIN #side' 'TOPIC #side :a side room' 'INVITE robin #side'
+see "and an invite" "• You have been invited to #side by zoe"
+say "/list"
+see "/list opens the channels" "• #side +1 +a side room"
+row=$(t capture-pane -p | grep -n '• #side ' | cut -d: -f1)
+t send-keys -l "$(printf '\e[<0;20;%dM\e[<0;20;%dm' "$row" "$row")"
+see "a click joins one" "╭ #side 2 members"
+t send-keys C-k
+t send-keys -l "#v3"
+t send-keys Enter
+see "Ctrl-K goes back" "╭ #v3 "
+
 t send-keys C-c
 sleep 1
 t kill-server

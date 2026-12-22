@@ -342,6 +342,9 @@ fn slack_head(l: &model::Line, nick: String, color: Color, timestamps: bool, pul
         v
     };
     let nick_w = width_of(&spans[1..]);
+    if l.bot {
+        spans.push(dim("  bot").italic());
+    }
     if timestamps {
         spans.push(dim(format!("  {}", clock(l.time))));
     }

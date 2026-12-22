@@ -41,6 +41,8 @@ pub struct Line {
     // The IRCv3 message id, and the id of the message that this one replies to.
     pub id: Option<String>,
     pub reply: Option<String>,
+    // The sender marks itself as a bot (https://ircv3.net/specs/extensions/bot-mode).
+    pub bot: bool,
 }
 
 impl Line {
@@ -116,6 +118,13 @@ impl Buffer {
 
     // Puts a line in the place of the line with its number.
     fn replace(&mut self, line: Line) -> bool {
+        // A row of a /list is mostly at its own number, and a network has many thousands of them.
+        if let Some(l) = self.lines.get_mut(line.num as usize)
+            && l.num == line.num
+        {
+            *l = line;
+            return true;
+        }
         let old = self.lines.iter_mut().rev();
         match old.into_iter().find(|l| l.num >= 0 && l.num == line.num) {
             Some(l) => {
@@ -174,7 +183,7 @@ impl Buffer {
         self.lines.push(line);
         self.pushed += 1;
         // In steps, so a full buffer does not move all its lines for each new one.
-        if self.lines.len() > MAX_LINES + 500 {
+        if self.lines.len() > MAX_LINES + 500 && self.kind != "list" {
             self.lines.drain(..self.lines.len() - MAX_LINES);
         }
     }
@@ -196,6 +205,8 @@ pub struct State {
     pub synced: Option<String>,
     // WeeChat has the triggers for the reactions and the typing notices.
     pub trigger: bool,
+    // When the user sent the last command.
+    pub asked: Option<Instant>,
 }
 
 // A new private message or mention, for a notification.
@@ -344,6 +355,12 @@ impl State {
                 }
             }
             "_buffer_line_added" => {
+                let asked = self.asked.is_some_and(|t| t.elapsed().as_secs() < 10);
+                let talk = |b: &&Buffer| {
+                    current == Some(&b.full_name) && ["channel", "private"].contains(&&*b.kind)
+                };
+                let here = self.buffers.iter().find(talk);
+                let here = here.map(|b| (b.ptr.clone(), b.server.clone()));
                 for item in &h.items {
                     let Some((ptr, mut line)) = parse_line(item) else {
                         continue;
@@ -359,7 +376,12 @@ impl State {
                         b.typing.retain(|(n, _)| !n.eq_ignore_ascii_case(nick));
                     }
                     line.highlight |= b.answers_me(&line);
-                    if current != Some(b.full_name.as_str()) {
+                    let copy = here.as_ref().filter(|(_, server)| {
+                        (b.kind == "server" && b.server == *server
+                            || b.full_name == "core.weechat" && !line.message.starts_with("relay:"))
+                            && is_answer(&item.strs("tags_array"), &line, asked)
+                    });
+                    if current != Some(b.full_name.as_str()) && copy.is_none() {
                         b.count(&line, level);
                     }
                     let alert = (!line.own && (line.highlight || level >= 2)).then(|| {
@@ -373,8 +395,15 @@ impl State {
                             text: line.message.clone(),
                         }
                     });
-                    b.push(line);
+                    b.push(line.clone());
                     self.alerts.extend(alert);
+                    if let Some(b) = copy.and_then(|(ptr, _)| self.get_mut(ptr)) {
+                        b.push(Line {
+                            num: -1,
+                            highlight: false,
+                            ..line
+                        });
+                    }
                 }
             }
             "_buffer_line_data_changed" => {
@@ -540,6 +569,29 @@ impl State {
     }
 }
 
+// If a line of the server or the core buffer also shows in the open buffer: an error, an invite, a
+// notice of a person or a service, and after a command each line. WeeChat gives the numeric of the
+// server as a tag, as irc_401 (https://modern.ircdocs.horse/#numerics).
+fn is_answer(tags: &[&str], line: &Line, asked: bool) -> bool {
+    let has = |t: &str| tags.contains(&t);
+    let mut numerics = tags
+        .iter()
+        .filter_map(|t| t.strip_prefix("irc_")?.parse().ok());
+    match numerics.next() {
+        // No MOTD.
+        Some(422) => asked,
+        // Errors, a person who takes messages only from some (caller-id), and a failed login.
+        Some(400..=599 | 716..=718 | 902 | 904..=907) => true,
+        Some(_) => asked,
+        None => {
+            asked
+                || has("irc_invite") && line.highlight
+                || has("irc_notify")
+                || has("irc_notice") && line.nick.as_ref().is_some_and(|n| !n.contains('.'))
+        }
+    }
+}
+
 // The answer to relay::TRIGGER: each trigger is there and on.
 pub fn has_trigger(msg: &Message) -> bool {
     let on = |(k, v): &(String, Obj)| k == "value" && v.as_str() == Some("on");
@@ -627,6 +679,7 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
         num: item.int("id").unwrap_or(-1),
         id: tag("msgid"),
         reply: tag("+draft/reply").or_else(|| tag("+reply")),
+        bot: has("irc_tag_bot"),
     };
     Some((ptr, line))
 }
@@ -897,6 +950,68 @@ mod tests {
             (true, "".into())
         );
         assert_eq!(apply(&mut s, diff, nick('*', "cyan")), (false, "".into()));
+    }
+
+    #[test]
+    fn a_channel_list_keeps_each_row() {
+        let mut b = buffer("0x1", "irc.list_x", "list");
+        let row = |num, text: &str| Line {
+            num,
+            message: text.into(),
+            ..Default::default()
+        };
+        let n = MAX_LINES as i64 * 2;
+        (0..n).for_each(|i| b.push(row(i, "old")));
+        (0..n).for_each(|i| b.push(row(i, "new")));
+        assert_eq!(b.lines.len(), n as usize);
+        assert!(
+            b.lines
+                .iter()
+                .zip(0..)
+                .all(|(l, i)| l.num == i && l.message == "new")
+        );
+    }
+
+    #[test]
+    fn answers_of_the_server_show_in_the_open_buffer() {
+        let net = |ptr, name, kind| Buffer {
+            server: "x".into(),
+            ..buffer(ptr, name, kind)
+        };
+        let mut s = State {
+            buffers: vec![
+                net("0x1", "irc.x.#a", "channel"),
+                net("0x2", "irc.server.x", "server"),
+                Buffer {
+                    server: "y".into(),
+                    ..buffer("0x3", "irc.server.y", "server")
+                },
+                buffer("0x4", "core.weechat", ""),
+            ],
+            ..Default::default()
+        };
+        let whois = ["irc_311", "irc_numeric", "nick_a.example"];
+        let mut n = 0;
+        let mut shows = |s: &mut State, ptr, highlight, tags: &[&str]| {
+            n += 1;
+            let msg = lines("_buffer_line_added", &[(ptr, n, 0, highlight, tags)]);
+            let before = s.buffers[0].lines.len();
+            s.apply(&msg, Some("irc.x.#a"), &[], &HashMap::new());
+            s.buffers[0].lines.len() > before
+        };
+        assert!(shows(&mut s, "0x2", 0, &["irc_401", "irc_numeric"]));
+        assert!(shows(&mut s, "0x2", 1, &["irc_invite", "nick_kim"]));
+        assert_eq!(s.buffers[1].highlights, 0);
+        assert!(!shows(&mut s, "0x2", 0, &["irc_invite", "nick_kim"]));
+        assert!(shows(&mut s, "0x2", 0, &["irc_notice", "nick_NickServ"]));
+        assert!(!shows(&mut s, "0x2", 0, &["irc_notice", "nick_a.example"]));
+        assert!(!shows(&mut s, "0x2", 0, &["irc_422", "irc_numeric"]));
+        assert!(!shows(&mut s, "0x2", 0, &whois));
+        assert!(!shows(&mut s, "0x4", 0, &[]));
+        s.asked = Some(Instant::now());
+        assert!(shows(&mut s, "0x2", 0, &whois));
+        assert!(!shows(&mut s, "0x3", 0, &whois));
+        assert!(shows(&mut s, "0x4", 0, &[]));
     }
 
     #[test]

@@ -391,6 +391,9 @@ fn finds_the_buffer_that_a_command_opens() {
     assert_eq!(name("/query -server oftc zed"), some("oftc", "zed"));
     assert_eq!(name("/join #a,#b key"), some("", "#a"));
     assert_eq!(name("/j rust"), some("", "#rust"));
+    assert_eq!(name("/list"), some("", "/list"));
+    assert_eq!(name("/list -server oftc"), some("oftc", "/list"));
+    assert_eq!(name("/list -down"), None);
     assert_eq!(name("/query -noswitch zed"), None);
     assert_eq!(name("/join"), None);
     assert_eq!(name("/msg zed hi"), None);
@@ -423,7 +426,7 @@ fn answers_a_message() {
         text: "hi".into(),
         id: Some("a;b c".into()),
     };
-    let tag = "/quote @+draft/reply=a\\:b\\sc PRIVMSG";
+    let tag = "/quote @+draft/reply=a\\:b\\sc;+reply=a\\:b\\sc PRIVMSG";
     assert_eq!(answer(&b, &r, "yes"), format!("{tag} #lab :kim: yes"));
     assert_eq!(answer(&b, &r, "Kim, yes"), format!("{tag} #lab :Kim, yes"));
     assert_eq!(answer(&b, &r, "//etc"), format!("{tag} #lab :kim: /etc"));

@@ -547,7 +547,12 @@ pub(super) fn fold_row(run: &[(usize, &model::Line)], mut spans: Vec<Span<'stati
             "<--" => left += 1,
             _ => other += 1,
         }
-        if let Some(n) = l.message.split_whitespace().next()
+        // WeeChat writes a mode as "Mode #chan [+o kim] by ann".
+        let mode = l.message.strip_prefix("Mode ").and_then(|m| {
+            let (_, m) = m.split_once('[')?;
+            Some(m.split_once(']')?.0)
+        });
+        if let Some(n) = mode.or_else(|| l.message.split_whitespace().next())
             && !names.contains(&n)
         {
             names.push(n);
@@ -647,7 +652,9 @@ pub(super) fn without_images(l: &model::Line, previews: &Cache) -> Option<model:
         at = r.end;
     }
     msg.push_str(&l.message[at..]);
-    let message = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rows = msg.split('\n');
+    let rows = rows.map(|r| r.split_whitespace().collect::<Vec<_>>().join(" "));
+    let message = rows.collect::<Vec<_>>().join("\n").trim().to_string();
     Some(model::Line {
         urls: crate::proto::find_urls(&message),
         message,
