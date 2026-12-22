@@ -589,11 +589,11 @@ fn link_card(app: &App, url: &str, who: &str, time: i64, w: usize) -> Vec<Line<'
     if let Some(c) = card {
         rows.push(Line::from(bold(fit_left(&c.title, w), t().fg)));
         let facts = card_meta(c);
-        rows.push(Line::from(if facts.is_empty() {
-            fg(fit_left(&c.text, w), t().soft)
-        } else {
-            dim(fit_left(&facts.join(" · "), w))
-        }));
+        if !facts.is_empty() {
+            rows.push(Line::from(dim(fit_left(&facts.join(" · "), w))));
+        } else if !c.text.is_empty() {
+            rows.push(Line::from(fg(fit_left(&c.text, w), t().soft)));
+        }
     } else {
         let text = if path.is_empty() { host } else { path };
         rows.push(Line::from(fg(fit_left(text, w), t().accent).underlined()));

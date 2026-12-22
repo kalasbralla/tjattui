@@ -12,6 +12,10 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The `Ctrl-K` switcher ranks the names better, shows the letters that match, finds `malmö` with
   `malmo`, and takes more than one word in any order.
 
+### Fixed
+
+- A link card with only a title leaves no empty row in the links panel.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

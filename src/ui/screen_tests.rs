@@ -282,6 +282,37 @@ fn links_panel_has_hints() {
 }
 
 #[test]
+fn a_link_card_without_text_leaves_no_empty_row() {
+    let urls = ["https://a.example/1", "https://a.example/2"];
+    let lines = urls.map(|u| line(now(), "ann", u, Kind::Msg)).to_vec();
+    let mut a = app(vec![buf("#a", lines)]);
+    a.ui.panels = vec!["links".into()];
+    for url in urls {
+        let card = Card {
+            site: "a.example".into(),
+            title: "a title".into(),
+            ..Default::default()
+        };
+        let view = preview::CardView {
+            card,
+            thumb: None,
+            rows: 0,
+        };
+        a.previews.insert(url.into(), Preview::Card(Box::new(view)));
+    }
+    render(&mut a, 140, 30);
+    let mut tops: Vec<u16> = a
+        .hits
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Info(_)))
+        .map(|(r, _)| r.y)
+        .collect();
+    tops.sort();
+    // Two rows of card and one empty row.
+    assert_eq!(tops[1] - tops[0], 3);
+}
+
+#[test]
 fn number_keys_of_a_link_go_to_its_posts() {
     let url = "https://a.example/p";
     let t = now() - 9000;
