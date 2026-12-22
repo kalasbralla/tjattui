@@ -12,7 +12,8 @@ use ratatui::widgets::{
 };
 use ratatui_image::{CropOptions, FilterType, FontSize, Resize, StatefulImage};
 use tachyonfx::{Interpolation, Motion, fx};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{
     App, Conn, Drag, ICON_ROW, InfoHit, MENU, NAME_ROW, PANEL_ROW, PROFILE_TABS, TOGGLES, Target,
@@ -167,7 +168,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     });
     let key = (theme::index(), names);
     if NICKS_OF.with_borrow(|k| *k != key) {
-        NICKS.set(t().assign(&key.1));
+        // The nicks that are still here keep their colors, unless the theme changed.
+        let old = if NICKS_OF.with_borrow(|k| k.0 == key.0) {
+            NICKS.take()
+        } else {
+            Default::default()
+        };
+        NICKS.set(t().assign(&key.1, &old));
         NICKS_OF.set(key);
     }
     DRAWN.with_borrow_mut(Vec::clear);
@@ -179,17 +186,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.panel_rects.clear();
     app.closers.clear();
     app.menu_rect = None;
+    app.menu_skip = 0;
 
     draw_main(f, app);
     let mut urls: Vec<(u16, Target)> = app
-        .hits
+        .spots
         .iter()
-        .filter(|(_, t)| *t != Target::Menu)
-        .map(|(r, t)| (r.y, t.clone()))
+        .filter(|(_, _, t)| *t != Target::Menu)
+        .map(|(_, y, t)| (*y, t.clone()))
         .collect();
     urls.sort_by_key(|(y, _)| std::cmp::Reverse(*y));
     app.hint_targets.clear();
-    if app.hits.iter().any(|(_, t)| *t == Target::Menu) {
+    if app.spots.iter().any(|(_, _, t)| *t == Target::Menu) {
         app.hint_targets.push(Target::Menu);
     }
     for (_, t) in urls {
@@ -266,6 +274,9 @@ fn effects(f: &mut Frame, app: &mut App) {
     app.fx_popup = popup.is_some();
     app.fx.process_effects(dt, f.buffer_mut(), area);
 }
+
+#[cfg(test)]
+mod screen_tests;
 
 #[cfg(test)]
 mod tests {

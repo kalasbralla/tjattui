@@ -222,7 +222,31 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         right.push(chip(label.clone(), t().bg, t().warning));
         right.push(Span::raw("  "));
     }
+    // The tabs of the pages.
+    // From 110 columns a tab has its icon and its name, from 70 only its icon. The topic gives
+    // way first.
+    let named = area.width >= 110;
+    let tab_label = |icon: &str, name: &str| {
+        if named {
+            format!("{icon} {name}")
+        } else {
+            icon.to_string()
+        }
+    };
+    let mut tabs: Vec<(String, &'static str)> = vec![
+        (tab_label(crate::icons::channel(), "chat"), "chat"),
+        (tab_label(crate::icons::image(), "gallery"), "gallery"),
+        (tab_label(crate::icons::stats(), "daily"), "daily"),
+    ];
+    if let Some(p) = &app.profile {
+        tabs.push((tab_label(crate::icons::nick(&t().name), &p.nick), "profile"));
+    }
+    let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
+    let tabs_w = if area.width >= 70 { tabs_w } else { 0 };
     let dm_w = Line::from(right.clone()).width() as u16;
+    // A long error gives way to the tabs. The setup shows it whole.
+    let room = area.width.saturating_sub(tabs_w + dm_w + 32) as usize;
+    let label = fit_left(&label, room.max(16));
     right.extend([
         Span::styled("● ", Style::new().fg(dot)),
         Span::styled(format!("{label}  "), Style::new().fg(t().soft)),
@@ -234,27 +258,6 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
     ));
     let right = Line::from(right).right_aligned();
     let right_w = right.width() as u16;
-    // The tabs of the pages.
-    // From 110 columns a tab has its icon and its name, from 70 only its icon. The topic gives
-    // way first.
-    let named = area.width >= 110;
-    let label = |icon: &str, name: &str| {
-        if named {
-            format!("{icon} {name}")
-        } else {
-            icon.to_string()
-        }
-    };
-    let mut tabs: Vec<(String, &'static str)> = vec![
-        (label(crate::icons::channel(), "chat"), "chat"),
-        (label(crate::icons::image(), "gallery"), "gallery"),
-        (label(crate::icons::stats(), "daily"), "daily"),
-    ];
-    if let Some(p) = &app.profile {
-        tabs.push((label(crate::icons::nick(&t().name), &p.nick), "profile"));
-    }
-    let tabs_w: u16 = tabs.iter().map(|(s, _)| s.width() as u16 + 3).sum();
-    let tabs_w = if area.width >= 70 { tabs_w } else { 0 };
     let [l, tb, r] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(tabs_w),
@@ -267,7 +270,10 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         let mut x = tb.x;
         for (label, v) in tabs {
             let w = label.width() as u16 + 2;
-            let r = Rect { x, width: w, ..tb };
+            let r = Rect { x, width: w, ..tb }.intersection(tb);
+            if r.is_empty() {
+                break;
+            }
             f.render_widget(Line::from(tab(&label, v == now)), r);
             app.hits.push((r, Target::View(v)));
             // In minimal mode the active tab runs into the page under it.
@@ -304,7 +310,7 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
 
 // Sections as in Slack: channels, direct messages, then the server and core buffers. Returns
 // the area and the full name of each row, for clicks.
-pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, String)> {
+pub(super) fn draw_buffers(f: &mut Frame, app: &mut App, area: Rect) -> Vec<(Rect, String)> {
     let net = app
         .state
         .buffers
@@ -324,8 +330,7 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, S
     let inner = block.inner(area);
     f.render_widget(block, area);
     let width = inner.width as usize;
-    let mut hits = Vec::new();
-    let mut y = inner.y;
+    let mut rows: Vec<(Line<'static>, Option<String>)> = Vec::new();
     type Pick = fn(&Buffer) -> bool;
     let sections: [(&str, Pick); 3] = [
         ("channels", |b| b.kind == "channel"),
@@ -334,29 +339,18 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, S
     ];
     for (name, pick) in sections {
         let list: Vec<&Buffer> = app.shown().filter(|b| pick(b)).collect();
-        if list.is_empty() || y + 1 >= inner.bottom() {
+        if list.is_empty() {
             continue;
         }
-        if y > inner.y {
-            y += 1;
+        if !rows.is_empty() {
+            rows.push((Line::default(), None));
         }
         let head = Line::from(vec![
             Span::styled("▾ ", Style::new().fg(t().dim)),
             Span::styled(name, Style::new().fg(t().soft).bold()),
         ]);
-        f.render_widget(
-            head,
-            Rect {
-                y,
-                height: 1,
-                ..inner
-            },
-        );
-        y += 1;
+        rows.push((head, None));
         for b in list {
-            if y >= inner.bottom() {
-                break;
-            }
             let on = Some(b.full_name.as_str()) == app.current.as_deref();
             let badge = if b.highlights > 0 {
                 chip(b.highlights.to_string(), t().bg, t().warning)
@@ -416,15 +410,32 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, S
             } else {
                 line
             };
-            let r = Rect {
-                y,
-                height: 1,
-                ..inner
-            };
-            f.render_widget(line, r);
-            hits.push((r, b.full_name.clone()));
-            y += 1;
+            rows.push((line, Some(b.full_name.clone())));
         }
+    }
+    // A new open buffer scrolls into view. The wheel scrolls to the others.
+    let height = inner.height as usize;
+    let mut skip = scroll_of(app, "list", inner, rows.len());
+    if app.list_at != app.current {
+        let at = rows
+            .iter()
+            .position(|(_, n)| n.is_some() && *n == app.current);
+        if let Some(i) = at {
+            skip = skip.min(i).max((i + 1).saturating_sub(height));
+            app.list_at = app.current.clone();
+        }
+    }
+    skip = skip.min(rows.len().saturating_sub(height));
+    app.panel_scroll.insert("list".into(), skip);
+    let mut hits = Vec::new();
+    for (i, (line, name)) in rows.into_iter().skip(skip).take(height).enumerate() {
+        let r = Rect {
+            y: inner.y + i as u16,
+            height: 1,
+            ..inner
+        };
+        f.render_widget(line, r);
+        hits.extend(name.map(|n| (r, n)));
     }
     hits
 }
@@ -580,8 +591,9 @@ pub(super) fn draw_transfers(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 // The prompt before the input: the channel name, a chip or an icon, then " › ".
-pub(super) fn prompt(app: &App) -> (Span<'static>, Span<'static>) {
+pub(super) fn prompt(app: &App, width: u16) -> (Span<'static>, Span<'static>) {
     let name = app.buffer().map_or("tjattui", |b| b.name());
+    let name = fit_left(name, (width as usize / 3).max(6));
     let color = match app.conn {
         Conn::Up(_) => t().accent,
         Conn::Connecting => t().warning,
@@ -643,22 +655,24 @@ pub(super) fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize))
     let mut col = 0;
     let mut cur = (0, 0);
     let mut part = 0;
-    for (i, c) in app.input.chars().enumerate() {
-        if splits.contains(&i) {
+    let mut i = 0;
+    for (g, cw) in graphemes(&app.input) {
+        let next = i + g.chars().count();
+        if (i..next).any(|k| splits.contains(&k)) {
             part += 1;
             rows.push((Some(part), String::new()));
             col = 0;
         }
-        let cw = c.width().unwrap_or(0);
         if col + cw > w {
             rows.push((None, String::new()));
             col = 0;
         }
-        if i == app.cursor {
+        if (i..next).contains(&app.cursor) {
             cur = (rows.len() - 1, col);
         }
-        rows.last_mut().unwrap().1.push(c);
+        rows.last_mut().unwrap().1.push_str(g);
         col += cw;
+        i = next;
     }
     if app.cursor >= app.input.chars().count() {
         if col >= w {
@@ -672,13 +686,16 @@ pub(super) fn input_rows(app: &App, w: usize) -> (Vec<InputRow>, (usize, usize))
 
 // The rows that the input needs in a width, at most 6.
 pub fn input_height(app: &App, width: u16) -> u16 {
-    let (p, s) = prompt(app);
+    let (p, s) = prompt(app, width);
     let w = (width as usize).saturating_sub(p.width() + s.width() + 4);
     (input_rows(app, w).0.len() as u16).clamp(1, 6)
 }
 
 pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
-    let (prompt, sep) = prompt(app);
+    if area.is_empty() {
+        return;
+    }
+    let (prompt, sep) = prompt(app, area.width);
     let name = app.buffer().map_or("tjattui", |b| b.name());
     let prompt_w = prompt.width() + sep.width();
     let avail = (area.width as usize).saturating_sub(prompt_w + 4);
@@ -801,15 +818,6 @@ pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
             ("C-c", "quit"),
         ]
     };
-    let mut spans = Vec::new();
-    for (k, label) in keys {
-        spans.push(chip(*k, t().accent, t().overlay));
-        spans.push(Span::styled(
-            format!(" {label}  "),
-            Style::new().fg(t().dim),
-        ));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
     let mut right = Vec::new();
     right.push(Span::styled(
         format!("{} {}", t().glyph, t().name),
@@ -821,5 +829,18 @@ pub(super) fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(t().dim),
         ));
     }
-    f.render_widget(Paragraph::new(Line::from(right).right_aligned()), area);
+    let right = Line::from(right).right_aligned();
+    let mut room = (area.width as usize).saturating_sub(right.width());
+    let mut spans = Vec::new();
+    for (k, label) in keys {
+        let key = chip(*k, t().accent, t().overlay);
+        let label = Span::styled(format!(" {label}  "), Style::new().fg(t().dim));
+        room = room.saturating_sub(key.width() + label.width());
+        if room == 0 {
+            break;
+        }
+        spans.extend([key, label]);
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(Paragraph::new(right), area);
 }

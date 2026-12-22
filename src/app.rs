@@ -236,6 +236,12 @@ pub struct App {
     pub hits: Vec<(Rect, Target)>,
     // The cells where the hint labels go.
     pub spots: Vec<(u16, u16, Target)>,
+    // The rows that the open list left out at its top.
+    pub menu_skip: usize,
+    // The posts of the link popup, for the keys 1 to 9.
+    pub info_posts: Vec<InfoHit>,
+    // The buffer that the channel list scrolled to.
+    pub list_at: Option<String>,
     // The targets that get a hint label: the menu, then the URLs, the newest first.
     pub hint_targets: Vec<Target>,
     // The letters typed in hint mode.
@@ -384,6 +390,9 @@ impl App {
             visible_urls: Vec::new(),
             hits: Vec::new(),
             spots: Vec::new(),
+            menu_skip: 0,
+            info_posts: Vec::new(),
+            list_at: None,
             hint_targets: Vec::new(),
             hint: None,
             viewer: None,
@@ -533,6 +542,12 @@ impl App {
                     && let Some(name) = &self.current
                 {
                     self.marker = self.marker_of(name);
+                    if let Some(mut a) = self.anchor.take()
+                        && let Some(b) = self.buffer()
+                    {
+                        a.renumber(b);
+                        self.anchor = Some(a);
+                    }
                 }
                 for a in std::mem::take(&mut self.state.alerts) {
                     if self.ui.notify && self.shown().any(|b| b.full_name == a.buffer) {
@@ -2027,7 +2042,7 @@ impl App {
         }
     }
 
-    fn popup_open(&self) -> bool {
+    pub fn popup_open(&self) -> bool {
         self.menu
             || self.topic_view
             || self.switcher.is_some()
@@ -2039,7 +2054,9 @@ impl App {
     fn click_popup(&mut self, pos: Position) {
         if self.search.is_some() {
             match self.menu_rect {
-                Some(r) if r.contains(pos) => self.go_hit(((pos.y - r.y) / 2) as usize),
+                Some(r) if r.contains(pos) => {
+                    self.go_hit(self.menu_skip + ((pos.y - r.y) / 2) as usize)
+                }
                 _ => self.search = None,
             }
             return;
@@ -2062,7 +2079,7 @@ impl App {
             if let Some(r) = self.menu_rect
                 && r.contains(pos)
             {
-                theme::select((pos.y - r.y) as usize);
+                theme::select(self.menu_skip + (pos.y - r.y) as usize);
                 self.keep_theme();
             }
             return;
@@ -2341,17 +2358,7 @@ impl App {
             return;
         }
         if self.link_info.is_some() {
-            let jumps: Vec<InfoHit> = self
-                .info_hits
-                .iter()
-                .filter(|(_, h)| matches!(h, InfoHit::Jump(..)))
-                .map(|(_, h)| h.clone())
-                .fold(Vec::new(), |mut v, h| {
-                    if !v.contains(&h) {
-                        v.push(h);
-                    }
-                    v
-                });
+            let jumps = self.info_posts.clone();
             match k.code {
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.quit = true

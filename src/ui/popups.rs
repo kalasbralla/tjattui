@@ -126,7 +126,7 @@ pub(super) fn hover(f: &mut Frame, app: &mut App) {
     let Some(pos) = app.hover else {
         return;
     };
-    let popup = app.menu || app.topic_view || app.link_info.is_some() || app.switcher.is_some();
+    let popup = app.popup_open() || app.viewer.is_some() || app.video_full;
     let nick = if popup {
         None
     } else {
@@ -267,7 +267,7 @@ pub(super) fn hover_card(f: &mut Frame, app: &mut App, nick: &str, row: u16, x: 
     }
     rows.push(Line::from(Span::styled(
         "click for the profile",
-        Style::new().fg(t().line),
+        Style::new().fg(t().dim),
     )));
     let h = rows.len() as u16 + 2;
     let area = f.area();
@@ -316,8 +316,10 @@ pub(super) fn draw_picker(f: &mut Frame, app: &mut App) {
     lift(f, rect, false);
     f.render_widget(block, rect);
     let cur = theme::index();
-    for (i, th) in all.iter().enumerate() {
-        let y = inner.y + i as u16;
+    let skip = (cur + 1).saturating_sub(inner.height as usize);
+    app.menu_skip = skip;
+    for (i, th) in all.iter().enumerate().skip(skip) {
+        let y = inner.y + (i - skip) as u16;
         if y >= inner.bottom() {
             break;
         }
@@ -348,7 +350,7 @@ pub(super) fn draw_picker(f: &mut Frame, app: &mut App) {
         );
     }
     app.menu_rect = Some(Rect {
-        height: (all.len() as u16).min(inner.height),
+        height: ((all.len() - skip) as u16).min(inner.height),
         ..inner
     });
 }
@@ -441,7 +443,8 @@ pub(super) fn marked(text: &str, q: &str, w: usize) -> Vec<Span<'static>> {
     let q = q.to_lowercase();
     let at = (lower.len() == text.len() && !q.is_empty())
         .then(|| lower.find(&q))
-        .flatten();
+        .flatten()
+        .filter(|&i| text.is_char_boundary(i) && text.is_char_boundary(i + q.len()));
     match at {
         Some(i) => vec![
             Span::styled(text[..i].to_string(), Style::new().fg(t().fg)),
@@ -509,8 +512,10 @@ pub(super) fn draw_search(f: &mut Frame, app: &mut App) {
     };
     let width = list.width as usize;
     let now = Local::now().timestamp();
-    for (i, hit) in hits.iter().enumerate() {
-        let y = list.y + i as u16 * 2;
+    let skip = (sel + 1).saturating_sub(list.height as usize / 2);
+    app.menu_skip = skip;
+    for (i, hit) in hits.iter().enumerate().skip(skip) {
+        let y = list.y + (i - skip) as u16 * 2;
         if y + 1 >= list.bottom() {
             break;
         }
@@ -768,10 +773,12 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
         ]),
         None,
     ));
+    let mut info_posts = Vec::new();
     for (n, &i) in posts.iter().enumerate() {
         let l = &b.lines[i];
         let who = nick_of(l);
         let jump = InfoHit::Jump(l.time, l.message.clone());
+        info_posts.push(jump.clone());
         rows.push((
             Line::from(vec![
                 chip((n + 1).to_string(), t().bg, t().accent2),
@@ -821,6 +828,7 @@ pub(super) fn draw_link_info(f: &mut Frame, app: &mut App) {
             ));
         }
     }
+    app.info_posts = info_posts;
     let h = (rows.len() as u16 + 4).min(area.height.saturating_sub(2));
     let rect = centered(area, w, h);
     let block = Block::bordered()

@@ -577,6 +577,7 @@ pub(super) fn draw_link_cards(
     let width = inner.width as usize;
     let now = Local::now().timestamp();
     let mut cards: Vec<(String, String, i64)> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for l in b.lines.iter().rev().filter(|l| {
         filter.is_none_or(|f| l.nick.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(f)))
     }) {
@@ -586,7 +587,7 @@ pub(super) fn draw_link_cards(
             if matches!(app.previews.get(url), Some(Preview::Image(_))) {
                 continue;
             }
-            if !cards.iter().any(|(u, _, _)| u == url) {
+            if seen.insert(url) {
                 cards.push((url.to_string(), l.nick.clone().unwrap_or_default(), l.time));
             }
         }

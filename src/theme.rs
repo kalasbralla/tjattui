@@ -358,7 +358,7 @@ fn luma(c: Color) -> f32 {
 }
 
 // WCAG 2 contrast ratio, https://www.w3.org/TR/WCAG21/#dfn-contrast-ratio
-fn contrast(a: Color, b: Color) -> f32 {
+pub fn contrast(a: Color, b: Color) -> f32 {
     let lum = |c: Color| {
         let Color::Rgb(r, g, b) = c else { return 0.0 };
         let f = |v: u8| {
@@ -430,7 +430,15 @@ fn hex(s: &str) -> Result<Color> {
 impl Theme {
     fn finish(mut self) -> Self {
         self.light = luma(self.bg) > 0.5;
-        self.dim = mix(self.fg, self.bg, 0.55);
+        let reads = |c: &Color| contrast(*c, self.bg) >= 3.0;
+        self.dim = (0..=9)
+            .map(|i| mix(self.fg, self.bg, 0.55 + 0.05 * i as f32))
+            .find(reads)
+            .unwrap_or(self.fg);
+        if self.light {
+            let darker = |i| mix(self.fg, self.warning, 0.05 * i as f32);
+            self.warning = (0..=20).map(darker).find(reads).unwrap_or(self.fg);
+        }
         self.soft = mix(self.fg, self.bg, 0.78);
         self.line = mix(self.fg, self.bg, if self.light { 0.2 } else { 0.16 });
         self.own = mix(self.accent, self.bg, 0.1);
@@ -483,7 +491,12 @@ impl Theme {
     // A color for each nick of a buffer, each one of its own: a free entry of the palette, else a
     // new hue at the golden angle. Colors near the accents and warning are left out, as the
     // header, the footer and the mentions use them.
-    pub fn assign(&self, names: &[String]) -> std::collections::HashMap<String, Color> {
+    // A nick that has a color in old keeps it.
+    pub fn assign(
+        &self,
+        names: &[String],
+        old: &std::collections::HashMap<String, Color>,
+    ) -> std::collections::HashMap<String, Color> {
         let hash = |s: &str| {
             s.bytes()
                 .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
@@ -507,8 +520,12 @@ impl Theme {
         let mut names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
         names.sort_by_key(|n| (hash(n), n.clone()));
         names.dedup();
-        let mut used: Vec<Color> = Vec::new();
-        let mut out = std::collections::HashMap::new();
+        let mut out: std::collections::HashMap<String, Color> = names
+            .iter()
+            .filter_map(|n| Some((n.clone(), *old.get(n)?)))
+            .collect();
+        names.retain(|n| !out.contains_key(n));
+        let mut used: Vec<Color> = out.values().copied().collect();
         let (_, s, l) = hsl(self.accent);
         let l = if self.light {
             l.clamp(0.35, 0.45)
@@ -633,7 +650,7 @@ mod tests {
     fn gives_each_nick_its_own_color() {
         let names: Vec<String> = (0..30).map(|i| format!("nick{i}")).collect();
         for t in SPECS.iter().map(Spec::theme) {
-            let m = t.assign(&names);
+            let m = t.assign(&names, &Default::default());
             let mut colors: Vec<Color> = m.values().copied().collect();
             colors.sort_by_key(|c| format!("{c:?}"));
             colors.dedup();

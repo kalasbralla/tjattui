@@ -52,7 +52,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             reply: app.reply.as_ref().map(|r| (r.time, r.text.as_str())),
         },
     );
-    let len = b.lines.len().max(1);
+    let len = b.lines.len();
     // A click on the name of the buffer in the title opens the switcher.
     let title_w = (b.name().width() + 3) as u16;
     app.mention_shown = chat.mention;
@@ -185,8 +185,11 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_widget(Line::from(chip(label, t().bg, t().accent2)), r);
         app.jump_rect = Some(r);
     }
-    app.scroll = chat.scroll;
-    app.anchor = chat.anchor;
+    // After a reconnect the lines come later, so the place in the chat waits for them.
+    if len > 0 {
+        app.scroll = chat.scroll;
+        app.anchor = chat.anchor;
+    }
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
     app.chat_lines = chat.numbers;
@@ -317,10 +320,24 @@ pub struct ChatOpts<'a> {
 pub struct Anchor {
     // The number of the line since the start (Buffer::pushed), as old lines are dropped.
     line: i64,
+    time: i64,
     // The rows from the top of the message to the bottom of the view.
     rows: usize,
     scroll: usize,
 }
+
+impl Anchor {
+    // The numbers of the lines start again after a reconnect, the times stay.
+    pub fn renumber(&mut self, b: &Buffer) {
+        let first = b.pushed as i64 - b.lines.len() as i64;
+        let at = b.lines.iter().rposition(|l| l.time <= self.time);
+        self.line = first + at.unwrap_or(0) as i64;
+    }
+}
+
+// The glow of the nick of a mention, as a part of the warning color over bg.
+pub(super) const GLOW_LOW: f32 = 0.15;
+pub(super) const GLOW_HIGH: f32 = 0.33;
 
 pub fn chat_rows(
     b: &Buffer,
@@ -345,6 +362,8 @@ pub fn chat_rows(
     let is = |l: &model::Line, t: Option<(i64, &str)>| {
         t.is_some_and(|(time, msg)| l.time == time && l.message == msg)
     };
+    // The target can be hidden, as a join or a reaction. Then the line before it is the target.
+    let passed = |l: &model::Line| jump.is_some_and(|(time, _)| l.time < time);
     // The rows of the jump target, from the bottom, once the loop has passed it.
     let mut target: Option<(usize, usize)> = None;
     let enough = |n: usize, target: Option<(usize, usize)>, scroll: usize| match (jump, target) {
@@ -402,6 +421,9 @@ pub fn chat_rows(
             }
             if run.len() >= 3 {
                 rows.push(fold_row(&run, &lead));
+                if target.is_none() && run.iter().any(|o| is(o, jump) || passed(o)) {
+                    target = Some((start, rows.len()));
+                }
                 let older = iter.peek().copied();
                 spans.push((start, rows.len(), l));
                 if let Some(m) = marker
@@ -471,7 +493,7 @@ pub fn chat_rows(
         if let Some(a) = anchor.take_if(|a| l.kind != Kind::Event && number(l) <= a.line) {
             scroll = (rows.len() + scroll).saturating_sub(a.rows + a.scroll);
         }
-        if is(l, jump) {
+        if is(l, jump) || (target.is_none() && passed(l)) {
             target = Some((start, rows.len()));
         }
         // A little air: an empty row under a day rule and where the speaker changes.
@@ -550,6 +572,7 @@ pub fn chat_rows(
         .find(|&&(_, end, l)| end > scroll && l.kind != Kind::Event)
         .map(|&(_, end, l)| Anchor {
             line: number(l),
+            time: l.time,
             rows: end - scroll,
             scroll,
         });
@@ -1059,7 +1082,7 @@ pub(super) fn line_rows(
     } else {
         fit_left(cell, nick_w)
     };
-    let pad = nick_w - cell.width();
+    let pad = nick_w.saturating_sub(cell.width());
     let tint = tint(l);
     wrap(&l.message, text_w)
         .into_iter()
@@ -1120,7 +1143,7 @@ pub(super) fn rail_rows(
         Kind::Msg | Kind::Action => (fit_left(&nick, rail_w - 1), color),
         Kind::Other => (fit_left(other_cell(&l.prefix), rail_w - 1), t().line),
     };
-    let pad = rail_w - 1 - cell.width();
+    let pad = (rail_w - 1).saturating_sub(cell.width());
     let text_w = width
         .saturating_sub(rail_w + 1 + time_w(timestamps))
         .max(10);
@@ -1198,7 +1221,11 @@ pub(super) fn slack_rows(
         // The nick of a mention is a pill that pulses with the glow.
         let mut spans = if l.highlight {
             let (a, b) = caps();
-            let glow = theme::mix(t().warning, t().bg, 0.3 + 0.5 * pulse);
+            let glow = theme::mix(
+                t().warning,
+                t().bg,
+                GLOW_LOW + (GLOW_HIGH - GLOW_LOW) * pulse,
+            );
             vec![
                 Span::styled(
                     format!(" {} ", crate::icons::nick(&t().name)),
@@ -1206,10 +1233,7 @@ pub(super) fn slack_rows(
                 ),
                 Span::styled(
                     format!("{a}{nick}{b}"),
-                    Style::new()
-                        .fg(theme::mix(t().bg, t().bright, pulse * 0.6))
-                        .bg(glow)
-                        .bold(),
+                    Style::new().fg(t().bright).bg(glow).bold(),
                 ),
             ]
         } else {
@@ -1293,7 +1317,7 @@ pub(super) fn slack_rows(
             row.line
                 .push_span(Span::raw(" ".repeat(width.saturating_sub(used + 5))));
             row.line
-                .push_span(Span::styled(clock(l.time), Style::new().fg(t().line)));
+                .push_span(Span::styled(clock(l.time), Style::new().fg(t().dim)));
         }
         out.push(row);
     }
@@ -1499,15 +1523,15 @@ pub(super) fn styled_range(
 }
 
 pub fn wrap(s: &str, w: usize) -> Vec<Range<usize>> {
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let chars: Vec<(usize, &str)> = s.grapheme_indices(true).collect();
     let mut rows = Vec::new();
     let (mut start, mut width, mut space) = (0, 0, None::<usize>);
     let mut k = 0;
     while k < chars.len() {
         let (idx, c) = chars[k];
-        let cw = c.width().unwrap_or(0);
+        let cw = c.width();
         if width + cw > w && width > 0 {
-            if c == ' ' {
+            if c == " " {
                 rows.push(start..idx);
                 k += 1;
                 start = chars.get(k).map_or(s.len(), |c| c.0);
@@ -1523,7 +1547,7 @@ pub fn wrap(s: &str, w: usize) -> Vec<Range<usize>> {
             space = None;
             continue;
         }
-        if c == ' ' {
+        if c == " " {
             space = Some(k);
         }
         width += cw;
@@ -1541,12 +1565,11 @@ pub(super) fn fit_left(s: &str, w: usize) -> String {
     }
     let mut out = String::new();
     let mut used = 0;
-    for c in s.chars() {
-        let cw = c.width().unwrap_or(0);
+    for (g, cw) in graphemes(s) {
         if used + cw + 1 > w {
             break;
         }
-        out.push(c);
+        out.push_str(g);
         used += cw;
     }
     out.push('+');

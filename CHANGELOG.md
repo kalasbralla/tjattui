@@ -48,6 +48,21 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - The daily page and large joins are fast in channels with thousands of nicks.
 - A link in brackets loses the closing bracket.
 - Copied text with wide characters has no extra spaces.
+- A nick made of emoji does not stop the client, so another person cannot crash it. Two more
+  crashes are gone: a window of 1 or 2 columns, and a search with some special letters.
+- A line of emoji shows all of them, and the cursor is at the right place after an emoji.
+- The channel list scrolls with the wheel and always shows the open buffer.
+- After a reconnect, the chat stays where you scrolled to.
+- `Enter` on a search hit that is a join or a part goes to it. The list of hits and the theme
+  list scroll with the selection.
+- The nick of a mention stays readable while it glows. Small text and yellow text have more
+  contrast in light themes.
+- A nick keeps its color when somebody joins.
+- The links panel has labels for `Ctrl-O`. In the popup of a link, the keys `1` to `9` go to the
+  post with that number.
+- The keys in the footer do not run into the text at the right, and a long connection error does
+  not cover the tabs. A long channel name leaves room for your text.
+- The client is faster in a channel with thousands of links.
 - A change on the `F1` page keeps the comment after the value, and `ui = { ... }` works.
 
 ## [0.2.1] - 2026-12-22

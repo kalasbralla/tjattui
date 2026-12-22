@@ -156,7 +156,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/proto.rs` | Decodes the WeeChat binary messages and their color codes (`parse_colors`). |
 | `src/model.rs` | The buffers, lines and nicks. |
 | `src/app.rs` | The state and the keys. |
-| `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests. `chat.rs` the chat and its rows, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, chip, tab). Each file has `use super::*`. |
+| `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests of single functions. `screen_tests.rs` draws the whole screen into a buffer. `chat.rs` the chat and its rows, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, chip, tab). Each file has `use super::*`. |
 | `src/theme.rs` | The colors and the built-in themes. |
 | `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
 | `src/config.rs` | Reads the config and writes the `[ui]` table back. |
@@ -357,9 +357,11 @@ must change one, change its line too.
   Below 10 the input prompt is an icon (`icons::talk`), not the channel name.
   A narrow column (under 10) in the classic style shows the nick only on the first line of a
   run, without its mode sign and cut with `…`, and the time only when it changes.
+- A text is cut and wrapped by grapheme (`graphemes` in ui/widgets.rs), never by char: an emoji
+  with U+FE0F is 2 cells, but its chars are 1 and 0. Another person can put it in a nick.
 - Each nick of the open buffer has a color of its own (`Theme::assign`, in the `NICKS`
   thread local that `nick_color` reads; made again only when the nicks or the theme change, as
-  it takes about 60 ms for 650 nicks): a free entry of the palette, else a hue at the
+  it takes about 60 ms for 650 nicks; a nick that is still there keeps its color): a free entry of the palette, else a hue at the
   golden angle. Colors near `accent`, `accent2` and `warning` are left out, as the header, the
   footer and mentions use them; the topic rainbow uses only the accents.
 - The look of a nick is part of the theme (`NickLook`: bold, pill, underline, brackets;

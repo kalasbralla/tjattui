@@ -88,12 +88,12 @@ pub(super) fn round_caps(f: &mut Frame) {
 
 // Each character gets a color between a and b.
 pub(super) fn gradient(s: &str, a: Color, b: Color) -> Vec<Span<'static>> {
-    let n = s.chars().count().max(2) - 1;
-    s.chars()
+    let n = graphemes(s).count().max(2) - 1;
+    graphemes(s)
         .enumerate()
-        .map(|(i, c)| {
+        .map(|(i, (g, _))| {
             let k = 1.0 - i as f32 / n as f32;
-            Span::styled(c.to_string(), Style::new().fg(theme::mix(a, b, k)).bold())
+            Span::styled(g.to_string(), Style::new().fg(theme::mix(a, b, k)).bold())
         })
         .collect()
 }
@@ -104,18 +104,24 @@ pub(super) fn rainbow_stops() -> Vec<Color> {
     vec![t().accent, t().accent2, t().success, t().accent]
 }
 
+// The characters as the terminal shows them, with their cells. An emoji such as a heart with
+// U+FE0F or a family with joiners has several chars, and its width is not their sum.
+pub(super) fn graphemes(s: &str) -> impl Iterator<Item = (&str, usize)> {
+    s.graphemes(true).map(|g| (g, g.width()))
+}
+
 // Each character a step of the rainbow, one pass over the text.
 pub(super) fn rainbow(s: &str) -> Vec<Span<'static>> {
     let stops = rainbow_stops();
-    let n = s.chars().count().max(2) - 1;
-    s.chars()
+    let n = graphemes(s).count().max(2) - 1;
+    graphemes(s)
         .enumerate()
-        .map(|(i, c)| {
+        .map(|(i, (g, _))| {
             let p = i as f32 / n as f32 * (stops.len() - 1) as f32;
             let k = p.floor() as usize;
             let next = stops[(k + 1).min(stops.len() - 1)];
             let col = theme::mix(next, stops[k], p - k as f32);
-            Span::styled(c.to_string(), Style::new().fg(col))
+            Span::styled(g.to_string(), Style::new().fg(col))
         })
         .collect()
 }

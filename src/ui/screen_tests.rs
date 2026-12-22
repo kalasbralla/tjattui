@@ -1,0 +1,391 @@
+// Tests that draw the whole screen into a buffer.
+use super::*;
+use crate::app::{Profile, Search, Switcher};
+use crate::model::{Kind, Line as Msg, Nick};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use ratatui::layout::Position;
+use ratatui::{Terminal, backend::TestBackend};
+use tokio::sync::mpsc::unbounded_channel;
+
+const HEART: &str = "\u{2764}\u{fe0f}";
+
+fn now() -> i64 {
+    Local::now().timestamp()
+}
+
+fn line(time: i64, nick: &str, text: &str, kind: Kind) -> Msg {
+    Msg {
+        time,
+        prefix: if kind == Kind::Event { "-->" } else { nick }.into(),
+        nick: Some(nick.into()),
+        message: text.into(),
+        urls: crate::proto::find_urls(text),
+        kind,
+        ..Default::default()
+    }
+}
+
+fn talk(n: i64) -> Vec<Msg> {
+    (0..n)
+        .map(|i| {
+            line(
+                now() - 5000 + i,
+                ["ann", "bob"][i as usize % 2],
+                &format!("text {i}"),
+                Kind::Msg,
+            )
+        })
+        .collect()
+}
+
+fn buf(name: &str, lines: Vec<Msg>) -> Buffer {
+    Buffer {
+        ptr: name.into(),
+        full_name: format!("irc.x.{name}"),
+        short_name: name.into(),
+        kind: "channel".into(),
+        me: "me".into(),
+        pushed: lines.len() as u64,
+        lines,
+        ..Default::default()
+    }
+}
+
+fn app(buffers: Vec<Buffer>) -> App {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut a = App::new(
+        unbounded_channel().0,
+        UiConfig::default(),
+        std::env::temp_dir().join("tjattui-no-config.toml"),
+        ratatui_image::picker::Picker::halfblocks(),
+        crate::preview::client().unwrap(),
+        unbounded_channel().0,
+        unbounded_channel().0,
+        unbounded_channel().0,
+    );
+    a.ui.effects = false;
+    a.current = buffers.first().map(|b| b.full_name.clone());
+    a.state.buffers = buffers;
+    a
+}
+
+fn render(app: &mut App, w: u16, h: u16) -> Vec<String> {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    let f = t.draw(|f| draw(f, app)).unwrap();
+    (0..h)
+        .map(|y| (0..w).map(|x| f.buffer[(x, y)].symbol()).collect())
+        .collect()
+}
+
+fn channels(n: usize) -> App {
+    let mut a = app((0..n).map(|i| buf(&format!("#c{i}"), vec![])).collect());
+    a.ui.minimal = false;
+    a.ui.stats = false;
+    a
+}
+
+#[test]
+fn draws_each_page_at_each_size() {
+    let mut lines = talk(30);
+    let texts = [HEART.repeat(30), "日本 e\u{301} ".repeat(20), String::new()];
+    for (i, text) in texts.iter().enumerate() {
+        let mut l = line(now() - 100 + i as i64, &HEART.repeat(8), text, Kind::Msg);
+        l.highlight = true;
+        lines.push(l);
+    }
+    lines.push(line(
+        now(),
+        &"1\u{fe0f}\u{20e3}".repeat(9),
+        "x",
+        Kind::Event,
+    ));
+    for style in MsgStyle::ALL {
+        for page in 0..11 {
+            let mut a = app(vec![buf("#a", lines.clone()), buf("#b", vec![])]);
+            a.ui.style = style;
+            a.ui.minimal = page % 2 == 0;
+            match page {
+                1 => a.settings = Some(9),
+                2 => a.daily = Some(0),
+                3 => a.gallery = true,
+                4 => {
+                    a.profile = Some(Profile {
+                        nick: "ann".into(),
+                        tab: 0,
+                        scroll: 0,
+                    })
+                }
+                5 => a.menu = true,
+                6 => a.topic_view = true,
+                7 => a.theme_picker = Some(0),
+                8 => a.switcher = Some(Switcher::default()),
+                9 => {
+                    a.input = "日本 word ".repeat(60);
+                    a.cursor = 40;
+                }
+                10 => a.hint = Some(String::new()),
+                _ => {}
+            }
+            for w in [1, 2, 3, 5, 9, 20, 47, 90, 130] {
+                for h in [1, 2, 5, 12, 40] {
+                    render(&mut a, w, h);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wraps_emoji_by_their_cells() {
+    let text = HEART.repeat(60);
+    let rows = wrap(&text, 40);
+    assert!(rows.iter().all(|r| text[r.clone()].width() <= 40));
+    assert_eq!(rows.iter().map(|r| r.len()).sum::<usize>(), text.len());
+
+    let mut a = app(vec![buf("#a", vec![])]);
+    a.input = HEART.repeat(3);
+    a.cursor = 6;
+    assert_eq!(input_rows(&a, 40).1, (0, 6));
+}
+
+#[test]
+fn keeps_emoji_of_the_topic_whole() {
+    let topic = format!("\u{1f469}\u{200d}\u{1f4bb} {HEART} e\u{301}");
+    let spans = rainbow(&topic);
+    assert_eq!(spans.len(), 5);
+    assert_eq!(Line::from(spans).to_string(), topic);
+}
+
+#[test]
+fn marks_only_whole_characters() {
+    let spans = marked("\u{130}\u{1e9e}", "ß", 40);
+    assert_eq!(Line::from(spans).to_string(), "\u{130}\u{1e9e}");
+}
+
+#[test]
+fn channel_list_shows_the_open_buffer_and_scrolls() {
+    let mut a = channels(60);
+    let has = |a: &App, n: &str| a.buffer_hits.iter().any(|h| h.1 == format!("irc.x.{n}"));
+    a.current = Some("irc.x.#c50".into());
+    render(&mut a, 120, 30);
+    assert!(has(&a, "#c50"));
+    assert!(!has(&a, "#c1"));
+    let r = a.buffer_hits[0].0;
+    for _ in 0..60 {
+        a.on_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: r.x,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        render(&mut a, 120, 30);
+    }
+    assert!(has(&a, "#c1"));
+    a.current = Some("irc.x.#c40".into());
+    render(&mut a, 120, 30);
+    assert!(has(&a, "#c40"));
+}
+
+#[test]
+fn search_shows_the_selected_hit() {
+    let mut a = app(vec![buf("#a", talk(60))]);
+    a.search = Some(Search {
+        query: "text".into(),
+        all: false,
+        sel: 25,
+    });
+    let rows = render(&mut a, 100, 40);
+    let at = rows.iter().position(|r| r.contains('▶')).unwrap();
+    assert!(rows[at + 1].contains("text 34"), "{}", rows[at + 1]);
+    // The first row of the list is a later hit.
+    let r = a.menu_rect.unwrap();
+    assert_eq!(a.menu_skip + (at - r.y as usize) / 2, 25);
+}
+
+#[test]
+fn a_popup_hides_the_card_of_a_nick() {
+    let mut a = app(vec![buf("#a", talk(20))]);
+    render(&mut a, 100, 30);
+    let r = a.nick_hits[3].0;
+    a.hover = Some(Position::new(r.x, r.y));
+    let card = |v: Vec<String>| v.iter().any(|r| r.contains("click for the profile"));
+    assert!(card(render(&mut a, 100, 30)));
+    a.search = Some(Search {
+        query: "text".into(),
+        all: false,
+        sel: 0,
+    });
+    assert!(!card(render(&mut a, 100, 30)));
+}
+
+#[test]
+fn links_panel_has_hints() {
+    let url = "https://old.example/page";
+    let mut lines = vec![line(now() - 9000, "ann", url, Kind::Msg)];
+    lines.extend(talk(60));
+    let mut a = app(vec![buf("#a", lines)]);
+    a.ui.panels = vec!["links".into()];
+    render(&mut a, 140, 30);
+    assert!(a.hint_targets.contains(&Target::Url(url.into())));
+}
+
+#[test]
+fn number_keys_of_a_link_go_to_its_posts() {
+    let url = "https://a.example/p";
+    let t = now() - 9000;
+    let mut a = app(vec![buf(
+        "#a",
+        vec![
+            line(t, "ann", &format!("first {url}"), Kind::Msg),
+            line(t + 10, "bob", "a reply", Kind::Msg),
+            line(t + 5000, "dan", &format!("second {url}"), Kind::Msg),
+        ],
+    )]);
+    a.link_info = Some(url.into());
+    render(&mut a, 100, 30);
+    // The posts are numbered as the popup shows them, without the replies.
+    assert_eq!(a.info_posts.len(), 2);
+    let InfoHit::Jump(time, _) = a.info_posts[1].clone() else {
+        panic!("a post jumps")
+    };
+    a.on_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+    assert_eq!(a.jump.map(|j| j.0), Some(time));
+    assert!(time == t || time == t + 5000);
+}
+
+#[test]
+fn jumps_to_a_folded_event() {
+    let mut lines = talk(60);
+    let t = lines[10].time;
+    for i in 0..5 {
+        let l = line(t, "x", &format!("zed{i} has joined"), Kind::Event);
+        lines.insert(11 + i, l);
+    }
+    let mut a = app(vec![buf("#a", lines)]);
+    a.jump = Some((t, "zed2 has joined".into()));
+    let rows = render(&mut a, 80, 24);
+    assert!(rows.iter().any(|r| r.contains("text 10")), "{rows:#?}");
+}
+
+#[test]
+fn keeps_the_place_after_a_reconnect() {
+    let lines = talk(400);
+    let mut a = app(vec![buf("#a", lines.clone())]);
+    render(&mut a, 100, 40);
+    a.scroll = 300;
+    let before = render(&mut a, 100, 40);
+    a.state.buffers[0].lines.clear();
+    a.state.buffers[0].pushed = 0;
+    render(&mut a, 100, 40);
+    assert!(a.scroll > 0);
+    let mut b = buf("#a", lines);
+    b.lines.extend(talk(3).into_iter().map(|mut l| {
+        l.time = now();
+        l
+    }));
+    b.pushed = b.lines.len() as u64;
+    a.anchor.as_mut().unwrap().renumber(&b);
+    a.state.buffers[0] = b;
+    let after = render(&mut a, 100, 40);
+    let texts = |v: &[String]| -> Vec<String> {
+        v.iter()
+            .filter_map(|r| r.find("text ").map(|i| r[i..].chars().take(8).collect()))
+            .collect()
+    };
+    assert_eq!(texts(&before), texts(&after));
+}
+
+#[test]
+fn header_and_footer_do_not_overlap() {
+    for w in [80, 100, 110, 120, 140] {
+        let mut a = app(vec![buf("#a", vec![])]);
+        a.ui.minimal = false;
+        a.conn = Conn::Up("4.7.1".into());
+        let rows = render(&mut a, w, 30);
+        let right = format!("{} {}  weechat 4.7.1", t().glyph, t().name);
+        let foot = rows[29].trim_end();
+        // Below 90 columns the client is minimal, with no footer.
+        if w >= 90 {
+            assert!(foot.ends_with(&right), "{w}: {foot}");
+            assert!(foot[..foot.len() - right.len()].ends_with(' '), "{foot}");
+        }
+
+        a.conn = Conn::Down("connect box:9001: Connection refused (os error 111)".into());
+        render(&mut a, w, 30);
+        let tabs = |t: &Target| matches!(t, Target::View(_));
+        assert_eq!(
+            a.hits.iter().filter(|h| h.0.y == 0 && tabs(&h.1)).count(),
+            3,
+            "{w}"
+        );
+    }
+}
+
+#[test]
+fn a_long_channel_name_leaves_room_for_the_text() {
+    let mut a = app(vec![buf("#averyveryverylongchannelnameindeedyes", vec![])]);
+    a.input = "hello there".into();
+    a.cursor = 11;
+    let rows = render(&mut a, 40, 14);
+    assert!(rows.iter().any(|r| r.contains("hello there")), "{rows:#?}");
+}
+
+#[test]
+fn a_new_nick_keeps_the_colors_of_the_others() {
+    let mut names: Vec<String> = (0..60)
+        .map(|i| format!("user{}x{i}", i * 7919 % 1000))
+        .collect();
+    for th in theme::all() {
+        let old = th.assign(&names, &Default::default());
+        names.push("newcomer".into());
+        let new = th.assign(&names, &old);
+        names.pop();
+        assert!(old.iter().all(|(n, c)| new[n] == *c), "{}", th.name);
+        assert_eq!(new.len(), 61);
+    }
+}
+
+#[test]
+fn small_text_reads_in_each_theme() {
+    for th in theme::all() {
+        let c = |a, b| theme::contrast(a, b);
+        assert!(c(th.dim, th.bg) >= 3.0, "dim of {}", th.name);
+        assert!(c(th.warning, th.bg) >= 3.0, "warning of {}", th.name);
+        for glow in [GLOW_LOW, GLOW_HIGH] {
+            let pill = theme::mix(th.warning, th.bg, glow);
+            assert!(c(th.bright, pill) >= 4.5, "mention of {}", th.name);
+        }
+    }
+}
+
+#[test]
+fn theme_picker_shows_the_theme_in_use() {
+    let mut a = app(vec![buf("#a", vec![])]);
+    a.theme_picker = Some(0);
+    let rows = render(&mut a, 80, 9);
+    assert!(rows.iter().any(|r| r.contains('▶')), "{rows:#?}");
+}
+
+#[test]
+fn draws_many_links_fast() {
+    let lines = (0..10_000)
+        .map(|i| {
+            line(
+                now() - 10_000 + i,
+                "ann",
+                &format!("https://a.example/{i}"),
+                Kind::Msg,
+            )
+        })
+        .collect();
+    let mut b = buf("#a", lines);
+    b.nicks.push(Nick {
+        prefix: String::new(),
+        name: "ann".into(),
+    });
+    let mut a = app(vec![b]);
+    a.ui.panels = vec!["links".into()];
+    let start = std::time::Instant::now();
+    render(&mut a, 160, 50);
+    assert!(start.elapsed().as_secs() < 3);
+}
