@@ -158,13 +158,13 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/model.rs` | The buffers, lines and nicks. |
 | `src/app/` | The state (`App`) and what changes it. `mod.rs` has the state, the relay events and the buffers, `keys.rs` the keys, `mouse.rs` the mouse, `input.rs` the input line and the replies, `options.rs` the `[ui]` options and the F1 page, `media.rs` links, images and videos, `tests.rs` the tests with no screen. Each file has `use super::*`. |
 | `src/term.rs` | What the client asks of the terminal and the desktop: the clipboard, notifications, the pointer, `xdg-open`. |
-| `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests of single functions. `screen_tests.rs` draws the whole screen into a buffer. `chat.rs` the chat and its rows, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, chip, tab). Each file has `use super::*`. |
+| `src/ui/` | Draws the screen. `mod.rs` has `draw`, the keys, the nick colors, the effects and the tests of single functions. `screen_tests.rs` draws the whole screen into a buffer. `chat.rs` the chat and what is between its messages, `message.rs` the text of one message in the three styles, `chrome.rs` the layout, header, channel list, input and footer, `sidebar.rs` the panels, `popups.rs` the popups, `pages.rs` the profile and daily pages, `widgets.rs` the small parts (panel, popup box, chip, tab, and `fg`, `bold` and `dim` for a colored text). Each file has `use super::*`. |
 | `src/theme.rs` | The colors and the built-in themes. |
 | `src/icons.rs` | The icons: Nerd Font glyphs or plain glyphs. |
 | `src/config.rs` | Reads the config and writes the `[ui]` table back. |
 | `src/setup.rs` | `tjattui setup`: it asks for the relay address and password, tests them with `relay::check` and writes the config and the `password` file (mode 600). It also runs at start when there is no config and stdin is a terminal. |
 | `src/settings.rs` | The sections and rows of the F1 page. `App::settings_act` changes a value, `draw_settings` in ui/popups.rs draws them. |
-| `src/preview.rs` | Downloads links, reads the og tags of web pages and holds the preview cache. |
+| `src/preview/` | The previews of links. `mod.rs` has the types and the cache, `fetch.rs` the downloads and the check of the addresses, `card.rs` reads the og tags, oEmbed and yt-dlp, `pixels.rs` makes the thumbnails, tiles and avatars. |
 | `src/video.rs` | Plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user. |
 | `src/emoji.rs` | The emoji shortcodes and the commands for Tab. |
 | `src/react.rs` | Reads reactions from lines of the form `<nick>: <emoji>`. |
@@ -242,7 +242,7 @@ must change one, change its line too.
   client connects only to the relay. It is on by default. A switch to off also stops the
   downloads that run (`App::fetches`).
 - Links come from other people. So previews do not go to private, loopback, link-local or
-  CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
+  CGNAT addresses, also not after a redirect (`public` in preview/fetch.rs). An image is at most
   8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the
   same time (`FETCHES`). ffmpeg and ffprobe look up names themselves, so they go through a small
   proxy on `127.0.0.1` with the same check (`media_proxy`). The relay decoder limits the size of a frame (`MAX_FRAME`).
@@ -317,7 +317,7 @@ must change one, change its line too.
 - The message style is `[ui] style`: `slack` (header row with an avatar chip, then the text,
   runs end after 10 minutes), `rail` or `classic`. F1 cycles it.
 - The colors and attributes of a message are kept (`Line::paint`). The 16 colors of WeeChat go
-  to colors of the theme (`ink()` in ui/chat.rs), so bots fit the theme; extended colors stay 256
+  to colors of the theme (`ink()` in ui/message.rs), so bots fit the theme; extended colors stay 256
   colors. A link is drawn over its color.
 - Own lines and mentions have no row background in any style (`tint` is only for `/me`). In the
   classic and rail styles a mention has its nick in the warning color and warm text.

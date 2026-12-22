@@ -62,14 +62,7 @@ pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usiz
             (i.saturating_sub(LOOKBACK)..i)
                 .rev()
                 .take_while(|&j| l.time.saturating_sub(lines[j].time) <= WINDOW)
-                .find(|&j| {
-                    lines[j].talk()
-                        && !hidden.contains(&j)
-                        && lines[j]
-                            .nick
-                            .as_deref()
-                            .is_some_and(|n| n.eq_ignore_ascii_case(target))
-                })
+                .find(|&j| lines[j].talk() && !hidden.contains(&j) && lines[j].by(target))
         });
         let Some(p) = parent else {
             continue;
