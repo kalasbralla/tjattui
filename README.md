@@ -320,6 +320,7 @@ the rules, which are the same for humans and agents.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.5.0](CHANGELOG.md#050---2026-12-22) | 2026-12-22 | IRCv3: reactions, typing notices, accounts, the away state and messages with line breaks. A fuzzy search of all links, and previews that stay after a restart. |
 | [0.4.0](CHANGELOG.md#040---2026-12-22) | 2026-12-22 | `tls://` straight to WeeChat, also with a self-signed certificate. A hashed login, a settings page in sections, smoother animations and better editing. |
 | [0.3.0](CHANGELOG.md#030---2026-12-22) | 2026-12-22 | Replies with IRCv3 message tags. Many fixes: private drafts stay private, a paste never sends, and a large history connects. |
 | [0.2.1](CHANGELOG.md#021---2026-12-22) | 2026-12-22 | Fixes: private messages from the time without a client, a steady view while you scroll back, and `Alt-A` in the order of the header. |

@@ -7,6 +7,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
 
 - IRCv3 reactions. `Alt-R` and an emoji, a click in the reply bar or a click on a chip sends one, and
@@ -28,7 +30,6 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 - The cards of the links panel start in one column, with the title first and the picture at the
   right. A narrow panel leaves the picture out and always shows the age.
-
 - The `Ctrl-K` switcher ranks the names better, shows the letters that match, finds `malmö` with
   `malmo`, and takes more than one word in any order.
 
@@ -339,7 +340,8 @@ The first public release. tjattui is a terminal client for the WeeChat relay pro
 - No TLS over `tcp://` and no TOTP.
 - The file transfer between clients is in the code but turned off.
 
-[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kalasbralla/tjattui/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kalasbralla/tjattui/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kalasbralla/tjattui/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kalasbralla/tjattui/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/kalasbralla/tjattui/compare/v0.2.0...v0.2.1
