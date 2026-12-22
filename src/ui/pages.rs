@@ -35,7 +35,6 @@ pub(super) fn draw_profile(f: &mut Frame, app: &mut App, area: Rect) {
         profile_words(f, words, &facts);
         profile_buffers(f, app, buffers, &facts);
     }
-    app.tab_hits.clear();
     if wide {
         let [m, l, i] = thirds(body);
         profile_messages(f, app, m, &log, scroll);

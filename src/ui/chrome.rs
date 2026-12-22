@@ -15,7 +15,6 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
         draw_settings(f, app, body);
         return;
     }
-    app.buffer_hits.clear();
     if app.daily.is_some() {
         draw_daily(f, app, body);
     } else if app.gallery {

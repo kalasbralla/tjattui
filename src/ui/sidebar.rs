@@ -23,7 +23,7 @@ pub(super) fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     SECTION.with(|s| s.set(true));
     for (p, a) in panels.iter().zip(areas.iter()) {
         match p.as_str() {
-            "images" => draw_gallery(f, app, *a),
+            "images" => draw_images(f, app, *a, None, "images"),
             "links" => draw_links(f, app, *a),
             "mentions" => draw_mentions(f, app, *a),
             "nicks" => {
@@ -223,10 +223,6 @@ pub(super) fn image_items(app: &App, nick: Option<&str>) -> Vec<String> {
         }
     }
     items
-}
-
-pub(super) fn draw_gallery(f: &mut Frame, app: &mut App, area: Rect) {
-    draw_images(f, app, area, None, "images");
 }
 
 // The wheel over a panel scrolls it. Returns how many items it skips.

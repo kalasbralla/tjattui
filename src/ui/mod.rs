@@ -149,6 +149,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.spots.clear();
     app.set_hits.clear();
     app.nick_hits.clear();
+    app.buffer_hits.clear();
+    app.tab_hits.clear();
     app.edges.clear();
     app.scroll_rects.clear();
     app.panel_rects.clear();

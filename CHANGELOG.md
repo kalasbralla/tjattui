@@ -39,6 +39,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 - An address without a port gives a clear error.
 - `Ctrl-C` also exits while you edit a value on the `F1` page.
 - The topic field knows `Ctrl-A`, `Ctrl-E` and `Ctrl-W`, as the input line does.
+- The pointer no longer stays a hand where the tabs of a closed profile were.
 
 ### Removed
 
