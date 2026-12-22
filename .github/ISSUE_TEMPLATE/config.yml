@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/kalasbralla/tjattui/security/advisories/new
     about: Report a security problem privately. Do not open an issue for it.
   - name: Connection problem
-    url: https://github.com/kalasbralla/tjattui#troubleshooting
+    url: https://github.com/kalasbralla/tjattui/blob/main/docs/troubleshooting.md
     about: The README has a table of the error texts of the relay and their fixes.

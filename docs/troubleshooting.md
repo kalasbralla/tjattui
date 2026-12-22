@@ -1,0 +1,33 @@
+# Troubleshooting
+
+The setup prints the error after `failed:`. The running client shows it in the header after
+`down:`, and tries again each 5 seconds.
+
+## Connection
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `the server answered with HTTP, not the weechat relay protocol` | A `tcp://` address reached a web server or a proxy. Or the relay is not of the type `weechat`. Older builds showed this as `bad message length 1213486160`, which is the bytes `HTTP` read as a number. | Use the `ws://` or `wss://` address of the proxy. Make the relay with `/relay add weechat <port>`, not `api`. |
+| `the relay uses TLS: tjattui has no TLS over tcp://` | The relay was made with TLS (`/relay add tls.weechat ...`). | Put the relay behind a TLS proxy and use `wss://`. Or make a relay without `tls` on a private network. |
+| `handshake timed out: is it a weechat relay?` | The port is open, but no WeeChat relay answers there in 10 seconds. | Give the port of a `weechat` relay. Look at `/relay listrelay` in WeeChat. |
+| `relay closed the connection after init (wrong password?)` | The password is not correct. | Run `tjattui setup` and give the password of `relay.network.password`. |
+| `relay does not accept plain password auth` | `relay.network.password_hash_algo` does not allow `plain`. | `/set relay.network.password_hash_algo "*"` in WeeChat. |
+| `relay asks for TOTP, which tjattui does not support` | The relay has a TOTP secret. | `/unset relay.network.totp_secret` in WeeChat, or use a relay without TOTP. |
+| `connect to tcp://...: Connection refused` | No program listens on this address and port. | Make sure that WeeChat runs and that `/relay listrelay` shows the port. Look at `relay.network.bind_address` and at your firewall. |
+| `connect timed out` | The host did not answer in 10 seconds. | Make sure that the host name and the port are correct and that a firewall does not drop the connection. |
+| `no relay url` or `no password` | The config has no `url` or no `password_command`. Or there is no config and tjattui did not start in a terminal. | Run `tjattui setup`, or set `TJATTUI_URL` and `TJATTUI_PASSWORD`. |
+| `relay url must start with tcp://, ws:// or wss://` | `url` in the config has a different form. | Run `tjattui setup`, which changes `http://` and `https://` addresses for you. |
+
+## Look
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| Images show as coarse blocks. | The terminal has no sixel and no kitty graphics protocol. | Use a terminal with one of them, for example foot, kitty or WezTerm. |
+| Icons show as boxes or wrong signs. | The font of the terminal is not a Nerd Font. | Install a [Nerd Font](https://www.nerdfonts.com), or set `nerd_icons = false` in `[ui]` (also on the `F1` page). |
+| Colors look flat or wrong. | The terminal has no true color. | Use a terminal with 24-bit color. |
+| A change on the `F1` page is gone after a restart. | The config file is read-only, for example from the Nix store. | Set the key in the source of the file. |
+| YouTube links have no card or do not play. | `yt-dlp` or `mpv` is not on the `PATH`. | Install the tools of the table in [Install](../README.md#from-source). |
+
+If your problem is not here, open an
+[issue](https://github.com/kalasbralla/tjattui/issues/new/choose). Do not put your relay
+password in it.

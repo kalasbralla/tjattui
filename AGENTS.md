@@ -137,8 +137,8 @@ Run it by hand after a change that you can see. Look at each picture before you 
 - **Simple code.** Use the simplest solution that works. No abstraction for one use. Few
   comments, at most 2 lines, with a link to the source when a spec is the reason.
 - **Keep the design record.** A new decision gets a line in [Decisions](#decisions). A
-  change that a user sees gets a line in `CHANGELOG.md` under `[Unreleased]`, and the README
-  must stay correct (keys, config keys, error texts).
+  change that a user sees gets a line in `CHANGELOG.md` under `[Unreleased]`, and the README,
+  `docs/relay.md` and `docs/troubleshooting.md` must stay correct (keys, config keys, error texts).
 - **Do not change the name of a `[ui]` key** without a reason. The config has
   `deny_unknown_fields`, so an old key in a config of a user stops the start.
 - **Commit style.** A short subject in the imperative that says what changed, for example

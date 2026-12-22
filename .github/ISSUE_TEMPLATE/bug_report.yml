@@ -9,7 +9,7 @@ body:
         private chat lines in this issue. For a security problem, use "Report a vulnerability"
         in the Security tab and do not open an issue.
 
-        For a connection problem, look at the Troubleshooting section of the README first.
+        For a connection problem, look at docs/troubleshooting.md first.
   - type: textarea
     id: what
     attributes:
