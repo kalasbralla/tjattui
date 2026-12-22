@@ -496,6 +496,8 @@ must change one, change its line too.
   holds the whole image, and kitty has the image id in the text color.
 - A frame is one synchronized update (mode 2026, in main.rs), so the terminal does not show a half
   image. The client asks for focus events (mode 1004) and rests the glow of mentions without focus.
+- The client asks for the kitty keyboard protocol (only `DISAMBIGUATE_ESCAPE_CODES`). foot 1.28
+  sends Alt-G as two writes without it, and crossterm then sometimes reads Escape and `g`.
 - The list of awesome-ratatui was read in December 2026, from the descriptions only. The switcher
   got `nucleo-matcher` from it. Toasts, popups and the scrollbar stay our own. `ratatui-textarea`
   would add undo and a selection, but the split marks and the replies need our own input, which

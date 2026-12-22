@@ -25,6 +25,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 ### Fixed
 
 - A link card with only a title leaves no empty row in the links panel.
+- An `Alt` key sometimes typed its letter into the input. This is fixed in terminals with the kitty
+  keyboard protocol, such as foot and kitty.
 
 ## [0.4.0] - 2026-12-22
 

@@ -24,6 +24,7 @@ use futures_util::StreamExt;
 use ratatui::crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
     EnableFocusChange, EnableMouseCapture, Event as TermEvent, EventStream,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
@@ -93,11 +94,14 @@ async fn main() -> Result<()> {
         ..Default::default()
     })
     .unwrap_or_else(|_| Picker::halfblocks());
+    // Without the kitty keyboard protocol foot sends Alt-G as two writes, and between them the
+    // Escape looks like a key of its own, https://sw.kovidgoyal.net/kitty/keyboard-protocol/
     execute!(
         std::io::stdout(),
         EnableMouseCapture,
         EnableBracketedPaste,
-        EnableFocusChange
+        EnableFocusChange,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
     )?;
     // The hook of ratatui::init restores the screen, but not the mouse mode and the pointer.
     let hook = std::panic::take_hook();
@@ -179,6 +183,7 @@ fn leave() {
         EndSynchronizedUpdate,
         DisableMouseCapture,
         DisableBracketedPaste,
-        DisableFocusChange
+        DisableFocusChange,
+        PopKeyboardEnhancementFlags
     );
 }
