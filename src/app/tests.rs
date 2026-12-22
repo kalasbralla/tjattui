@@ -183,6 +183,37 @@ fn edits_a_text_by_its_chars() {
 }
 
 #[test]
+fn edits_an_emoji_as_one_and_steps_over_words() {
+    let heart = "\u{2764}\u{fe0f}";
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let (mut s, mut cursor) = (format!("a{heart} två {family}b"), 0);
+    let mut key = |code, mods| {
+        edit_text(&mut s, &mut cursor, &KeyEvent::new(code, mods));
+        (s.clone(), cursor)
+    };
+    let (none, ctrl) = (KeyModifiers::NONE, KeyModifiers::CONTROL);
+    assert_eq!(key(KeyCode::Right, none).1, 1);
+    assert_eq!(key(KeyCode::Right, none).1, 3);
+    assert_eq!(
+        key(KeyCode::Backspace, none),
+        (format!("a två {family}b"), 1)
+    );
+    assert_eq!(key(KeyCode::Right, ctrl).1, 5);
+    assert_eq!(key(KeyCode::Char('f'), KeyModifiers::ALT).1, 12);
+    assert_eq!(key(KeyCode::Right, ctrl).1, 12);
+    assert_eq!(key(KeyCode::Left, ctrl).1, 6);
+    assert_eq!(key(KeyCode::Delete, none), ("a två b".into(), 6));
+    assert_eq!(key(KeyCode::Char('b'), KeyModifiers::ALT).1, 2);
+    assert_eq!(key(KeyCode::End, none).1, 7);
+    assert_eq!(
+        key(KeyCode::Backspace, KeyModifiers::ALT),
+        ("a två ".into(), 6)
+    );
+    assert_eq!(key(KeyCode::Left, ctrl).1, 2);
+    assert_eq!(key(KeyCode::Left, ctrl).1, 0);
+}
+
+#[test]
 fn popups_take_keys_and_clicks_before_the_page_behind_them() {
     let (mut a, _sent) = app();
     a.gallery = true;

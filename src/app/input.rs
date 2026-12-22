@@ -1,5 +1,6 @@
 // The input line: sending, replies, Tab, the history and pastes.
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 impl App {
     // The relay task drops the commands of a lost connection, and a new one has no buffers before
@@ -278,37 +279,42 @@ pub(super) fn insert_text(s: &mut String, cursor: &mut usize, text: &str) {
 pub(super) fn edit_text(s: &mut String, cursor: &mut usize, k: &KeyEvent) {
     let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
     let alt = k.modifiers.contains(KeyModifiers::ALT);
-    let end = s.chars().count();
-    match k.code {
-        KeyCode::Left => *cursor = cursor.saturating_sub(1),
-        KeyCode::Right => *cursor = (*cursor + 1).min(end),
-        KeyCode::Home => *cursor = 0,
-        KeyCode::End => *cursor = end,
-        KeyCode::Char('a') if ctrl => *cursor = 0,
-        KeyCode::Char('e') if ctrl => *cursor = end,
-        KeyCode::Char('u') if ctrl => {
-            s.drain(..byte_at(s, *cursor));
-            *cursor = 0;
-        }
-        KeyCode::Char('w') if ctrl => {
-            let at = byte_at(s, *cursor);
-            let word = s[..at].trim_end().rfind(' ').map_or(0, |i| i + 1);
-            *cursor -= s[word..at].chars().count();
-            s.drain(word..at);
-        }
-        KeyCode::Backspace if *cursor > 0 => {
-            *cursor -= 1;
-            s.remove(byte_at(s, *cursor));
-        }
-        KeyCode::Delete if *cursor < end => {
-            s.remove(byte_at(s, *cursor));
-        }
+    let at = byte_at(s, *cursor);
+    let (before, after) = s.split_at(at);
+    // An emoji can be more than one char, but it is one step.
+    let left = at - before.graphemes(true).next_back().map_or(0, str::len);
+    let right = at + after.graphemes(true).next().map_or(0, str::len);
+    let word_left = before.trim_end().rfind(' ').map_or(0, |i| i + 1);
+    let gap = after.len() - after.trim_start().len();
+    let word_right = after[gap..].find(' ').map_or(s.len(), |i| at + gap + i);
+    let (to, cut) = match k.code {
+        KeyCode::Left if ctrl || alt => (word_left, false),
+        KeyCode::Right if ctrl || alt => (word_right, false),
+        KeyCode::Char('b') if alt => (word_left, false),
+        KeyCode::Char('f') if alt => (word_right, false),
+        KeyCode::Left => (left, false),
+        KeyCode::Right => (right, false),
+        KeyCode::Home => (0, false),
+        KeyCode::End => (s.len(), false),
+        KeyCode::Char('a') if ctrl => (0, false),
+        KeyCode::Char('e') if ctrl => (s.len(), false),
+        KeyCode::Char('u') if ctrl => (0, true),
+        KeyCode::Char('w') if ctrl => (word_left, true),
+        KeyCode::Backspace if ctrl || alt => (word_left, true),
+        KeyCode::Backspace => (left, true),
+        KeyCode::Delete => (right, true),
         KeyCode::Char(c) if !ctrl && !alt => {
-            s.insert(byte_at(s, *cursor), c);
+            s.insert(at, c);
             *cursor += 1;
+            return;
         }
-        _ => {}
+        _ => return,
+    };
+    if cut {
+        s.drain(to.min(at)..to.max(at));
     }
+    let to = if cut { to.min(at) } else { to };
+    *cursor = s[..to].chars().count();
 }
 
 // "//text" is the text "/text", as in WeeChat.

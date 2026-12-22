@@ -206,6 +206,7 @@ These tools are optional. When they are on the `PATH`, tjattui uses them:
 | `Up` / `Down` | Sent lines |
 | `Tab` | Complete a command, `:emoji` or a nick |
 | `Ctrl-A` / `Ctrl-E` | Start / end of the input |
+| `Ctrl-Left` / `Ctrl-Right`, `Alt-B` / `Alt-F` | One word back / forward |
 | `Ctrl-U` / `Ctrl-W` | Delete to the start / delete a word |
 | `Esc` | Close, stop a video, clear a filter |
 | `Ctrl-C` or `/quit` | Exit |
