@@ -57,9 +57,9 @@ key() {
   sleep 0.4
 }
 
-# The previews come in over some seconds, so wait until the screen stays the same for 2 s.
 # The screen without the header row, whose clock changes each minute.
 look() { grim -g "0,40 ${W}x$((H - 40))" "$1"; }
+# The previews come in over some seconds, so wait until the screen stays the same for 2 s.
 settle() {
   local a=$tmp/a.png b=$tmp/b.png
   sleep "${1:-2}"

@@ -204,26 +204,18 @@ pub(super) fn draw_header(f: &mut Frame, app: &mut App, area: Rect) {
         Conn::Down(r) => (t().error, format!("down: {r}")),
     };
     // Unread private messages: a chip with the newest sender, a click opens it.
-    let dms: Vec<&Buffer> = app
-        .shown()
-        .filter(|b| {
-            b.kind == "private" && b.highlights > 0 && app.current.as_ref() != Some(&b.full_name)
-        })
-        .collect();
-    let dm = dms
-        .iter()
-        .max_by_key(|b| b.lines.last().map_or(0, |l| l.time))
-        .map(|b| {
-            let more = if dms.len() > 1 {
-                format!(" +{}", dms.len() - 1)
-            } else {
-                String::new()
-            };
-            (
-                format!("{} {}{more}", crate::icons::mail(), b.name()),
-                b.full_name.clone(),
-            )
-        });
+    let dms = app.unread_private();
+    let dm = dms.first().map(|b| {
+        let more = if dms.len() > 1 {
+            format!(" +{}", dms.len() - 1)
+        } else {
+            String::new()
+        };
+        (
+            format!("{} {}{more}", crate::icons::mail(), b.name()),
+            b.full_name.clone(),
+        )
+    });
     let mut right = Vec::new();
     if let Some((label, _)) = &dm {
         right.push(chip(label.clone(), t().bg, t().warning));

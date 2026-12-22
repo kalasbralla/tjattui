@@ -217,7 +217,8 @@ must change one, change its line too.
   and `relay::login` has a timeout of 10 s for the connect, the handshake and the init. The
   setup prints the error after `failed:`, the header shows it after `down:`.
 - `[ui] previews = false` (F1) stops all automatic downloads (`App::request_previews`), so the
-  client connects only to the relay. It is on by default.
+  client connects only to the relay. It is on by default. A switch to off also stops the
+  downloads that run (`App::fetches`).
 - Links come from other people. So previews do not go to private, loopback, link-local or
   CGNAT addresses, also not after a redirect (`public` in preview.rs). An image is at most
   8 MiB, the client reads only the first 512 KiB of a page, and only 4 downloads run at the
@@ -318,8 +319,9 @@ must change one, change its line too.
   change of buffer and at exit), three or more events in a row fold into
   one `⇄` row, and the `mentions` panel lists the highlights of all buffers.
 - The unread counts of the channel list start from the same marks: the first sync counts the
-  lines after the mark of each buffer (`State::apply`, `Buffer::count`). A buffer with no mark
-  starts at 0. The client does not read the hotlist of WeeChat, which follows the reads in
+  lines after the mark of each buffer (`State::apply`, `Buffer::count`). A buffer that
+  was never open counts from the first start of the client (`FIRST_START` in the marks), so a
+  private message of a new nick is not lost while the client is closed. The client does not read the hotlist of WeeChat, which follows the reads in
   WeeChat itself.
 - Private messages are like Slack direct messages: in minimal mode, which has no channel list,
   the header has a chip with the newest unread sender, and a click or M-a opens it (`next_active`
@@ -391,8 +393,9 @@ must change one, change its line too.
 - A popup floats (`lift`): the screen behind it goes dark (not for the theme picker, which is
   a live preview) and a ratatui `Shadow` with the `dimmed` effect falls to its lower right. A
   scrollbar shows at the right edge of the chat only while it is scrolled back.
-- While the chat is scrolled back, new lines do not move the view: the scroll grows by their
-  rows (`App::keep`, `ChatOpts::keep`).
+- While the chat is scrolled back, the message at the bottom of the view keeps its place
+  (`Anchor` in ui/chat.rs), also when joins fold, a reaction comes or a card loads below it. The
+  anchor is never an event, because events fold.
 - A click on a card of the links panel opens a popup like a search result (`draw_link_info`):
   the address as crumbs, the title, the facts, the text and the thumbnail, then the posts of the
   link with the replies of the next 15 minutes. A click on a post, `j` or `1`-`5` jumps to it

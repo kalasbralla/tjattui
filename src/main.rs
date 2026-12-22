@@ -31,12 +31,7 @@ use crate::app::App;
 
 const USAGE: &str = "Usage: tjattui [setup | --help | --version]";
 
-const HELP: &str = "\
-tjattui: a terminal client for the WeeChat relay protocol.
-
-Usage: tjattui [setup | --help | --version]
-
-  (no argument)  Start the client. Without a config, run the setup first.
+const HELP: &str = "  (no argument)  Start the client. Without a config, run the setup first.
   setup          Ask for the relay address and password, test them and save them.
   -h, --help     Show this help.
   -V, --version  Show the version.
@@ -56,7 +51,8 @@ async fn main() -> Result<()> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] | ["setup"] => {}
         ["-h" | "--help"] => {
-            print!("{HELP}");
+            println!("tjattui: a terminal client for the WeeChat relay protocol.\n");
+            print!("{USAGE}\n\n{HELP}");
             return Ok(());
         }
         ["-V" | "--version"] => {

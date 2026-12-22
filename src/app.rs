@@ -13,11 +13,12 @@ use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, ImageSize, MsgStyle, PANELS, UiConfig};
-use crate::model::{Buffer, Effect, State};
+use crate::model::{Buffer, Effect, FIRST_START, State};
 use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
 use crate::theme;
 use crate::transfer::{self, Transfer};
+use crate::ui::Anchor;
 use crate::video::{self, FRAME_H, FRAME_W, Player, VideoEvent, VideoMsg};
 
 pub const TOGGLES: [(&str, &str); 13] = [
@@ -189,6 +190,13 @@ pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
     Some(score - at as i32 / 4)
 }
 
+// The buffer that the last /query or /join opens.
+struct Follow {
+    server: String,
+    name: String,
+    sent: std::time::Instant,
+}
+
 pub enum Conn {
     Connecting,
     Up(String),
@@ -201,10 +209,9 @@ pub struct App {
     pub input: String,
     pub cursor: usize,
     pub scroll: usize,
-    // The server and the name of a buffer that a /query or a /join opens, and when it was sent.
-    follow: Option<(String, String, std::time::Instant)>,
-    // Lines that came in the open buffer while it was scrolled back, since the last draw.
-    pub keep: usize,
+    follow: Option<Follow>,
+    // The place of the scrolled back chat, from the last draw.
+    pub anchor: Option<Anchor>,
     pub chat_height: usize,
     pub conn: Conn,
     pub ui: UiConfig,
@@ -322,6 +329,7 @@ pub struct App {
     picker: Picker,
     http: reqwest::Client,
     images: UnboundedSender<Fetched>,
+    fetches: tokio::task::JoinSet<()>,
 }
 
 impl App {
@@ -337,13 +345,17 @@ impl App {
         xfers: UnboundedSender<transfer::Finished>,
     ) -> Self {
         let saved = ui.clone();
+        let mut read_marks = config::load_marks(&config::marks_path());
+        read_marks
+            .entry(FIRST_START.to_string())
+            .or_insert_with(|| chrono::Local::now().timestamp());
         Self {
             state: State::default(),
             current: None,
             input: String::new(),
             cursor: 0,
             scroll: 0,
-            keep: 0,
+            anchor: None,
             follow: None,
             chat_height: 10,
             conn: Conn::Connecting,
@@ -415,7 +427,7 @@ impl App {
             editing: None,
             saved,
             config_mtime: mtime(&config_path),
-            read_marks: config::load_marks(&config::marks_path()),
+            read_marks,
             marker: None,
             comp: None,
             ticks: 0,
@@ -428,6 +440,7 @@ impl App {
             picker,
             http,
             images,
+            fetches: Default::default(),
         }
     }
 
@@ -471,18 +484,12 @@ impl App {
                     }
                 }
                 self.scan_offers();
-                for (buffer, title, body) in std::mem::take(&mut self.state.alerts) {
-                    if self.ui.notify && !self.ui.hidden_buffers.contains(&buffer) {
-                        notify(&title, &body);
+                for a in std::mem::take(&mut self.state.alerts) {
+                    if self.ui.notify && self.shown().any(|b| b.full_name == a.buffer) {
+                        notify(&a.title, &a.text);
                     }
                 }
-                self.follow_opened();
                 let after = self.buffer().map(|b| b.pushed);
-                if let (Some(a), Some(b)) = (before, after)
-                    && self.scroll > 0
-                {
-                    self.keep += (b - a) as usize;
-                }
                 if let (Some(a), Some(b)) = (before, after)
                     && (1..=3).contains(&b.saturating_sub(a))
                 {
@@ -495,6 +502,7 @@ impl App {
                         self.glow();
                     }
                 }
+                self.follow_opened();
                 if self.buffer().is_none() {
                     let pick = self
                         .shown()
@@ -510,7 +518,12 @@ impl App {
     }
 
     pub fn request_previews(&mut self) {
+        while self.fetches.try_join_next().is_some() {}
         if !self.ui.previews {
+            if !self.fetches.is_empty() {
+                self.fetches.abort_all();
+                self.previews.drop_loading();
+            }
             return;
         }
         let Some(b) = self.buffer() else {
@@ -531,7 +544,8 @@ impl App {
         }
         for url in preview::wanted(b, &want, &self.previews) {
             self.previews.insert(url.clone(), Preview::Loading);
-            preview::spawn(self.http.clone(), url, self.images.clone());
+            let (http, images) = (self.http.clone(), self.images.clone());
+            self.fetches.spawn(preview::load(http, url, images));
         }
     }
 
@@ -601,6 +615,7 @@ impl App {
 
     fn select(&mut self, full_name: String) {
         self.follow = None;
+        self.anchor = None;
         self.glow();
         // The buffer that we leave is read up to its last line. The marker of the new one is
         // where we left it, if lines came after that.
@@ -668,10 +683,21 @@ impl App {
         self.select(names[next].to_string());
     }
 
-    fn next_active(&mut self) {
-        let pick = self
+    // The private buffers with unread messages, the newest message first.
+    pub fn unread_private(&self) -> Vec<&Buffer> {
+        let mut v: Vec<&Buffer> = self
             .shown()
             .filter(|b| b.kind == "private" && b.highlights > 0)
+            .filter(|b| self.current.as_ref() != Some(&b.full_name))
+            .collect();
+        v.sort_by_key(|b| std::cmp::Reverse(b.lines.last().map_or(0, |l| l.time)));
+        v
+    }
+
+    fn next_active(&mut self) {
+        let pick = self
+            .unread_private()
+            .into_iter()
             .chain(self.shown().filter(|b| b.highlights > 0))
             .chain(self.shown().filter(|b| b.unread > 0))
             .next()
@@ -961,9 +987,10 @@ impl App {
         self.hist = None;
         if let Some(b) = self.buffer() {
             self.send(format!("input {} {}", b.ptr, text));
-            self.follow = opens(&text).map(|(server, name)| {
-                let server = server.unwrap_or_else(|| b.server.clone());
-                (server, name, std::time::Instant::now())
+            self.follow = opens(&text).map(|(server, name)| Follow {
+                server: server.unwrap_or_else(|| b.server.clone()),
+                name,
+                sent: std::time::Instant::now(),
             });
             self.follow_opened();
         }
@@ -971,10 +998,10 @@ impl App {
 
     // Opens the buffer of the last /query or /join, once WeeChat has made it.
     fn follow_opened(&mut self) {
-        let Some((server, name, at)) = &self.follow else {
+        let Some(Follow { server, name, sent }) = &self.follow else {
             return;
         };
-        if at.elapsed().as_secs() >= 15 {
+        if sent.elapsed().as_secs() >= 15 {
             self.follow = None;
             return;
         }
@@ -1826,7 +1853,15 @@ impl App {
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll += 3,
             MouseEventKind::ScrollDown => self.scroll = self.scroll.saturating_sub(3),
-            MouseEventKind::Down(MouseButton::Right) if self.chat_rect.contains(pos) => {
+            MouseEventKind::Down(MouseButton::Right)
+                if self.chat_rect.contains(pos)
+                    && !self.menu
+                    && !self.topic_view
+                    && self.switcher.is_none()
+                    && self.theme_picker.is_none()
+                    && self.search.is_none()
+                    && self.link_info.is_none() =>
+            {
                 let row = (m.row - self.chat_rect.y) as usize;
                 if let Some(Some(text)) = self.chat_texts.get(row).cloned() {
                     copy_osc52(&text);

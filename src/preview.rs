@@ -330,6 +330,11 @@ impl Cache {
         self.map.get_mut(url)
     }
 
+    // The downloads stopped, so their links can load again later.
+    pub fn drop_loading(&mut self) {
+        self.map.retain(|_, p| !matches!(p, Preview::Loading));
+    }
+
     pub fn images_mut(&mut self) -> impl Iterator<Item = &mut Box<Thumb>> {
         self.map.values_mut().filter_map(|p| match p {
             Preview::Image(t) => Some(t),
@@ -954,11 +959,9 @@ fn shrink(img: DynamicImage, max: u32) -> DynamicImage {
     }
 }
 
-pub fn spawn(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>) {
-    tokio::spawn(async move {
-        let res = fetch(&client, &url).await;
-        let _ = tx.send((url, res));
-    });
+pub async fn load(client: reqwest::Client, url: String, tx: UnboundedSender<Fetched>) {
+    let res = fetch(&client, &url).await;
+    let _ = tx.send((url, res));
 }
 
 #[cfg(test)]

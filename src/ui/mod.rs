@@ -29,6 +29,7 @@ mod popups;
 mod sidebar;
 mod widgets;
 
+pub use chat::Anchor;
 use chat::*;
 use chrome::*;
 use pages::*;
@@ -654,29 +655,65 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_view_when_lines_come() {
+    fn keeps_the_view_while_scrolled_back() {
         use crate::preview::tests;
-        let msgs: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
-        let mut b = tests::buffer(&msgs.iter().map(String::as_str).collect::<Vec<_>>());
+        // Lines come one each second. The last two are joins, and line 37 has a link.
+        let mut b = tests::buffer(&[]);
+        let add = |b: &mut Buffer, message: &str, nick: &str, kind| {
+            b.lines.push(crate::model::Line {
+                time: b.pushed as i64,
+                nick: Some(nick.into()),
+                prefix: if kind == Kind::Event { "-->" } else { nick }.into(),
+                kind,
+                ..tests::buffer(&[message]).lines.remove(0)
+            });
+            b.pushed += 1;
+        };
+        for i in 0..40 {
+            match i {
+                37 => add(&mut b, "see https://a.example/x.png", "ann", Kind::Msg),
+                38.. => add(&mut b, "x has joined", "x", Kind::Event),
+                _ => add(&mut b, &format!("line {i}"), "bo", Kind::Msg),
+            }
+        }
         let ui = UiConfig {
             timestamps: false,
+            hide_image_urls: false,
             ..style(MsgStyle::Classic)
         };
-        let shown = |b: &Buffer, keep| {
+        let draw = |b: &Buffer, scroll, cache: &Cache, anchor| {
             let opts = ChatOpts {
-                keep,
+                anchor,
                 ..ChatOpts::default()
             };
-            let chat = chat_rows(b, 40, 10, 12, &ui, &Cache::default(), opts);
-            chat.rows.iter().map(text).collect::<Vec<String>>()
+            let chat = chat_rows(b, 60, 10, scroll, &ui, cache, opts);
+            let rows: Vec<String> = chat.rows.iter().map(text).collect();
+            (rows, chat.scroll, chat.anchor)
         };
-        let before = shown(&b, 0);
-        let mut more = b.lines[..3].to_vec();
-        for (i, l) in more.iter_mut().enumerate() {
-            l.message = format!("new {i}");
-        }
-        b.lines.extend(more);
-        assert_eq!(shown(&b, 3), before);
+        let mut cache = Cache::default();
+        let (first, mut scroll, mut anchor) = draw(&b, 12, &cache, None);
+        let mut check = |b: &Buffer, cache: &Cache, what: &str| {
+            let (rows, s, a) = draw(b, scroll, cache, anchor);
+            assert_eq!(rows, first, "{what}");
+            (scroll, anchor) = (s, a);
+        };
+        add(&mut b, "hello", "bo", Kind::Msg);
+        check(&b, &cache, "a message");
+        add(&mut b, "ann: \u{1f44d}", "bo", Kind::Msg);
+        check(&b, &cache, "a reaction");
+        add(&mut b, "y has joined", "y", Kind::Event);
+        add(&mut b, "z has joined", "z", Kind::Event);
+        check(&b, &cache, "two joins");
+        add(&mut b, "w has joined", "w", Kind::Event);
+        check(&b, &cache, "joins that fold");
+        cache.insert("https://a.example/x.png".into(), tests::image());
+        check(&b, &cache, "a preview");
+        b.lines.drain(..5);
+        check(&b, &cache, "old lines that are dropped");
+        // A step of the wheel moves the view by its rows only.
+        add(&mut b, "one more", "bo", Kind::Msg);
+        let (rows, ..) = draw(&b, scroll + 3, &cache, anchor);
+        assert_eq!(rows[3..], first[..7]);
     }
 
     #[test]

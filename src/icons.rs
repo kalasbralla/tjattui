@@ -40,11 +40,11 @@ pub fn at() -> &'static str {
     pick("\u{f1fa}", "@")
 }
 
-// The prompt of the input when the nick column is narrow.
 pub fn mail() -> &'static str {
     pick("\u{f0e0}", "✉")
 }
 
+// The prompt of the input when the nick column is narrow.
 pub fn talk() -> &'static str {
     pick("\u{f086}", "»")
 }

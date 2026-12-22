@@ -48,7 +48,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             flash,
             pulse: app.pulse(),
             shine: app.pulsing(),
-            keep: app.keep,
+            anchor: app.anchor,
         },
     );
     let len = b.lines.len().max(1);
@@ -177,7 +177,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         app.jump_rect = Some(r);
     }
     app.scroll = chat.scroll;
-    app.keep = 0;
+    app.anchor = chat.anchor;
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
     app.chat_texts = chat.texts;
@@ -205,6 +205,7 @@ pub struct Chat {
     // A mention is on the screen.
     pub mention: bool,
     pub scroll: usize,
+    pub anchor: Option<Anchor>,
     // The first screen row, the URL and the cells of each image slot that is fully on the
     // screen.
     // Row, url, rows, cols, small copy, and Some(clip the top) when only a part shows.
@@ -291,8 +292,19 @@ pub struct ChatOpts<'a> {
     pub pulse: f32,
     // The 6 s after a new mention: a shine sweeps over its text.
     pub shine: bool,
-    // Lines that came while the chat was scrolled back: the scroll grows by their rows.
-    pub keep: usize,
+    // Where the last draw was scrolled to.
+    pub anchor: Option<Anchor>,
+}
+
+// The message at the bottom of a chat that is scrolled back. The next draw puts it at the same
+// place, also when rows below it came, went or changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    // The number of the line since the start (Buffer::pushed), as old lines are dropped.
+    line: i64,
+    // The rows from the top of the message to the bottom of the view.
+    rows: usize,
+    scroll: usize,
 }
 
 pub fn chat_rows(
@@ -311,7 +323,7 @@ pub fn chat_rows(
         flash,
         pulse,
         shine,
-        keep,
+        anchor,
     } = opts;
     GLOW.set(pulse);
     let is = |l: &model::Line, t: Option<(i64, &str)>| {
@@ -327,10 +339,12 @@ pub fn chat_rows(
     let mut rows: Vec<Row> = Vec::new();
     let mut spans: Vec<(usize, usize, &model::Line)> = Vec::new();
     let addr = |l: &model::Line| l as *const model::Line as usize;
-    // The newest line that was there before the kept lines came.
+    let number = |l: &model::Line| {
+        let i = (addr(l) - b.lines.as_ptr() as usize) / size_of::<model::Line>();
+        b.pushed as i64 - b.lines.len() as i64 + i as i64
+    };
     let mut scroll = scroll;
-    let mut old = (scroll > 0 && keep > 0 && keep < b.lines.len())
-        .then(|| addr(&b.lines[b.lines.len() - 1 - keep]));
+    let mut anchor = anchor.filter(|_| scroll > 0);
     let (reacts, hidden) = crate::react::reactions(&b.lines);
     let hidden: HashSet<usize> = hidden.into_iter().map(|i| addr(&b.lines[i])).collect();
     let reacts: HashMap<usize, Vec<crate::react::Reaction>> = reacts
@@ -362,10 +376,6 @@ pub fn chat_rows(
     let mut pending: std::collections::VecDeque<&model::Line> = Default::default();
     while let Some(l) = pending.pop_front().or_else(|| iter.next()) {
         let start = rows.len();
-        if old.is_some_and(|o| addr(l) <= o) {
-            scroll += start;
-            old = None;
-        }
         if l.kind == Kind::Event && pending.is_empty() {
             let mut run = vec![l];
             while let Some(o) = iter.peek()
@@ -389,7 +399,7 @@ pub fn chat_rows(
                 {
                     rows.push(day_rule(b, l.time, width));
                 }
-                if enough(rows.len(), target, scroll) {
+                if anchor.is_none() && enough(rows.len(), target, scroll) {
                     break;
                 }
                 continue;
@@ -432,6 +442,10 @@ pub fn chat_rows(
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
         spans.push((start, rows.len(), l));
+        // The user can scroll between two draws, so that difference is added.
+        if let Some(a) = anchor.take_if(|a| l.kind != Kind::Event && number(l) <= a.line) {
+            scroll = (rows.len() + scroll).saturating_sub(a.rows + a.scroll);
+        }
         if is(l, jump) {
             target = Some((start, rows.len()));
         }
@@ -465,7 +479,7 @@ pub fn chat_rows(
         {
             rows.push(day_rule(b, l.time, width));
         }
-        if enough(rows.len(), target, scroll) {
+        if anchor.is_none() && enough(rows.len(), target, scroll) {
             break;
         }
     }
@@ -505,15 +519,22 @@ pub fn chat_rows(
         .iter()
         .any(|&(start, end, l)| l.highlight && start < scroll + height && end > scroll);
     let newest = spans.first().map_or(0, |&(s, e, _)| e - s);
+    // Events fold and unfold, so a message is the anchor.
+    let anchor = spans
+        .iter()
+        .find(|&&(_, end, l)| end > scroll && l.kind != Kind::Event)
+        .map(|&(_, end, l)| Anchor {
+            line: number(l),
+            rows: end - scroll,
+            scroll,
+        });
     // The text of the message on each screen row, for a copy with the right button.
-    let mut texts: Vec<Option<String>> = vec![None; rows.len()];
-    for &(s, e, l) in &spans {
-        texts[s..e].fill(Some(l.message.clone()));
+    let mut texts: Vec<Option<String>> = vec![None; height];
+    for &(start, end, l) in &spans {
+        for r in start.max(scroll)..end.min(scroll + height) {
+            texts[scroll + height - 1 - r] = Some(l.message.clone());
+        }
     }
-    let mut texts: Vec<Option<String>> = texts.into_iter().skip(scroll).take(height).collect();
-    texts.reverse();
-    let mut top = vec![None; height.saturating_sub(texts.len())];
-    top.append(&mut texts);
     let urls = spans
         .into_iter()
         .filter(|&(start, end, _)| start < scroll + height && end > scroll)
@@ -546,7 +567,8 @@ pub fn chat_rows(
         below,
         newest,
         reacts,
-        texts: top,
+        texts,
+        anchor,
     }
 }
 
