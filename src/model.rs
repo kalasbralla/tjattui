@@ -5,15 +5,16 @@ use crate::proto::{self, Item, Message};
 
 const MAX_LINES: usize = 10_000;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Msg,
     Action,
     Event,
+    #[default]
     Other,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Default, Debug, Clone)]
 pub struct Line {
     pub time: i64,
     pub prefix: String,
@@ -27,6 +28,9 @@ pub struct Line {
     pub own: bool,
     // A change of the topic (tag irc_topic).
     pub topic: bool,
+    // The IRCv3 message id, and the id of the message that this one replies to.
+    pub id: Option<String>,
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +46,8 @@ pub struct Buffer {
     pub me: String,
     // The IRC server (local variable "server").
     pub server: String,
+    // The channel or the nick that a message goes to (local variable "channel").
+    pub channel: String,
     pub number: i64,
     pub full_name: String,
     pub short_name: String,
@@ -68,6 +74,23 @@ impl Buffer {
         } else if level >= 1 {
             self.unread += 1;
         }
+    }
+
+    pub fn by_id(&self, id: &str) -> Option<&Line> {
+        self.lines
+            .iter()
+            .rev()
+            .find(|l| l.id.as_deref() == Some(id))
+    }
+
+    // A reply to one of your messages is a mention, also without your nick in it.
+    fn answers_me(&self, line: &Line) -> bool {
+        !line.own
+            && line
+                .reply
+                .as_deref()
+                .and_then(|id| self.by_id(id))
+                .is_some_and(|p| p.own)
     }
 
     pub fn name(&self) -> &str {
@@ -182,10 +205,11 @@ impl State {
             }
             "lines" => {
                 for item in &h.items {
-                    if let Some((ptr, line)) = parse_line(item)
+                    if let Some((ptr, mut line)) = parse_line(item)
                         && !is_ignored(&line, ignored)
                         && let Some(b) = self.get_mut(&ptr)
                     {
+                        line.highlight |= b.answers_me(&line);
                         let mark = marks.get(&b.full_name).or_else(|| marks.get(FIRST_START));
                         if current != Some(b.full_name.as_str())
                             && mark.is_some_and(|m| line.time > *m)
@@ -198,7 +222,7 @@ impl State {
             }
             "_buffer_line_added" => {
                 for item in &h.items {
-                    let Some((ptr, line)) = parse_line(item) else {
+                    let Some((ptr, mut line)) = parse_line(item) else {
                         continue;
                     };
                     if is_ignored(&line, ignored) {
@@ -208,6 +232,7 @@ impl State {
                     let Some(b) = self.get_mut(&ptr) else {
                         continue;
                     };
+                    line.highlight |= b.answers_me(&line);
                     if current != Some(b.full_name.as_str()) {
                         b.count(&line, level);
                     }
@@ -308,6 +333,7 @@ impl State {
                 b.me = n.clone();
             }
             b.server = vars.get("server").cloned().unwrap_or_default();
+            b.channel = vars.get("channel").cloned().unwrap_or_default();
         }
     }
 }
@@ -343,6 +369,17 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
     }
     let tags = item.strs("tags_array");
     let has = |t: &str| tags.contains(&t);
+    // WeeChat gives each IRCv3 tag as irc_tag_<key>=<value> (irc-protocol.c).
+    let tag = |key: &str| {
+        tags.iter()
+            .filter_map(|t| {
+                t.strip_prefix("irc_tag_")?
+                    .strip_prefix(key)?
+                    .strip_prefix('=')
+            })
+            .find(|v| !v.is_empty())
+            .map(String::from)
+    };
     let kind = if has("irc_action") {
         Kind::Action
     } else if has("irc_privmsg") {
@@ -378,6 +415,8 @@ fn parse_line(item: &Item) -> Option<(String, Line)> {
         highlight: item.int("highlight").unwrap_or(0) != 0,
         own: has("self_msg"),
         topic: has("irc_topic"),
+        id: tag("msgid"),
+        reply: tag("+draft/reply").or_else(|| tag("+reply")),
     };
     Some((ptr, line))
 }
@@ -510,6 +549,48 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_to_you_is_a_mention() {
+        let mut s = State {
+            buffers: vec![buffer("0x1", "irc.x.#a", "channel")],
+            ..Default::default()
+        };
+        let msg = lines(
+            "_buffer_line_added",
+            &[
+                (
+                    "0x1",
+                    1,
+                    1,
+                    0,
+                    &["irc_privmsg", "nick_me", "self_msg", "irc_tag_msgid=m1"],
+                ),
+                (
+                    "0x1",
+                    2,
+                    1,
+                    0,
+                    &["irc_privmsg", "nick_kim", "irc_tag_+draft/reply=m1"],
+                ),
+                (
+                    "0x1",
+                    3,
+                    1,
+                    0,
+                    &["irc_privmsg", "nick_bo", "irc_tag_+draft/reply=m9"],
+                ),
+            ],
+        );
+        s.apply(&msg, None, &[], &HashMap::new());
+        let b = &s.buffers[0];
+        assert_eq!(b.lines[0].id.as_deref(), Some("m1"));
+        assert_eq!(b.lines[1].reply.as_deref(), Some("m1"));
+        let marked: Vec<bool> = b.lines.iter().map(|l| l.highlight).collect();
+        assert_eq!(marked, [false, true, false]);
+        assert_eq!((b.unread, b.highlights), (1, 1));
+        assert_eq!(s.alerts.len(), 1);
+    }
+
+    #[test]
     fn ignores_nicks() {
         let line = |nick: Option<&str>| Line {
             time: 0,
@@ -521,7 +602,7 @@ mod tests {
             kind: Kind::Msg,
             highlight: false,
             own: false,
-            topic: false,
+            ..Default::default()
         };
         let ignored = vec!["linkbot".to_string()];
         assert!(is_ignored(&line(Some("LinkBot")), &ignored));

@@ -13,7 +13,7 @@ use ratatui_image::protocol::StatefulProtocol;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{self, ImageSize, MsgStyle, PANELS, UiConfig};
-use crate::model::{Buffer, Effect, FIRST_START, State};
+use crate::model::{Buffer, Effect, FIRST_START, Kind, Line, State};
 use crate::preview::{self, Cache, CardView, Fetch, Fetched, Preview, VIDEO_COLS, VIDEO_ROWS};
 use crate::relay::{self, Event};
 use crate::theme;
@@ -66,6 +66,8 @@ pub enum Target {
     Buffer(String),
     // Text for the input, as a reaction.
     Insert(String),
+    // A message of the open buffer, by its time and text.
+    Jump(i64, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +192,16 @@ pub fn fuzzy(query: &str, name: &str) -> Option<i32> {
     Some(score - at as i32 / 4)
 }
 
+// The message that the input answers.
+#[derive(Clone)]
+pub struct Reply {
+    pub nick: String,
+    pub time: i64,
+    pub text: String,
+    // Without an id (no IRCv3 tags on this network) the answer is only "<nick>: <text>".
+    id: Option<String>,
+}
+
 // The buffer that the last /query or /join opens.
 struct Follow {
     server: String,
@@ -291,7 +303,10 @@ pub struct App {
     pub pulse_until: Option<std::time::Instant>,
     pub chat_rect: Rect,
     // The text of the message on each row of the chat.
-    pub chat_texts: Vec<Option<String>>,
+    // The number of the line on each row of the chat (Buffer::pushed counts them).
+    pub chat_lines: Vec<Option<i64>>,
+    pub reply: Option<Reply>,
+    last_click: Option<(Position, std::time::Instant)>,
     // The sidebar was on screen in the last draw.
     pub side_shown: bool,
     // A mention was on screen in the last draw.
@@ -412,7 +427,9 @@ impl App {
             fx_started: false,
             pulse_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(6)),
             chat_rect: Rect::default(),
-            chat_texts: Vec::new(),
+            chat_lines: Vec::new(),
+            reply: None,
+            last_click: None,
             side_shown: true,
             mention_shown: false,
             selection: None,
@@ -616,6 +633,7 @@ impl App {
     fn select(&mut self, full_name: String) {
         self.follow = None;
         self.anchor = None;
+        self.reply = None;
         self.glow();
         // The buffer that we leave is read up to its last line. The marker of the new one is
         // where we left it, if lines came after that.
@@ -986,13 +1004,20 @@ impl App {
         }
         self.hist = None;
         if let Some(b) = self.buffer() {
-            self.send(format!("input {} {}", b.ptr, text));
+            let line = match &self.reply {
+                Some(r) => answer(b, r, &text),
+                None => text.clone(),
+            };
+            self.send(format!("input {} {line}", b.ptr));
             self.follow = opens(&text).map(|(server, name)| Follow {
                 server: server.unwrap_or_else(|| b.server.clone()),
                 name,
                 sent: std::time::Instant::now(),
             });
             self.follow_opened();
+            if !is_command(&text) {
+                self.reply = None;
+            }
         }
     }
 
@@ -1401,6 +1426,7 @@ impl App {
             Target::Switcher => self.switcher = Some(Switcher::default()),
             Target::Info(u) => self.link_info = Some(u),
             Target::View(v) => self.go_view(v),
+            Target::Jump(time, text) => self.jump_to(time, text),
             Target::Insert(text) => {
                 self.comp = None;
                 self.input = text;
@@ -1640,9 +1666,54 @@ impl App {
             InfoHit::Jump(time, message) => {
                 self.link_info = None;
                 self.scroll = 0;
-                self.jump = Some((time, message.clone()));
-                self.flash = Some((time, message, std::time::Instant::now()));
+                self.jump_to(time, message);
             }
+        }
+    }
+
+    // Puts a message of the open buffer in the middle of the chat and lights it up.
+    fn jump_to(&mut self, time: i64, text: String) {
+        self.jump = Some((time, text.clone()));
+        self.flash = Some((time, text, std::time::Instant::now()));
+    }
+
+    // The line on a row of the chat, by its index in the open buffer.
+    fn line_at(&self, row: u16) -> Option<usize> {
+        let n = (*self.chat_lines.get((row - self.chat_rect.y) as usize)?)?;
+        let b = self.buffer()?;
+        let i = n - (b.pushed as i64 - b.lines.len() as i64);
+        usize::try_from(i).ok().filter(|i| *i < b.lines.len())
+    }
+
+    fn reply_to(&mut self, i: usize) {
+        let Some(l) = self.buffer().and_then(|b| b.lines.get(i)) else {
+            return;
+        };
+        if let (Kind::Msg | Kind::Action, Some(nick)) = (l.kind, l.nick.clone()) {
+            self.reply = Some(Reply {
+                nick,
+                time: l.time,
+                text: l.message.clone(),
+                id: l.id.clone(),
+            });
+        }
+    }
+
+    // Replies to the newest message of another nick, then to the one before it.
+    fn reply_older(&mut self) {
+        let Some(b) = self.buffer() else { return };
+        let (_, hidden) = crate::react::reactions(&b.lines);
+        let from = self.reply.as_ref().and_then(|r| {
+            let at = |l: &Line| l.time == r.time && l.message == r.text;
+            b.lines.iter().rposition(at)
+        });
+        let older = (0..from.unwrap_or(b.lines.len())).rev().find(|i| {
+            let l = &b.lines[*i];
+            matches!(l.kind, Kind::Msg | Kind::Action) && !l.own && !hidden.contains(i)
+        });
+        if let Some(i) = older {
+            self.reply_to(i);
+            self.jump = self.reply.as_ref().map(|r| (r.time, r.text.clone()));
         }
     }
 
@@ -1654,8 +1725,7 @@ impl App {
         if self.current.as_deref() != Some(h.full.as_str()) {
             self.select(h.full);
         }
-        self.jump = Some((h.time, h.message.clone()));
-        self.flash = Some((h.time, h.message, std::time::Instant::now()));
+        self.jump_to(h.time, h.message);
     }
 
     fn on_search_key(&mut self, k: KeyEvent) {
@@ -1862,9 +1932,9 @@ impl App {
                     && self.search.is_none()
                     && self.link_info.is_none() =>
             {
-                let row = (m.row - self.chat_rect.y) as usize;
-                if let Some(Some(text)) = self.chat_texts.get(row).cloned() {
-                    copy_osc52(&text);
+                let line = self.line_at(m.row).zip(self.buffer());
+                if let Some((i, b)) = line {
+                    copy_osc52(&b.lines[i].message);
                     self.toast("copied the message");
                 }
             }
@@ -1955,6 +2025,14 @@ impl App {
                     self.scroll = 0;
                 } else if self.chat_rect.contains(pos) {
                     self.selection = Some((pos, pos));
+                    let now = std::time::Instant::now();
+                    let double = self
+                        .last_click
+                        .replace((pos, now))
+                        .is_some_and(|(p, t)| p == pos && (now - t).as_millis() < 400);
+                    if double && let Some(i) = self.line_at(m.row) {
+                        self.reply_to(i);
+                    }
                 }
             }
             _ => {}
@@ -1993,6 +2071,10 @@ impl App {
         }
         if name == "gallery" {
             self.gallery = false;
+            return;
+        }
+        if name == "reply" {
+            self.reply = None;
             return;
         }
         if name == "profile" {
@@ -2309,6 +2391,8 @@ impl App {
             KeyCode::F(8) => self.random_theme(),
             KeyCode::F(7) => self.daily = Some(0),
             KeyCode::Char('u') if alt => self.filter_word(),
+            KeyCode::Char('r') if alt => self.reply_older(),
+            KeyCode::Esc if self.reply.is_some() => self.reply = None,
             KeyCode::Esc if self.player.is_some() => self.stop_video(),
             KeyCode::Esc => self.nick_filter = None,
             KeyCode::Char('v') if alt => {
@@ -2380,6 +2464,55 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+// "//text" is the text "/text", as in WeeChat.
+fn is_command(text: &str) -> bool {
+    text.starts_with('/') && !text.starts_with("//")
+}
+
+// The value of a message tag (https://ircv3.net/specs/extensions/message-tags#escaping-values).
+fn escape_tag(v: &str) -> String {
+    v.chars().fold(String::new(), |mut s, c| {
+        match c {
+            ';' => s.push_str("\\:"),
+            ' ' => s.push_str("\\s"),
+            '\\' => s.push_str("\\\\"),
+            '\r' => s.push_str("\\r"),
+            '\n' => s.push_str("\\n"),
+            _ => s.push(c),
+        }
+        s
+    })
+}
+
+// The input for WeeChat that answers a message. In a channel the text names the nick, for the
+// clients that do not show replies.
+fn answer(b: &Buffer, r: &Reply, text: &str) -> String {
+    if is_command(text) {
+        return text.to_string();
+    }
+    let named = b.kind != "private" && crate::model::strip_me(text, &r.nick) == text;
+    let text = if named {
+        format!("{}: {}", r.nick, text.strip_prefix('/').unwrap_or(text))
+    } else {
+        text.to_string()
+    };
+    // WeeChat shows an own message of /quote only when the server echoes it. An echo has an id.
+    let mine = b.lines.iter().rev().find(|l| l.own && l.kind == Kind::Msg);
+    match &r.id {
+        Some(id) if mine.is_none_or(|l| l.id.is_some()) && !b.channel.is_empty() => format!(
+            "/quote @+draft/reply={} PRIVMSG {} :{}",
+            escape_tag(id),
+            b.channel,
+            if named {
+                &text
+            } else {
+                text.strip_prefix('/').unwrap_or(&text)
+            }
+        ),
+        _ => text,
     }
 }
 
@@ -2581,6 +2714,35 @@ mod tests {
         assert_eq!(t, "bc\ndefgh\ni");
         let back = selected_text(&b, area, Position::new(0, 2), Position::new(1, 0));
         assert_eq!(back, t);
+    }
+
+    #[test]
+    fn answers_a_message() {
+        let mut b = Buffer {
+            kind: "channel".into(),
+            channel: "#lab".into(),
+            ..Default::default()
+        };
+        let mut r = Reply {
+            nick: "kim".into(),
+            time: 1,
+            text: "hi".into(),
+            id: Some("a;b c".into()),
+        };
+        let tag = "/quote @+draft/reply=a\\:b\\sc PRIVMSG";
+        assert_eq!(answer(&b, &r, "yes"), format!("{tag} #lab :kim: yes"));
+        assert_eq!(answer(&b, &r, "Kim, yes"), format!("{tag} #lab :Kim, yes"));
+        assert_eq!(answer(&b, &r, "//etc"), format!("{tag} #lab :kim: /etc"));
+        assert_eq!(answer(&b, &r, "/me waves"), "/me waves");
+        // Without an echo of the server, WeeChat does not show the text of /quote.
+        b.lines = crate::preview::tests::buffer(&["mine"]).lines;
+        (b.lines[0].own, b.lines[0].kind) = (true, Kind::Msg);
+        assert_eq!(answer(&b, &r, "yes"), "kim: yes");
+        b.lines.clear();
+        (b.kind, b.channel) = ("private".into(), "kim".into());
+        assert_eq!(answer(&b, &r, "//etc"), format!("{tag} kim :/etc"));
+        r.id = None;
+        assert_eq!(answer(&b, &r, "yes"), "yes");
     }
 
     #[test]

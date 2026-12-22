@@ -57,17 +57,24 @@ pub fn reactions(lines: &[Line]) -> (HashMap<usize, Vec<Reaction>>, HashSet<usiz
         let Some(list) = emojis(rest.trim_end()) else {
             continue;
         };
-        let parent = (i.saturating_sub(LOOKBACK)..i)
-            .rev()
-            .take_while(|&j| l.time.saturating_sub(lines[j].time) <= WINDOW)
-            .find(|&j| {
-                talk(&lines[j])
-                    && !hidden.contains(&j)
-                    && lines[j]
-                        .nick
-                        .as_deref()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(target))
-            });
+        // A reply names its message. Else it is the newest one of the nick.
+        let answered = l
+            .reply
+            .as_ref()
+            .and_then(|id| lines[..i].iter().rposition(|p| p.id.as_ref() == Some(id)));
+        let parent = answered.or_else(|| {
+            (i.saturating_sub(LOOKBACK)..i)
+                .rev()
+                .take_while(|&j| l.time.saturating_sub(lines[j].time) <= WINDOW)
+                .find(|&j| {
+                    talk(&lines[j])
+                        && !hidden.contains(&j)
+                        && lines[j]
+                            .nick
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(target))
+                })
+        });
         let Some(p) = parent else {
             continue;
         };
@@ -107,7 +114,7 @@ mod tests {
             kind: Kind::Msg,
             highlight: false,
             own: nick == "me",
-            topic: false,
+            ..Default::default()
         }
     }
 

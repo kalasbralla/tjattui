@@ -49,6 +49,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
             pulse: app.pulse(),
             shine: app.pulsing(),
             anchor: app.anchor,
+            reply: app.reply.as_ref().map(|r| (r.time, r.text.as_str())),
         },
     );
     let len = b.lines.len().max(1);
@@ -140,6 +141,14 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
         };
         app.hits.push((r.intersection(inner), Target::Insert(text)));
     }
+    for (row, time, text) in chat.jumps {
+        let r = Rect {
+            y: inner.y + row as u16,
+            height: 1,
+            ..inner
+        };
+        app.hits.push((r, Target::Jump(time, text)));
+    }
     for (row, l) in chat.links {
         let col = l.col.min(inner.width as usize) as u16;
         let r = Rect {
@@ -180,7 +189,7 @@ pub(super) fn draw_chat(f: &mut Frame, app: &mut App, area: Rect) {
     app.anchor = chat.anchor;
     app.chat_height = inner.height as usize;
     app.chat_rect = inner;
-    app.chat_texts = chat.texts;
+    app.chat_lines = chat.numbers;
     // The edge after the nick column can be dragged, in the classic and rail styles.
     if app.ui.style != MsgStyle::Slack && inner.width > 0 {
         let x = inner.x + lead_w(&app.ui) as u16 - 1;
@@ -222,8 +231,10 @@ pub struct Chat {
     pub reacts: Vec<(usize, usize, usize, String)>,
     // The rows of the newest line, at the bottom.
     pub newest: usize,
-    // The text of the message on each screen row.
-    pub texts: Vec<Option<String>>,
+    // The number of the line on each screen row, as Anchor::line.
+    pub numbers: Vec<Option<i64>>,
+    // The screen row of each quote, and the time and the text of its message.
+    pub jumps: Vec<(usize, i64, String)>,
 }
 
 // The part of a link on one row. start is true when the part has the start of the URL.
@@ -245,6 +256,8 @@ pub(super) struct Row {
     pub(super) nick: Option<(usize, usize, String)>,
     // The column, the width and the text for the input of each reaction chip.
     pub(super) reacts: Vec<(usize, usize, String)>,
+    // The message that a click on this row jumps to, by its time and text.
+    pub(super) jump: Option<(i64, String)>,
 }
 
 impl Row {
@@ -294,6 +307,8 @@ pub struct ChatOpts<'a> {
     pub shine: bool,
     // Where the last draw was scrolled to.
     pub anchor: Option<Anchor>,
+    // The message that you write a reply to.
+    pub reply: Option<(i64, &'a str)>,
 }
 
 // The message at the bottom of a chat that is scrolled back. The next draw puts it at the same
@@ -324,6 +339,7 @@ pub fn chat_rows(
         pulse,
         shine,
         anchor,
+        reply,
     } = opts;
     GLOW.set(pulse);
     let is = |l: &model::Line, t: Option<(i64, &str)>| {
@@ -420,12 +436,18 @@ pub fn chat_rows(
             None
         };
         let v = short.as_ref().unwrap_or(v);
+        // The quote above a reply names the nick, so the text does not have to.
+        let parent = l.reply.as_deref().map(|id| b.by_id(id));
+        let short = parent
+            .flatten()
+            .and_then(|p| without_me(v, p.nick.as_deref()?));
+        let v = short.as_ref().unwrap_or(v);
         let body = match ui.style {
             MsgStyle::Slack => slack_rows(v, older, width, ui.timestamps, pulse, shine),
             MsgStyle::Rail => rail_rows(v, older, width, ui.timestamps, nick_w(ui) - 1),
             MsgStyle::Classic => line_rows(v, older, width, ui.timestamps, nick_w(ui)),
         };
-        let body = if is(l, flash) {
+        let body = if is(l, flash) || is(l, reply) {
             body.into_iter()
                 .map(|mut r| {
                     r.line = std::mem::take(&mut r.line).style(Style::new().bg(t().mention));
@@ -441,6 +463,9 @@ pub fn chat_rows(
         }
         rows.extend(extra.into_iter().rev());
         rows.extend(body.into_iter().rev());
+        if let Some(p) = parent {
+            rows.push(quote_row(p, width, &lead));
+        }
         spans.push((start, rows.len(), l));
         // The user can scroll between two draws, so that difference is added.
         if let Some(a) = anchor.take_if(|a| l.kind != Kind::Event && number(l) <= a.line) {
@@ -528,11 +553,10 @@ pub fn chat_rows(
             rows: end - scroll,
             scroll,
         });
-    // The text of the message on each screen row, for a copy with the right button.
-    let mut texts: Vec<Option<String>> = vec![None; height];
+    let mut numbers = vec![None; height];
     for &(start, end, l) in &spans {
         for r in start.max(scroll)..end.min(scroll + height) {
-            texts[scroll + height - 1 - r] = Some(l.message.clone());
+            numbers[scroll + height - 1 - r] = Some(number(l));
         }
     }
     let urls = spans
@@ -548,10 +572,12 @@ pub fn chat_rows(
     let mut reacts = Vec::new();
     let mut links = Vec::new();
     let mut nicks = Vec::new();
+    let mut jumps = Vec::new();
     for (i, row) in pad.into_iter().enumerate() {
         if let Some((col, w, nick)) = row.nick {
             nicks.push((i, col, w, nick));
         }
+        jumps.extend(row.jump.map(|(time, text)| (i, time, text)));
         reacts.extend(row.reacts.into_iter().map(|(c, w, s)| (i, c, w, s)));
         links.extend(row.links.into_iter().map(|l| (i, l)));
         lines.push(row.line);
@@ -567,7 +593,8 @@ pub fn chat_rows(
         below,
         newest,
         reacts,
-        texts,
+        jumps,
+        numbers,
         anchor,
     }
 }
@@ -712,9 +739,6 @@ pub(super) fn text_row(
     spans.extend(text.0);
     Row {
         line: Line::from(spans),
-        image: None,
-        nick: None,
-        reacts: Vec::new(),
         links: text
             .1
             .into_iter()
@@ -723,6 +747,36 @@ pub(super) fn text_row(
                 ..l
             })
             .collect(),
+        ..Row::default()
+    }
+}
+
+// The message that a reply answers, in one quiet row above the reply.
+pub(super) fn quote_row(
+    parent: Option<&model::Line>,
+    width: usize,
+    lead: &dyn Fn() -> Vec<Span<'static>>,
+) -> Row {
+    let mut spans = lead();
+    let dim = Style::new().fg(t().dim);
+    spans.push(Span::styled("╭ ", Style::new().fg(t().line)));
+    let Some(p) = parent else {
+        spans.push(Span::styled("an older message", dim.italic()));
+        return Row::new(Line::from(spans));
+    };
+    let nick = nick_of(p);
+    spans.push(Span::styled(
+        format!("{nick} "),
+        Style::new().fg(nick_color(&nick)),
+    ));
+    let used: usize = spans.iter().map(|s| s.width()).sum();
+    spans.push(Span::styled(
+        fit_left(&p.message, width.saturating_sub(used)),
+        dim,
+    ));
+    Row {
+        jump: Some((p.time, p.message.clone())),
+        ..Row::new(Line::from(spans))
     }
 }
 

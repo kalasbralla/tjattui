@@ -121,12 +121,13 @@ pub(super) fn draw_main(f: &mut Frame, app: &mut App) {
     let [chat, gap, strip, input] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
-        Constraint::Length(u16::from(!app.transfers.is_empty())),
+        Constraint::Length(u16::from(app.reply.is_some() || !app.transfers.is_empty())),
         Constraint::Length(input_h),
     ])
     .areas(center);
     let _ = gap;
     draw_transfers(f, app, strip);
+    draw_reply(f, app, strip);
     let _ = gap;
     if list_w > 0 {
         let hits = draw_buffers(f, app, list);
@@ -429,6 +430,32 @@ pub(super) fn draw_buffers(f: &mut Frame, app: &App, area: Rect) -> Vec<(Rect, S
 }
 
 // The three newest file transfers in one row, with their buttons.
+// The message that you reply to, above the input.
+pub(super) fn draw_reply(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(r) = &app.reply else { return };
+    let end = " Esc × ";
+    let mut spans = vec![
+        Span::styled(" ↳ reply to ", Style::new().fg(t().dim)),
+        Span::styled(r.nick.clone(), Style::new().fg(nick_color(&r.nick)).bold()),
+        Span::raw("  "),
+    ];
+    let used: usize = spans.iter().map(|s| s.width()).sum::<usize>() + end.width();
+    let text = fit_left(&r.text, (area.width as usize).saturating_sub(used));
+    spans.push(Span::styled(text, Style::new().fg(t().soft)));
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::new().bg(t().surface)),
+        area,
+    );
+    let x = Rect {
+        x: area.right().saturating_sub(end.width() as u16),
+        width: (end.width() as u16).min(area.width),
+        ..area
+    };
+    f.render_widget(Span::styled(end, Style::new().fg(t().dim)), x);
+    app.closers.push((x, "reply".into()));
+}
+
 pub(super) fn draw_transfers(f: &mut Frame, app: &mut App, area: Rect) {
     app.xfer_hits.clear();
     if area.height == 0 {

@@ -37,7 +37,7 @@ use popups::*;
 use sidebar::*;
 use widgets::*;
 
-pub const KEYS: [(&str, &str); 40] = [
+pub const KEYS: [(&str, &str); 41] = [
     ("C-k", "jump to a buffer, fuzzy"),
     ("C-f", "search, Tab: this buffer or all"),
     ("C-n / C-p", "next / previous buffer"),
@@ -45,6 +45,7 @@ pub const KEYS: [(&str, &str); 40] = [
     ("M-1 .. M-0", "buffer 1 to 10"),
     ("M-a", "next private message or activity"),
     ("M-h", "hide the buffer"),
+    ("M-r, 2x click", "reply, M-r again: an older one"),
     ("click", "a buffer, link, image, video or nick"),
     ("drag", "select text in the chat, it is copied"),
     ("right click", "copy the message under the mouse"),
@@ -652,6 +653,37 @@ mod tests {
         let clock = clock(b.lines[0].time);
         assert!(rows.iter().all(|r| r.width() <= 40), "{rows:?}");
         assert!(rows[0].ends_with(&format!(" {clock}")), "{rows:?}");
+    }
+
+    #[test]
+    fn shows_the_message_above_a_reply() {
+        let mut b = crate::preview::tests::buffer(&["shall we ship it?", "kim: yes", "kim: when?"]);
+        for (l, nick) in b.lines.iter_mut().zip(["kim", "bo", "bo"]) {
+            (l.nick, l.prefix, l.kind) = (Some(nick.into()), nick.into(), Kind::Msg);
+        }
+        b.lines[0].id = Some("m1".into());
+        b.lines[1].reply = Some("m1".into());
+        b.lines[2].reply = Some("gone".into());
+        let ui = UiConfig {
+            timestamps: false,
+            ..style(MsgStyle::Classic)
+        };
+        let opts = ChatOpts::default();
+        let chat = chat_rows(&b, 60, 6, 0, &ui, &Cache::default(), opts);
+        let rows: Vec<String> = chat.rows.iter().map(|r| text(r).trim().into()).collect();
+        assert_eq!(
+            rows,
+            [
+                "kim shall we ship it?",
+                "",
+                "╭ kim shall we ship it?",
+                "bo yes",
+                "╭ an older message",
+                "bo kim: when?"
+            ]
+        );
+        let jumps: Vec<(usize, &str)> = chat.jumps.iter().map(|j| (j.0, j.2.as_str())).collect();
+        assert_eq!(jumps, [(2, "shall we ship it?")]);
     }
 
     #[test]

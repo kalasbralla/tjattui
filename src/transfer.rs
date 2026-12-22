@@ -184,7 +184,7 @@ mod tests {
             kind: Kind::Msg,
             highlight: false,
             own,
-            topic: false,
+            ..Default::default()
         }
     }
 

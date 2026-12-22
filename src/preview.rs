@@ -994,7 +994,7 @@ pub mod tests {
             kind: Kind::Msg,
             highlight: false,
             own: false,
-            topic: false,
+            ..Default::default()
         }
     }
 
