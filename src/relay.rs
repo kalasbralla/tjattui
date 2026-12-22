@@ -45,8 +45,8 @@ const PING: Duration = Duration::from_secs(10);
 
 pub const BUFFERS: &str = "(buffers) hdata buffer:gui_buffers(*) number,full_name,short_name,title,hidden,local_variables";
 
-// The trigger plugin has no hdata, but the option is there while the trigger is.
-pub const TRIGGER: &str = "(trigger) infolist option 0 trigger.trigger.tjattui.enabled";
+// The trigger plugin has no hdata, but the option of a trigger is there while the trigger is.
+pub const TRIGGER: &str = "(trigger) infolist option 0 trigger.trigger.tjattui*.enabled";
 
 pub enum Event {
     Connected(String),
@@ -297,11 +297,12 @@ pub async fn check(url: &str, password: &str, pin: Option<&str>) -> Result<Strin
     Ok(login(url, password, pin).await?.3)
 }
 
-// Adds the trigger for the reactions, and looks if WeeChat has it.
-pub async fn add_trigger(url: &str, password: &str, pin: Option<&str>) -> Result<bool> {
+// Adds the triggers, and looks if WeeChat has them.
+pub async fn add_triggers(url: &str, password: &str, pin: Option<&str>) -> Result<bool> {
     let (mut rx, mut tx, mut acc, _) = login(url, password, pin).await?;
-    tx.send(&format!("input core.weechat {}", crate::react::ADD_TRIGGER))
-        .await?;
+    for cmd in crate::react::ADD_TRIGGERS {
+        tx.send(&format!("input core.weechat {cmd}")).await?;
+    }
     // WeeChat runs an input a moment after it reads it (relay-weechat-protocol.c, "delay").
     tokio::time::sleep(Duration::from_millis(300)).await;
     tx.send(TRIGGER).await?;

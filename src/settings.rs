@@ -35,7 +35,7 @@ pub enum Value {
     Buffer(String),
     Ignored(String),
     Ignore,
-    // The trigger in WeeChat for the reactions.
+    // The triggers in WeeChat for the reactions and the typing notices.
     Trigger,
 }
 
@@ -206,10 +206,16 @@ pub fn rows(app: &App, tab: usize) -> Vec<Row> {
                 ),
             ),
             row(
-                "reactions of others",
+                "reactions and typing of others",
                 "",
-                "IRCv3 reactions. on adds the trigger tjattui to your WeeChat, off removes it.",
+                "IRCv3. on adds two triggers to your WeeChat, off removes them.",
                 Trigger,
+            ),
+            row(
+                "tell others when you type",
+                "",
+                "IRCv3 typing notices. WeeChat can then hold back your message for 2 seconds.",
+                Switch(|u| &mut u.send_typing),
             ),
         ],
         "previews" => vec![

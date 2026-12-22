@@ -89,6 +89,7 @@ is on the same machine, press Enter at the address.
 **Talk like today**
 - `Alt-R` or a double click replies to a message. The reply shows what it answers.
 - Replies use the IRCv3 message tags, so other modern clients show them too.
+- See who is typing, on networks with IRCv3. Your own typing stays private until you turn it on.
 - `Tab` completes nicks, commands and `:emoji`. A long text shows where it will split.
 - Videos play in the chat, or in mpv with sound.
 

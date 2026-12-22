@@ -128,6 +128,8 @@ pub struct UiConfig {
     pub notify: bool,
     pub notify_private: bool,
     pub notify_mentions: bool,
+    // Tell others when you type (IRCv3 typing notices).
+    pub send_typing: bool,
     // The pulse of a mention on the screen. It needs effects.
     pub mention_glow: bool,
     // Download previews of the links that others post.
@@ -175,6 +177,7 @@ impl Default for UiConfig {
             notify: true,
             notify_private: true,
             notify_mentions: true,
+            send_typing: false,
             mention_glow: true,
             previews: true,
             preview_videos: true,
@@ -379,6 +382,7 @@ pub fn save_ui(path: &Path, old: &UiConfig, ui: &UiConfig) -> Result<()> {
     put!("notify", notify, ui.notify);
     put!("notify_private", notify_private, ui.notify_private);
     put!("notify_mentions", notify_mentions, ui.notify_mentions);
+    put!("send_typing", send_typing, ui.send_typing);
     put!("mention_glow", mention_glow, ui.mention_glow);
     put!("previews", previews, ui.previews);
     put!("preview_videos", preview_videos, ui.preview_videos);
@@ -547,6 +551,7 @@ mod tests {
         let ui = UiConfig {
             notify_private: false,
             notify_mentions: false,
+            send_typing: true,
             mention_glow: false,
             preview_videos: false,
             ignored_nicks: vec!["linkbot".into()],

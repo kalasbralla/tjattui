@@ -496,7 +496,7 @@ fn a_reaction_is_sent_and_taken_back() {
 #[test]
 fn settings_add_and_remove_the_trigger() {
     let (mut a, mut sent) = app();
-    a.settings = Some(row_at(&a, "messages", "reactions of others"));
+    a.settings = Some(row_at(&a, "messages", "reactions and typing of others"));
     press(&mut a, KeyCode::Left, KeyModifiers::NONE);
     assert!(sent.try_recv().is_err());
     press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
@@ -506,10 +506,58 @@ fn settings_add_and_remove_the_trigger() {
         "{add}"
     );
     assert!(!add.contains("  ") && !add.contains('\n'), "{add}");
+    let add = sent.try_recv().unwrap();
+    assert!(add.starts_with("input core.weechat /trigger addreplace tjattui_typing signal"));
+    assert!(!add.contains("  ") && !add.contains('\n'), "{add}");
     assert!(a.state.trigger);
     press(&mut a, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(
         sent.try_recv().unwrap(),
         "input core.weechat /trigger del tjattui"
     );
+}
+
+#[test]
+fn tells_others_about_typing_only_when_asked() {
+    let (mut a, mut sent) = app();
+    let ch = |c| KeyCode::Char(c);
+    let none = KeyModifiers::NONE;
+    let b = &mut a.state.buffers[1];
+    b.lines = crate::preview::tests::buffer(&["hello"]).lines;
+    b.lines[0].id = Some("m1".into());
+    press(&mut a, ch('h'), none);
+    assert!(sent.try_recv().is_err());
+
+    a.ui.send_typing = true;
+    let notice = |s: &str| format!("input 0x2 /quote @+typing={s} TAGMSG kim");
+    press(&mut a, ch('i'), none);
+    assert_eq!(sent.try_recv().unwrap(), notice("active"));
+    press(&mut a, ch('!'), none);
+    press(&mut a, KeyCode::Left, none);
+    assert!(sent.try_recv().is_err());
+    a.typed.as_mut().unwrap().1 -= std::time::Duration::from_secs(5);
+    press(&mut a, KeyCode::Left, none);
+    assert!(sent.try_recv().is_err());
+    press(&mut a, ch('x'), none);
+    assert_eq!(sent.try_recv().unwrap(), notice("active"));
+    press(&mut a, ch('u'), KeyModifiers::CONTROL);
+    a.input.clear();
+    a.tell_typing();
+    assert_eq!(sent.try_recv().unwrap(), notice("done"));
+
+    // A command is private, and a sent message needs no more notice.
+    press(&mut a, ch('/'), none);
+    assert!(sent.try_recv().is_err());
+    a.input = "h".into();
+    a.cursor = 1;
+    press(&mut a, ch('i'), none);
+    assert_eq!(sent.try_recv().unwrap(), notice("active"));
+    press(&mut a, KeyCode::Enter, none);
+    assert_eq!(sent.try_recv().unwrap(), "input 0x2 hi");
+    assert!(sent.try_recv().is_err());
+
+    // Without message tags the server does not know TAGMSG.
+    a.state.buffers[1].lines[0].id = None;
+    press(&mut a, ch('h'), none);
+    assert!(sent.try_recv().is_err());
 }

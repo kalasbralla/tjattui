@@ -109,13 +109,14 @@ fn draw_columns(f: &mut Frame, app: &mut App, body: Rect, compact: bool) -> u16 
     ])
     .spacing(if compact { 2 } else { 1 })
     .areas(body);
-    let [chat, _, reply, input] = Layout::vertical([
+    let [chat, typing, reply, input] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(1),
         Constraint::Length(u16::from(app.reply.is_some())),
         Constraint::Length(input_height(app, center.width)),
     ])
     .areas(center);
+    draw_typing(f, app, typing);
     draw_reply(f, app, reply);
     if list_w > 0 {
         draw_buffers(f, app, list);
@@ -400,6 +401,32 @@ pub(super) fn draw_toast(f: &mut Frame, app: &mut App) -> Option<Rect> {
     f.render_widget(label, r);
     let at = Some(*at);
     (std::mem::replace(&mut app.fx_toast, at) != at).then_some(r)
+}
+
+// Who types now, in the row above the input.
+fn draw_typing(f: &mut Frame, app: &App, area: Rect) {
+    let now = std::time::Instant::now();
+    let nicks: Vec<&String> = app
+        .buffer()
+        .iter()
+        .flat_map(|b| &b.typing)
+        .filter(|(_, until)| *until > now)
+        .map(|(n, _)| n)
+        .collect();
+    let mut spans = vec![Span::raw("  ")];
+    for (i, n) in nicks.iter().take(3).enumerate() {
+        if i > 0 {
+            spans.push(dim(", "));
+        }
+        spans.push(fg(fit_left(n, 16), nick_color(n)));
+    }
+    spans.push(dim(match nicks.len() {
+        0 => return,
+        1 => " is typing".to_string(),
+        2 | 3 => " are typing".to_string(),
+        n => format!(" and {} more are typing", n - 3),
+    }));
+    f.render_widget(Line::from(spans), area);
 }
 
 // The emoji of the reply bar. A click reacts in place of a reply.

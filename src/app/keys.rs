@@ -52,6 +52,7 @@ impl App {
         if k.code != KeyCode::Tab {
             self.comp = None;
         }
+        let before = self.input.clone();
         match k.code {
             KeyCode::Char('n') if ctrl => self.step(1),
             KeyCode::Char('p') if ctrl => self.step(-1),
@@ -103,6 +104,9 @@ impl App {
                     self.emoji_code();
                 }
             }
+        }
+        if self.input != before {
+            self.tell_typing();
         }
     }
 

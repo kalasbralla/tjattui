@@ -208,16 +208,16 @@ pub async fn run(path: &Path) -> Result<()> {
                 write_config(path, &url, &file, pin.as_deref())?;
                 println!("Saved {} and {}.", path.display(), file.display());
                 println!(
-                    "\nWeeChat does not show the emoji reactions of others (IRCv3). tjattui can,\n\
-                     if it adds the trigger \"tjattui\" to your WeeChat. F1 can remove it again."
+                    "\nWeeChat does not pass on the emoji reactions and typing notices of others (IRCv3).\n\
+                     tjattui can add two triggers to your WeeChat for them. F1 can remove them again."
                 );
                 // The setup is done, so no answer is a no.
-                let answer = ask("Add the trigger? [y/N]: ").unwrap_or_default();
+                let answer = ask("Add the triggers? [y/N]: ").unwrap_or_default();
                 if yes(&answer) {
-                    match relay::add_trigger(&url, &password, pin.as_deref()).await {
-                        Ok(true) => println!("The trigger is added."),
-                        Ok(false) => println!("WeeChat did not add the trigger."),
-                        Err(e) => println!("The trigger is not added: {e:#}"),
+                    match relay::add_triggers(&url, &password, pin.as_deref()).await {
+                        Ok(true) => println!("The triggers are added."),
+                        Ok(false) => println!("WeeChat did not add the triggers."),
+                        Err(e) => println!("The triggers are not added: {e:#}"),
                     }
                 }
                 return Ok(());

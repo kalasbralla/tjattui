@@ -220,11 +220,13 @@ impl App {
             (Value::Trigger, d) => {
                 let on = !self.state.trigger;
                 if d == 0 || on == (d > 0) {
-                    let cmd = match on {
-                        true => crate::react::ADD_TRIGGER,
-                        false => crate::react::DEL_TRIGGER,
+                    let cmds = match on {
+                        true => crate::react::ADD_TRIGGERS,
+                        false => crate::react::DEL_TRIGGERS,
                     };
-                    self.send(format!("input core.weechat {cmd}"));
+                    for cmd in cmds {
+                        self.send(format!("input core.weechat {cmd}"));
+                    }
                     self.state.trigger = on;
                 }
             }

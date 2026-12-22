@@ -231,7 +231,7 @@ see "shows the reply of another user" "╭ robin zoe: yes"
 
 # The reactions. The F1 page puts the trigger in WeeChat, "messages" is its third section.
 t send-keys F1 Tab Tab Down Down Down Down Down Down Enter
-see "F1 has a row for the reactions" "reactions of others +● on"
+see "F1 has a row for the reactions" "reactions and typing of others +● on"
 t send-keys Escape
 sleep 1
 tags() { printf '@%s;+draft/reply=%s TAGMSG #v3\r\n' "$2" "$3" >&"${sock[$1]}"; }
@@ -249,6 +249,42 @@ see "two users with one emoji count two" "🎉 2"
 tags zoe '+draft/unreact=🎉' "$great"
 see "a reaction can go away" "🎉 1"
 
+# The typing notices. The own ones are off until F1 turns them on, in the row after the triggers.
+tags_typing() { printf '@+typing=%s TAGMSG #v3\r\n' "$1" >&"${sock[zoe]}"; }
+gone() {
+  for _ in $(seq 100); do
+    if ! t capture-pane -p | grep -qE -- "$2"; then
+      echo "ok: $1"
+      return
+    fi
+    sleep 0.1
+  done
+  echo "FAIL: $1 (a row still matches: $2)" >&2
+  exit 1
+}
+tags_typing active
+see "shows who types" "zoe is typing"
+from zoe '#v3' 'typed it'
+gone "a message ends the typing" "zoe is typing"
+tags_typing active
+see "shows it again" "zoe is typing"
+gone "an old typing notice goes away" "zoe is typing"
+t send-keys -l "quiet"
+sleep 1
+if grep -q '+typing=.* TAGMSG' "$dir/zoe"; then
+  echo "FAIL: sends typing notices without a yes" >&2
+  exit 1
+fi
+echo "ok: sends no typing notices without a yes"
+t send-keys C-u F1 Tab Tab Down Down Down Down Down Down Down Enter
+see "F1 turns the own typing notices on" "tell others when you type +● on"
+t send-keys Escape
+sleep 1
+t send-keys -l "loud"
+got "sends a typing notice" zoe '\+typing=active.* TAGMSG #v3'
+t send-keys C-u
+got "ends it when the input is empty" zoe '\+typing=done.* TAGMSG #v3'
+
 t send-keys C-c
 sleep 1
 t kill-server
@@ -265,9 +301,9 @@ t send-keys -l "#v3"
 t send-keys Enter
 see "the reactions are there after a new start" "👍 1"
 t send-keys F1 Tab Tab Down Down Down Down Down Down
-see "F1 knows that WeeChat has the trigger" "reactions of others +● on"
+see "F1 knows that WeeChat has the trigger" "reactions and typing of others +● on"
 t send-keys Enter
-see "F1 turns it off" "reactions of others +○ off"
+see "F1 turns it off" "reactions and typing of others +○ off"
 t send-keys Escape
 t send-keys C-c
 sleep 1
@@ -298,7 +334,7 @@ setup "tls://127.0.0.1:$tls" wrong y
 said "a wrong password over TLS" "wrong password?"
 setup "tls://127.0.0.1:$tls" e2e y y
 said "the setup connects over TLS" "connected to WeeChat"
-said "the setup adds the trigger after a yes" "The trigger is added."
+said "the setup adds the triggers after a yes" "The triggers are added."
 grep -qF "tls_fingerprint = \"$fp\"" "$conf"
 echo "ok: the setup saves the fingerprint"
 t new-session -d -x 160 -y 40 "'$bin'"

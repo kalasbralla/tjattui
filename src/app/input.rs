@@ -31,6 +31,8 @@ impl App {
             self.history.push(text.clone());
         }
         self.hist = None;
+        // The message ends the typing for the others.
+        self.typed = None;
         // An answer of only emoji is a reaction.
         if let Some(r) = self.reply.clone()
             && crate::react::emojis(text.trim()).is_some()
@@ -54,6 +56,31 @@ impl App {
                 self.reply = None;
             }
         }
+    }
+
+    // Tells the others that you type, if you want that. Only a network with message tags takes it,
+    // and there each message has an id. An old notice ends after 6 s, so a new one goes out each 5 s.
+    pub(super) fn tell_typing(&mut self) {
+        let Some(b) = self.buffer() else { return };
+        let tags = matches!(b.kind.as_str(), "channel" | "private")
+            && b.lines.iter().rev().any(|l| l.id.is_some());
+        if !self.ui.send_typing || !tags || !self.ready() {
+            return;
+        }
+        let text = !self.input.trim().is_empty() && !is_command(&self.input);
+        let last = self.typed.as_ref().filter(|(ptr, _)| *ptr == b.ptr);
+        let state = match last {
+            Some(_) if !text => "done",
+            Some((_, at)) if at.elapsed().as_secs() < 5 => return,
+            None if !text => return,
+            _ => "active",
+        };
+        let ptr = b.ptr.clone();
+        self.send(format!(
+            "input {ptr} /quote @+typing={state} TAGMSG {}",
+            b.channel
+        ));
+        self.typed = text.then(|| (ptr, std::time::Instant::now()));
     }
 
     // Opens the buffer of the last /query or /join, once WeeChat has made it.
@@ -293,11 +320,12 @@ impl App {
                 escape_tag(&id),
             ));
             // It shows at once. The echo of the server changes nothing.
-            self.state.react(Tagmsg {
+            self.state.on_tagmsg(Tagmsg {
                 server: server.clone(),
                 target: target.clone(),
+                nick: me.clone(),
                 on,
-                react,
+                react: Some(react),
             });
         }
     }

@@ -96,9 +96,14 @@ edits the topic and `Enter` sends it.
 - A reaction uses the IRCv3 tags `+draft/react` and `+draft/unreact` when the network has them. On
   other networks (Libera.Chat blocks these tags) it is a text such as `ann: 👍`. It shows as a chip
   too. There a click only writes the text in your input, and `Enter` sends it.
-- WeeChat does not show the IRCv3 reactions of others. tjattui needs a trigger in WeeChat for them:
-  say yes in `tjattui setup`, or turn on `reactions of others` in F1 (messages). See
-  [Reactions of others](relay.md#reactions-of-others).
+- The row above the input shows who types now, if their client sends IRCv3 typing notices. Many
+  clients do not, or need an option for it.
+- `tell others when you type` in F1 (messages), or `send_typing = true`, sends your own typing notices.
+  It is off by default. WeeChat waits 2 seconds between two messages to a server, so a notice can
+  hold back your message for that time.
+- WeeChat does not pass on the IRCv3 reactions and typing notices of others. tjattui needs two
+  triggers in WeeChat for them: say yes in `tjattui setup`, or turn on `reactions and typing of others`
+  in F1 (messages). See [Reactions and typing of others](relay.md#reactions-and-typing-of-others).
 
 ## Private messages and alerts
 
@@ -252,5 +257,5 @@ The `[theme]` table of the config makes your own theme. It shows as `nixos` in t
 - After a lost connection, tjattui connects again by itself.
 - An error names its cause. [Troubleshooting](troubleshooting.md) has each one.
 
-What does not work yet: TOTP, typing notices, and logs that are older than the
+What does not work yet: TOTP, and logs that are older than the
 memory of WeeChat.

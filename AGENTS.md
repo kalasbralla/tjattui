@@ -106,7 +106,7 @@ kill %1                                 # stop the demo relay, or kill its proce
 - tmux has no sixel, so the images show as halfblocks there. For real images, make the
   pictures.
 - To test the setup, run `tjattui setup` and pipe the answers in: an address line, then a
-  password line. The setup reads stdin. No more lines is a no to the trigger.
+  password line. The setup reads stdin. No more lines is a no to the triggers.
 - The demo chat has links. The client downloads their previews from the internet.
 - To send a private message to the client, write to the FIFO of the demo WeeChat:
   `echo 'core.weechat */demo_pm zed hi' > /tmp/tmp.*/weechat_fifo_*`. A new nick opens a new
@@ -168,7 +168,7 @@ Run it by hand after a change that you can see. Look at each picture before you 
 | `src/preview/` | The previews of links. `mod.rs` has the types and the cache in memory, `disk.rs` the cache on the disk, `fetch.rs` the downloads and the check of the addresses, `card.rs` reads the og tags, oEmbed and yt-dlp, `pixels.rs` makes the thumbnails, tiles and avatars. |
 | `src/video.rs` | Plays a video muted in its chat slot: yt-dlp for the stream of a site, ffmpeg for raw frames. `package.nix` puts ffmpeg and yt-dlp on the PATH. mpv comes from the user. |
 | `src/emoji.rs` | The emoji shortcodes and the commands for Tab. |
-| `src/react.rs` | The reactions: the trigger in WeeChat, its lines, and lines of the form `<nick>: <emoji>`. |
+| `src/react.rs` | The reactions: the triggers in WeeChat, their lines, the typing notices, and lines of the form `<nick>: <emoji>`. |
 | `src/daily.rs` | The numbers of the daily stats page. |
 | `src/profile.rs` | The numbers of the profile page of a nick. |
 | `scripts/demo.sh` | A WeeChat with a made-up chat and a relay on `127.0.0.1`, for tests and for the pictures. |
@@ -341,7 +341,7 @@ must change one, change its line too.
   (`answer` in app/input.rs). The text always starts with `nick: `, for the clients that do not show
   replies, and `chat_rows` hides it under the quote (`quote_row`). Without a `msgid`, or when the
   own messages have none (no `echo-message`, so WeeChat would not show the text), it is a normal
-  message. The plan for typing and the rest is
+  message. The plan for the rest is
   `docs/superpowers/specs/2026-12-22-ircv3-design.md`.
 - The text of the input belongs to its buffer. When the open buffer goes away, the text goes to
   the history, never to the next buffer. A paste never sends.
@@ -350,12 +350,19 @@ must change one, change its line too.
   The reaction line is hidden, and the message gets a row of chips (emoji and count, accent
   when one is yours).
 - IRCv3 reactions (`+draft/react`, `+draft/unreact`) count in the same chips (`Buffer::reacts`), a
-  nick once for each emoji. WeeChat drops `TAGMSG`, so the trigger `tjattui` (`react::ADD_TRIGGER`)
-  prints them in the hidden buffer `core.tjattui`, whose lines are never text or unread
-  (`State::apply`). The client adds the trigger only after a yes: in the setup, or in F1. A line with
-  a prefix is dropped, as a tab in the data could forge one.
+  nick once for each emoji. WeeChat drops `TAGMSG`, so two triggers (`react::ADD_TRIGGERS`) print
+  them in the hidden buffers `core.tjattui` and `core.tjattui_typing`, whose lines are never text or
+  unread (`State::apply`). The client adds the triggers only after a yes: in the setup, or in F1. A line
+  with a prefix is dropped, as a tab in the data could forge one.
+- Typing notices (`+typing`) have a trigger and a buffer of their own, which it clears before each
+  line. In the buffer of the reactions they would push the reactions out. A notice ends after 6 s
+  or with a message of the nick (`Buffer::typing`), and shows in the row above the input
+  (`draw_typing`).
+- `[ui] send_typing` is off, as it tells others when you write. WeeChat has an anti flood wait of 2 s for
+  each server, so a notice can hold back the next message. So it goes out at most each 5 s, never for a
+  command, and only in a buffer with a `msgid` (`App::tell_typing`).
 - `App::react` sends `/quote @+draft/react=... TAGMSG` and shows it at once, so sending works without
-  the trigger. There is no emoji popup: the reply bar has five emoji (`PICKS`), and a reply of only
+  the triggers. There is no emoji popup: the reply bar has five emoji (`PICKS`), and a reply of only
   emoji is a reaction. A network that blocks the tags drops them with no error (Libera.Chat, December
   2026), so the client first asks WeeChat for `CLIENTTAGDENY` (`App::on_tagdeny`). There, and
   without a `msgid` or an echo, a click puts `nick: <emoji>` in the input, and a typed one goes out

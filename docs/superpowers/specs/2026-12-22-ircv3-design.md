@@ -47,7 +47,7 @@ Each part is of use without the next one.
 2. **Reactions (done).** The trigger, `+draft/react` and `+draft/unreact` as chips. A click on a chip or a
    small emoji picker sends a real reaction. On a network without tags the client sends the text
    form `nick: <emoji>` as today.
-3. **Typing.** "kim is typing" in the line above the input. Sending our own typing is off by
+3. **Typing (done).** "kim is typing" in the line above the input. Sending our own typing is off by
    default, because it tells others when we write. At most one message each 3 s, as the spec says.
 4. **People.** The account and the away state on the hover card and the profile page.
 5. **Multiline.** The `✂` mark of a long message goes away where the server takes it whole.

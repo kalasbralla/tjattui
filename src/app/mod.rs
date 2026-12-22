@@ -323,6 +323,8 @@ pub struct App {
     pub reply: Option<Reply>,
     // The reactions that wait for the rules of the network.
     pending: VecDeque<Pending>,
+    // The buffer and the time of the last typing notice that went out.
+    typed: Option<(String, std::time::Instant)>,
     // The text of the input before Up brought back a sent line.
     draft: String,
     last_click: Option<(Position, std::time::Instant)>,
@@ -457,6 +459,7 @@ impl App {
             chat_lines: Vec::new(),
             reply: None,
             pending: VecDeque::new(),
+            typed: None,
             draft: String::new(),
             last_click: None,
             side_shown: true,

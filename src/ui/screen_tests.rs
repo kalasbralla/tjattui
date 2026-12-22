@@ -607,3 +607,22 @@ fn a_mention_rests_without_focus() {
     a.focused = false;
     assert!(!a.breathing());
 }
+
+#[test]
+fn shows_who_types() {
+    let mut a = app(vec![buf("#a", talk(3))]);
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut row = |nicks: &[(&str, std::time::Instant)]| {
+        a.state.buffers[0].typing = nicks.iter().map(|(n, u)| (n.to_string(), *u)).collect();
+        let rows = render(&mut a, 80, 24);
+        let found = rows.iter().find(|r| r.contains("typing"));
+        found.map(|r| r.trim().to_string())
+    };
+    assert_eq!(row(&[]), None);
+    assert_eq!(row(&[("old", std::time::Instant::now())]), None);
+    assert_eq!(row(&[("kim", later)]).unwrap(), "kim is typing");
+    let five = ["a1", "a2", "a3", "a4", "a5"].map(|n| (n, later));
+    let two = row(&five[..2]).unwrap();
+    assert_eq!(two, "a1, a2 are typing");
+    assert_eq!(row(&five).unwrap(), "a1, a2, a3 and 2 more are typing");
+}

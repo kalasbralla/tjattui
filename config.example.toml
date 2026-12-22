@@ -50,6 +50,7 @@ password_command = "pass show weechat-relay"
 # notify = true             # desktop notifications, false stops all of them
 # notify_private = true     # one for a private message
 # notify_mentions = true    # one for a mention or a reply to you
+# send_typing = false       # tell others when you type (IRCv3)
 # mention_glow = true       # a mention on the screen pulses, needs effects
 # previews = true           # false: no download of the links that others post
 # preview_videos = true     # cards of video sites and video files (yt-dlp, ffmpeg)

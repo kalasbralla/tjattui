@@ -4,14 +4,23 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::model::{Buffer, Kind};
 
-// WeeChat drops TAGMSG, so this trigger prints the reactions in a buffer of its own. It splits
-// the commands before it puts the data in, so the text of others is never a command.
+// WeeChat drops TAGMSG, so two triggers print the reactions and the typing notices in buffers of
+// their own. It splits the commands before it puts the data in, so the text of others is never a
+// command. A typing notice is old after some seconds, so its buffer keeps only the last one.
 pub const BUFFER: &str = "core.tjattui";
-pub const ADD_TRIGGER: &str = "/trigger addreplace tjattui signal \"*,irc_in2_tagmsg\" \
+pub const TYPING: &str = "core.tjattui_typing";
+pub const ADD_TRIGGERS: [&str; 2] = [
+    "/trigger addreplace tjattui signal \"*,irc_in2_tagmsg\" \
     \"${tg_signal_data} =~ [+]draft/(un)?react=\" \"\" \
     \"/buffer add tjattui;/buffer hide core.tjattui;\
-    /print -buffer core.tjattui -tags no_log,notify_none ${tg_signal} ${tg_signal_data}\"";
-pub const DEL_TRIGGER: &str = "/trigger del tjattui";
+    /print -buffer core.tjattui -tags no_log,notify_none ${tg_signal} ${tg_signal_data}\"",
+    "/trigger addreplace tjattui_typing signal \"*,irc_in2_tagmsg\" \
+    \"${tg_signal_data} =~ [+]typing=\" \"\" \
+    \"/buffer add tjattui_typing;/buffer hide core.tjattui_typing;\
+    /buffer clear core.tjattui_typing;\
+    /print -buffer core.tjattui_typing -tags no_log,notify_none ${tg_signal} ${tg_signal_data}\"",
+];
+pub const DEL_TRIGGERS: [&str; 2] = ["/trigger del tjattui", "/trigger del tjattui_typing"];
 
 // The fallback grammar of tjatt: "<nick>: <1 to 3 emoji>" with nothing else is a reaction on
 // the newest message of <nick> in the 10 minutes and 500 lines before it
@@ -39,12 +48,14 @@ pub struct React {
 pub struct Tagmsg {
     pub server: String,
     pub target: String,
-    // false takes the reaction away.
+    pub nick: String,
+    // false takes the reaction away, or ends the typing.
     pub on: bool,
-    pub react: React,
+    // None is a typing notice.
+    pub react: Option<React>,
 }
 
-// A line of the trigger: "<server>,irc_in2_TAGMSG @<tags> :<nick>!<host> TAGMSG <target>".
+// A line of a trigger: "<server>,irc_in2_TAGMSG @<tags> :<nick>!<host> TAGMSG <target>".
 pub fn tagmsg(line: &str) -> Option<Tagmsg> {
     let mut words = line.split(' ').filter(|w| !w.is_empty());
     let (server, _) = words.next()?.rsplit_once(",irc_in2_")?;
@@ -57,23 +68,31 @@ pub fn tagmsg(line: &str) -> Option<Tagmsg> {
             .find(|(k, v)| *k == key && !v.is_empty())
             .map(|(_, v)| unescape_tag(v))
     };
-    let (on, emoji) = match tag("+draft/react") {
-        Some(e) => (true, e),
-        None => (false, tag("+draft/unreact")?),
-    };
-    emojis(&emoji)?;
-    Some(Tagmsg {
-        server: server.into(),
-        target: target.into(),
-        on,
-        react: React {
+    let react = |emoji: String| {
+        emojis(&emoji)?;
+        Some(React {
             // A line tag of WeeChat has ";" for ",", and Line::id comes from one.
             id: tag("+draft/reply")
                 .or_else(|| tag("+reply"))?
                 .replace(',', ";"),
             emoji,
             nick: nick.into(),
-        },
+        })
+    };
+    let (on, react) = if let Some(e) = tag("+draft/react") {
+        (true, Some(react(e)?))
+    } else if let Some(e) = tag("+draft/unreact") {
+        (false, Some(react(e)?))
+    } else {
+        // https://ircv3.net/specs/client-tags/typing
+        (tag("+typing")? == "active", None)
+    };
+    Some(Tagmsg {
+        server: server.into(),
+        target: target.into(),
+        nick: nick.into(),
+        on,
+        react,
     })
 }
 
@@ -281,9 +300,13 @@ mod tests {
             (got.server.as_str(), got.target.as_str(), got.on),
             ("v3", "#v3", true)
         );
-        assert_eq!(got.react.id, "a;b;c");
-        assert_eq!(got.react.nick, "zoe");
-        assert_eq!(got.react.emoji, "👍");
+        let react = got.react.unwrap();
+        assert_eq!((got.nick.as_str(), react.nick.as_str()), ("zoe", "zoe"));
+        assert_eq!((react.id.as_str(), react.emoji.as_str()), ("a;b;c", "👍"));
+        for (value, on) in [("active", true), ("paused", false), ("done", false)] {
+            let got = tagmsg(&line(&format!("+typing={value}"))).unwrap();
+            assert_eq!((got.on, got.react), (on, None));
+        }
         let off = tagmsg(&line("+draft/unreact=❤️;+reply=a")).unwrap();
         assert!(!off.on);
         for bad in [
@@ -291,7 +314,7 @@ mod tests {
             "+draft/react=;+draft/reply=a",
             "+draft/react=lol;+draft/reply=a",
             "+draft/react=👍\\s👍\\s👍\\s👍;+draft/reply=a",
-            "+typing=active",
+            "+typing=",
         ] {
             assert_eq!(tagmsg(&line(bad)), None, "{bad}");
         }

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeZone};
 
@@ -84,6 +85,8 @@ pub struct Buffer {
     pub nicks: Vec<Nick>,
     // The reactions from message tags, oldest first.
     pub reacts: Vec<React>,
+    // Who types now, and until when that is true.
+    pub typing: Vec<(String, Instant)>,
     pub unread: usize,
     pub highlights: usize,
     // Lines pushed so far. The length stops at MAX_LINES, this does not.
@@ -186,7 +189,7 @@ pub struct State {
     pub renames: Vec<(String, String)>,
     // The full name of the buffer that just got its lines of the sync.
     pub synced: Option<String>,
-    // WeeChat has the trigger for the reactions.
+    // WeeChat has the triggers for the reactions and the typing notices.
     pub trigger: bool,
 }
 
@@ -244,23 +247,26 @@ impl State {
         let Some(h) = msg.hdata() else {
             return Effect::None;
         };
-        // The lines of the trigger are reactions, not text.
+        // The lines of the triggers are reactions and typing notices, not text.
         if matches!(id, "lines" | "_buffer_line_added")
             && let Some(ptr) = h.items.first().and_then(|i| i.str("buffer"))
-            && self.get(ptr).is_some_and(|b| b.full_name == react::BUFFER)
+            && let Some(name) = self.get(ptr).map(|b| b.full_name.as_str())
+            && (name == react::BUFFER || name == react::TYPING)
         {
             if id == "lines" {
+                // The typing of before the sync is over.
+                if name == react::TYPING {
+                    return Effect::None;
+                }
                 self.buffers.iter_mut().for_each(|b| b.reacts.clear());
             }
             let lines = h.items.iter().filter_map(parse_line);
             // With a tab in the data, WeeChat makes a prefix of the first part.
             for (_, line) in lines.filter(|(_, l)| l.prefix.is_empty()) {
                 if let Some(m) = react::tagmsg(&line.message)
-                    && !ignored
-                        .iter()
-                        .any(|i| i.eq_ignore_ascii_case(&m.react.nick))
+                    && !ignored.iter().any(|i| i.eq_ignore_ascii_case(&m.nick))
                 {
-                    self.react(m);
+                    self.on_tagmsg(m);
                 }
             }
             return Effect::None;
@@ -342,6 +348,9 @@ impl State {
                     let Some(b) = self.get_mut(&ptr) else {
                         continue;
                     };
+                    if let Some(nick) = &line.nick {
+                        b.typing.retain(|(n, _)| !n.eq_ignore_ascii_case(nick));
+                    }
                     line.highlight |= b.answers_me(&line);
                     if current != Some(b.full_name.as_str()) {
                         b.count(&line, level);
@@ -424,16 +433,27 @@ impl State {
         Effect::None
     }
 
-    pub fn react(&mut self, m: Tagmsg) {
+    pub fn on_tagmsg(&mut self, m: Tagmsg) {
+        // To a channel, to you from the nick, or from you to the nick.
+        let private = !m.target.starts_with(['#', '&', '+', '!']);
         let to = |b: &&mut Buffer| {
             b.server == m.server
                 && (b.channel.eq_ignore_ascii_case(&m.target)
-                    || b.kind == "private" && b.channel.eq_ignore_ascii_case(&m.react.nick))
+                    || private && b.channel.eq_ignore_ascii_case(&m.nick))
         };
         for b in self.buffers.iter_mut().filter(to) {
-            b.reacts.retain(|r| *r != m.react);
+            let Some(react) = &m.react else {
+                b.typing.retain(|(n, _)| !n.eq_ignore_ascii_case(&m.nick));
+                if m.on && !m.nick.eq_ignore_ascii_case(&b.me) {
+                    // The time of the spec for "active".
+                    let until = Instant::now() + Duration::from_secs(6);
+                    b.typing.push((m.nick.clone(), until));
+                }
+                continue;
+            };
+            b.reacts.retain(|r| r != react);
             if m.on {
-                b.reacts.push(m.react.clone());
+                b.reacts.push(react.clone());
             }
             if b.reacts.len() > MAX_LINES {
                 b.reacts.remove(0);
@@ -479,7 +499,7 @@ impl State {
             "_buffer_unhidden" => b.hidden = false,
             _ => {}
         }
-        b.hidden |= b.full_name == react::BUFFER;
+        b.hidden |= b.full_name == react::BUFFER || b.full_name == react::TYPING;
         if let Some(vars) = item.map("local_variables") {
             b.kind = vars.get("type").cloned().unwrap_or_default();
             if let Some(n) = vars.get("nick") {
@@ -492,10 +512,11 @@ impl State {
     }
 }
 
-// The answer to relay::TRIGGER.
+// The answer to relay::TRIGGER: each trigger is there and on.
 pub fn has_trigger(msg: &Message) -> bool {
     let on = |(k, v): &(String, Obj)| k == "value" && v.as_str() == Some("on");
-    matches!(msg.objects.first(), Some(Obj::Inl(items)) if items.iter().flatten().any(on))
+    let n = react::ADD_TRIGGERS.len();
+    matches!(msg.objects.first(), Some(Obj::Inl(items)) if items.iter().flatten().filter(|v| on(v)).count() == n)
 }
 
 // The text after a leading "<me>:" or "<me>," (also "@<me>"), else the whole text.
@@ -787,10 +808,46 @@ mod tests {
             s.apply(&msg, None, &[], &HashMap::new());
             s.trigger
         };
-        let value = |v: &str| vec![vec![("value".to_string(), Obj::Str(Some(v.into())))]];
-        assert!(ask(value("on")));
-        assert!(!ask(value("off")));
+        let value = |v: &str| vec![("value".to_string(), Obj::Str(Some(v.into())))];
+        assert!(ask(vec![value("on"), value("on")]));
+        assert!(!ask(vec![value("on"), value("off")]));
+        assert!(!ask(vec![value("on")]));
         assert!(!ask(Vec::new()));
+    }
+
+    #[test]
+    fn a_typing_notice_shows_until_the_message_comes() {
+        let mut chan = buffer("0x1", "irc.v3.#a", "channel");
+        (chan.server, chan.channel, chan.me) = ("v3".into(), "#a".into(), "me".into());
+        let mut kim = chan.clone();
+        (kim.ptr, kim.kind, kim.channel) = ("0x3".into(), "private".into(), "kim".into());
+        let mut s = State {
+            buffers: vec![chan, kim, buffer("0x9", react::TYPING, "")],
+            ..Default::default()
+        };
+        let say = |s: &mut State, id: &str, nick: &str, target: &str, state: &str| {
+            let mut msg = lines(id, &[("0x9", 1, 1, 0, &[])]);
+            let Some(Obj::Hda(h)) = msg.objects.first_mut() else {
+                panic!("hdata")
+            };
+            let text = format!("v3,irc_in2_TAGMSG @+typing={state} :{nick}!k@h TAGMSG {target}");
+            let values = &mut h.items[0].values;
+            values.insert("message".into(), Obj::Str(Some(text)));
+            s.apply(&msg, None, &["spam".into()], &HashMap::new());
+            assert!(s.buffers.iter().all(|b| b.lines.is_empty()));
+            (s.buffers[0].typing.len(), s.buffers[1].typing.len())
+        };
+        let new = "_buffer_line_added";
+        assert_eq!(say(&mut s, "lines", "kim", "#a", "active"), (0, 0));
+        assert_eq!(say(&mut s, new, "me", "#a", "active"), (0, 0));
+        assert_eq!(say(&mut s, new, "spam", "#a", "active"), (0, 0));
+        assert_eq!(say(&mut s, new, "kim", "#a", "active"), (1, 0));
+        assert_eq!(say(&mut s, new, "kim", "#a", "active"), (1, 0));
+        assert_eq!(say(&mut s, new, "kim", "me", "active"), (1, 1));
+        assert_eq!(say(&mut s, new, "kim", "me", "done"), (1, 0));
+        let msg = lines(new, &[("0x1", 2, 1, 0, &["irc_privmsg", "nick_Kim"])]);
+        s.apply(&msg, None, &[], &HashMap::new());
+        assert!(s.buffers[0].typing.is_empty());
     }
 
     #[test]
@@ -829,11 +886,11 @@ mod tests {
         let spam = on.replace("kim", "spam");
         let private = on.replace("#A", "me");
         let new = "_buffer_line_added";
-        assert_eq!(apply(new, "", &[on, on, &spam, "hello"]), (1, 1));
+        assert_eq!(apply(new, "", &[on, on, &spam, "hello"]), (1, 0));
         assert_eq!(apply(new, "", &[&off]), (0, 0));
         assert_eq!(apply(new, "", &[&private]), (0, 1));
         assert_eq!(apply(new, "forged", &[on]), (0, 1));
-        assert_eq!(apply("lines", "", &[on]), (1, 1));
+        assert_eq!(apply("lines", "", &[on]), (1, 0));
     }
 
     #[test]
