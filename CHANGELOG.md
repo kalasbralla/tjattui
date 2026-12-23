@@ -7,6 +7,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the 
 
 ## [Unreleased]
 
+### Changed
+
+- An ignored nick stays ignored when it gets marks at its end, as `somebot_` or `` somebot` ``. `*` in
+  `ignored_nicks` is any text, as in `some*`.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

@@ -62,7 +62,8 @@ edits the topic and `Enter` sends it.
 - **Days.** A rule between two days shows how many messages and people that day had.
 - **A steady view.** The chat stays in place while you read old messages and new ones come.
 - **Long history.** tjattui gets each line that WeeChat keeps in memory.
-- **Ignored nicks.** The lines of these nicks do not show and do not count as unread.
+- **Ignored nicks.** The lines of these nicks do not show and do not count as unread. `somebot` is also
+  `somebot_` and `` somebot` ``, and `*` is any text: `some*` or `*bot`.
 
 `PgUp`, `PgDn` and the wheel scroll the chat.
 

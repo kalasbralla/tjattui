@@ -322,7 +322,7 @@ pub fn rows(app: &App, tab: usize) -> Vec<Row> {
                 .iter()
                 .map(|n| row(n, "", help, Ignored(n.clone())))
                 .collect();
-            let help = "The lines of an ignored nick do not show and do not count as unread.";
+            let help = "Hides the lines of a nick. The name bot also hides bot_ and bot`, and * is any text, as in bot*.";
             v.push(row("ignore a nick", "", help, Ignore));
             v
         }

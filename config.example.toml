@@ -64,4 +64,4 @@ password_command = "pass show weechat-relay"
 # app_name = "tjattis"
 # app_icon = "♥"
 # hidden_buffers = ["core.weechat"]   # full buffer names, Alt-H adds the current buffer
-# ignored_nicks = ["somebot"]         # lines from these nicks are dropped
+# ignored_nicks = ["somebot"]         # also somebot_ and somebot`, and "some*" is a pattern

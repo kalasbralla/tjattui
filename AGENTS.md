@@ -223,7 +223,8 @@ must change one, change its line too.
   file is read-only (from the Nix store), a change lasts until exit.
 - The client saves only the `[ui]` keys that it changed, and it reads the file again on each
   tick when its time changes. So an edit by hand applies at once and is never overwritten.
-- `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread.
+- `[ui] ignored_nicks` drops the lines of those nicks in the model, so they do not count as unread. A
+  name also matches with marks after it (`bot_`), and `*` is any text (`ignores` in model.rs).
 - `reqwest` uses `rustls-no-provider`, and `main` installs the ring provider. This keeps
   aws-lc-rs and its C build out of the package. rustls 0.23.48 deprecates the ring provider,
   because ring has no post-quantum key exchange, and it has no ring replacement. So

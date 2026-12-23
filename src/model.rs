@@ -281,7 +281,7 @@ impl State {
             // With a tab in the data, WeeChat makes a prefix of the first part.
             for (_, line) in lines.filter(|(_, l)| l.prefix.is_empty()) {
                 if let Some(m) = react::tagmsg(&line.message)
-                    && !ignored.iter().any(|i| i.eq_ignore_ascii_case(&m.nick))
+                    && !ignored.iter().any(|i| ignores(i, &m.nick))
                 {
                     self.on_tagmsg(m);
                 }
@@ -633,7 +633,24 @@ pub fn strip_me<'a>(msg: &'a str, me: &str) -> &'a str {
 fn is_ignored(line: &Line, ignored: &[String]) -> bool {
     line.nick
         .as_deref()
-        .is_some_and(|n| ignored.iter().any(|i| i.eq_ignore_ascii_case(n)))
+        .is_some_and(|n| ignored.iter().any(|i| ignores(i, n)))
+}
+
+// `*` is any text. Marks after the name are the same nick, as a client adds them when the nick is taken.
+fn ignores(pattern: &str, nick: &str) -> bool {
+    let mut rest = pattern.chars();
+    match rest.next() {
+        None => !nick.contains(char::is_alphanumeric),
+        Some('*') => {
+            let mut tails = nick.char_indices().map(|(i, _)| &nick[i..]);
+            ignores(rest.as_str(), "") || tails.any(|n| ignores(rest.as_str(), n))
+        }
+        Some(c) => {
+            let mut n = nick.chars();
+            n.next().is_some_and(|d| d.eq_ignore_ascii_case(&c))
+                && ignores(rest.as_str(), n.as_str())
+        }
+    }
 }
 
 fn parse_line(item: &Item) -> Option<(String, Line)> {
@@ -1182,5 +1199,25 @@ mod tests {
         assert!(is_ignored(&line(Some("LinkBot")), &ignored));
         assert!(!is_ignored(&line(Some("ann")), &ignored));
         assert!(!is_ignored(&line(None), &ignored));
+        for nick in ["linkbot_", "LinkBot´", "linkbot`^"] {
+            assert!(ignores("linkbot", nick), "{nick}");
+        }
+        for nick in [
+            "linkbot2",
+            "linkboté",
+            "linkbo",
+            "mylinkbot",
+            "linkbot|away",
+        ] {
+            assert!(!ignores("linkbot", nick), "{nick}");
+        }
+        for (pattern, nick) in [
+            ("link*", "LinkBot2"),
+            ("*bot", "botbot_"),
+            ("l*b*t", "linkbot"),
+        ] {
+            assert!(ignores(pattern, nick), "{pattern} {nick}");
+        }
+        assert!(!ignores("*bot", "botany"));
     }
 }
